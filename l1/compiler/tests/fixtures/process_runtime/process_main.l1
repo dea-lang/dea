@@ -1,0 +1,295 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module process_main;
+
+import std.process;
+import std.pipe as pipe;
+import std.file as file;
+import std.fs as fs;
+import std.bytes as bytes;
+import std.os as os;
+import std.system as system;
+import std.vector as vec;
+import std.temp as temp;
+import std.assert;
+import std.io;
+
+/**
+ * Extract an owned path spelling or report the captured failure.
+ *
+ * @param result Path selection outcome.
+ * @return Selected path.
+ */
+func path_value(result: fs::PathResult) -> string {
+    match (result) {
+        ResolvedPath(value) => { return value; }
+        PathFailed(error) => { assert(false, os::error_message(error)); return ""; }
+    }
+}
+
+/**
+ * Borrow a live child from a successful result.
+ *
+ * @param result Spawn outcome under test.
+ * @return Borrowed child pointer.
+ */
+func child_value(result: SpawnResult) -> Process* {
+    match (result) {
+        Spawned(child) => { return child; }
+        SpawnFailed(error) => {
+            assert(false, os::error_message(error));
+            let absent: Process*? = null;
+            return absent as Process*;
+        }
+    }
+}
+
+/**
+ * Require a normal exit with the exact native status.
+ *
+ * @param result Wait or cleanup observation.
+ * @param expected Expected exit code.
+ */
+func exited(result: WaitResult, expected: int) {
+    match (result) {
+        Finished(status) => {
+            match (status) {
+                Exited(code) => { assert(code == expected as long, "exit code"); }
+                _ => { assert(false, "unexpected signal"); }
+            }
+        }
+        _ => { assert(false, "child did not finish"); }
+    }
+}
+
+/**
+ * Inspect the complete captured file through the original open handle.
+ *
+ * @param handle File whose cursor was shared with the child.
+ * @param prefix Three expected ASCII bytes.
+ * @param last Expected byte after the embedded NUL.
+ */
+func captured(handle: file::File*, prefix: string, last: byte) {
+    assert(is(file::seek(handle, 0 as long, file::FromStart), file::FileOffsetValue), "rewind capture");
+    with (let data = bytes::from_string(prefix + "!!") => bytes::free(data)) {
+        assert(is(file::read_exact(handle, data, 0, 5), file::ReadComplete), "capture count");
+        assert(bytes::get(data, 3) == 0 as byte && bytes::get(data, 4) == last, "binary suffix");
+        bytes::set(data, 3, 33 as byte);
+        bytes::set(data, 4, 33 as byte);
+        assert(bytes::to_string(data) == prefix + "!!", "capture prefix");
+        assert(is(file::read_some(handle, data, 0, 1), os::Eof), "extra capture bytes");
+    }
+}
+
+/**
+ * Capture binary stdout and stderr independently using result-owned temporary files.
+ *
+ * @param program Anchored native executable.
+ * @param options Child arguments and environment.
+ * @param parent Parent for the temporary files.
+ */
+func file_capture(program: string, options: SpawnOptions, parent: string) {
+    with (let out = temp::create_file(parent) => temp::close_and_remove(out)) {
+        with (let err = temp::create_file(parent) => temp::close_and_remove(err)) {
+            match (out) {
+                CreatedFile(out_path, output, owner) => {
+                    match (err) {
+                        CreatedFile(err_path, errout, other) => {
+                            options.output = UseFile(output);
+                            options.errout = UseFile(errout);
+                            let result = spawn(program, options);
+                            let child = child_value(result);
+                            assert(stdout(child) == null && stderr(child) == null, "file route published a pipe");
+                            exited(wait(child), 37);
+                            exited(try_wait(child), 37);
+                            exited(free_spawn_result(result), 37);
+                            captured(output, "out", 255 as byte);
+                            captured(errout, "err", 254 as byte);
+                        }
+                        TempFileFailed(failure, rollback) => { assert(false, os::error_message(failure.error)); }
+                    }
+                }
+                TempFileFailed(failure, rollback) => { assert(false, os::error_message(failure.error)); }
+            }
+        }
+    }
+}
+
+/**
+ * Check pipe ownership and wait/termination with a child blocked on stdin.
+ *
+ * @param program Host interpreter.
+ * @param options Child options pointing to the fixture script.
+ * @param mode Exchange bytes, or request graceful/forced termination.
+ */
+func pipe_child(program: string, options: SpawnOptions, mode: string) {
+    options.input = Piped;
+    options.output = Piped;
+    options.errout = Piped;
+    let result = spawn(program, options);
+    let child = child_value(result);
+    let w = stdin(child) as pipe::PipeWriter*;
+    assert(pid(child) > 0 as long && is(try_wait(child), Running), "child must be running");
+    if (mode == "echo") {
+        with (let data = bytes::from_string("a\0a") => bytes::free(data)) {
+            bytes::set(data, 2, 255 as byte);
+            assert(is(pipe::write_all(w, data, 0, 3), file::WriteComplete), "write stdin");
+            assert(is(pipe::close(pipe::Writer(w)), file::Closed), "close stdin");
+            let r = stdout(child) as pipe::PipeReader*;
+            assert(is(pipe::read_exact(r, data, 0, 3), file::ReadComplete), "read stdout");
+            assert(bytes::get(data, 0) == 255 as byte && bytes::get(data, 1) == 0 as byte
+                && bytes::get(data, 2) == 97 as byte && is(pipe::read_some(r, data, 0, 1), os::Eof), "stdout");
+            assert(is(pipe::read_exact(stderr(child) as pipe::PipeReader*, data, 0, 1), file::ReadComplete)
+                && bytes::get(data, 0) == 33 as byte, "stderr");
+        }
+        exited(free_spawn_result(result), 0);
+        return;
+    }
+    if (mode == "kill") { assert(is(kill(child), fs::FsOk), "kill"); }
+    else { assert(is(terminate(child), fs::FsOk), "terminate"); }
+    match (wait(child)) {
+        Finished(status) => {
+            match (status) {
+                Signaled(sig) => { assert((mode == "kill" && sig == 9) || (mode == "terminate" && sig == 15), "signal"); }
+                Exited(code) => { assert(code == 1 as long, "Windows termination status"); }
+            }
+        }
+        _ => { assert(false, "termination wait"); }
+    }
+    assert(is(kill(child), fs::FsFailed), "cannot signal a reaped child");
+    free_spawn_result(result);
+}
+
+/**
+ * Route existing pipe owners in both directions and reject an incompatible endpoint.
+ *
+ * @param program Host interpreter.
+ * @param options Arguments selecting the binary echo child.
+ */
+func existing_pipes(program: string, options: SpawnOptions) {
+    match (pipe::create()) {
+        CreatedPipe(input, producer) => {
+            match (pipe::create()) {
+                CreatedPipe(consumer, output) => {
+                    options.input = UseWriter(producer);
+                    assert(is(spawn(program, options), SpawnFailed), "invalid stdin direction");
+                    options.input = UseReader(input);
+                    options.output = UseWriter(output);
+                    let result = spawn(program, options);
+                    let child = child_value(result);
+                    assert(stdin(child) == null && stdout(child) == null, "borrowed routes");
+                    pipe::free_end(pipe::Reader(input));
+                    pipe::free_end(pipe::Writer(output));
+                    with (let data = bytes::from_string("ab") => bytes::free(data)) {
+                        assert(is(pipe::write_all(producer, data, 0, 2), file::WriteComplete), "routed write");
+                        pipe::free_end(pipe::Writer(producer));
+                        assert(is(pipe::read_exact(consumer, data, 0, 2), file::ReadComplete), "routed read");
+                        assert(bytes::to_string(data) == "ba", "routed bytes");
+                    }
+                    exited(free_spawn_result(result), 0);
+                    pipe::free_end(pipe::Reader(consumer));
+                }
+                PipeFailed(error) => { assert(false, os::error_message(error)); }
+            }
+        }
+        PipeFailed(error) => { assert(false, os::error_message(error)); }
+    }
+}
+
+/**
+ * Run the self-contained child trace or the selected integration scenario.
+ *
+ * @return Zero for a successful parent and 23 for its self-spawned child.
+ */
+func main() -> int {
+    let count = system::argc();
+    let mode = "";
+    if (count > 1) { mode = system::argv(1); }
+    if (mode == "exit") {
+        assert(count == 3 && system::argv(2) == "literal * 雪", "Unicode child argument");
+        return 23;
+    }
+    let self = path_value(current_executable());
+    let options = defaults();
+    with (let args = vec::sv_create(0) => vec::sv_free(args)) {
+        options.args = args;
+        if (count == 1 || mode == "anchor") {
+            vec::sv_push(args, "exit");
+            vec::sv_push(args, "literal * 雪");
+            if (mode == "anchor") {
+                self = system::argv(2);
+                options.cwd = system::argv(3);
+            }
+            let result = spawn(self, options);
+            let child = child_value(result);
+            exited(wait(child), 23);
+            exited(wait(child), 23);
+            exited(free_spawn_result(result), 23);
+        } else if (mode == "bad-input") {
+            vec::sv_push(args, "bad\0arg");
+            assert(is(spawn(self, options), SpawnFailed), "embedded NUL argument");
+            options.args = null;
+            options.env = args;
+            assert(is(spawn(self, options), SpawnFailed), "embedded NUL environment");
+            vec::sv_clear(args);
+            vec::sv_push(args, "missing-equals");
+            assert(is(spawn(self, options), SpawnFailed), "invalid environment key");
+            options.env = null;
+            options.cwd = "dea-absent-child-dir";
+            options.input = Piped;
+            options.output = Piped;
+            options.errout = Piped;
+            assert(is(spawn(self, options), SpawnFailed), "missing child directory");
+        } else if (mode == "find") {
+            printl_s(path_value(find_executable(system::argv(2))));
+        } else if (mode == "no-shell") {
+            assert(is(spawn(system::argv(2), options), SpawnFailed), "unexpected shell fallback");
+        } else if (mode == "missing") {
+            match (find_executable(system::argv(2))) {
+                PathFailed(error) => { assert(is(error.kind, os::NotFound), "expected NotFound"); }
+                _ => { assert(false, "missing executable found"); }
+            }
+        } else if (mode == "denied") {
+            match (find_executable(system::argv(2))) {
+                PathFailed(error) => { assert(is(error.kind, os::PermissionDenied), "expected PermissionDenied"); }
+                _ => { assert(false, "inaccessible executable accepted"); }
+            }
+        } else {
+            let program = system::argv(2);
+            vec::sv_push(args, "-I");
+            vec::sv_push(args, "-S");
+            vec::sv_push(args, system::argv(3));
+            vec::sv_push(args, mode);
+            if (mode == "capture" || mode == "replace") {
+                vec::sv_push(args, "");
+                vec::sv_push(args, "two words");
+                vec::sv_push(args, "a\\\"b");
+                vec::sv_push(args, "trail\\");
+                vec::sv_push(args, ";$(exit 1) * %PATH%");
+                vec::sv_push(args, "caffè");
+                options.cwd = system::argv(4);
+                with (let env = vec::sv_create(0) => vec::sv_free(env)) {
+                    vec::sv_push(env, "DEA_PROCESS_EMPTY=");
+                    vec::sv_push(env, "DEA_PROCESS_UNICODE=雪");
+                    vec::sv_push(env, "dea_process_value=lowercase");
+                    vec::sv_push(env, "DEA_PROCESS_VALUE=first");
+                    vec::sv_push(env, "DEA_PROCESS_VALUE=final=value");
+                    options.env = env;
+                    options.replace_env = mode == "replace";
+                    file_capture(program, options, system::argv(5));
+                }
+            } else if (mode == "routed") {
+                existing_pipes(program, options);
+            } else if (mode == "inheritance") {
+                options.output = Inherit;
+                vec::sv_push(args, system::argv(4));
+                vec::sv_push(args, system::argv(5));
+                let result = spawn(program, options);
+                exited(free_spawn_result(result), 0);
+            } else { pipe_child(program, options, mode); }
+        }
+    }
+    return 0;
+}

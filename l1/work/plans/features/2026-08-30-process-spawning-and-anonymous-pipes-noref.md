@@ -3,8 +3,8 @@
 ## Add process spawning and anonymous pipes
 
 - Date: 2026-08-30
-- Last reviewed: 2026-10-29
-- Status: Draft
+- Last reviewed: 2026-12-05
+- Status: Implemented, native platform validation pending
 - Title: Add shell-free process spawning, waiting, and anonymous pipe endpoints
 - Kind: Feature
 - Priority: Medium
@@ -17,20 +17,23 @@
   - `l1/compiler/shared/l1/stdlib/std/file.l1`
   - `l1/compiler/shared/l1/stdlib/sys/process.l1`
   - `l1/compiler/shared/runtime/include/dea_rt.h`
-  - `l1/compiler/shared/runtime/src/dea_rt_process.c`
+  - `l1/compiler/shared/runtime/internal/dea_rt_process.h`
+  - `l1/compiler/shared/runtime/internal/dea_rt_process_posix.h`
+  - `l1/compiler/shared/runtime/internal/dea_rt_process_windows.h`
   - `l1/compiler/shared/runtime/dea_rt.symbols`
   - `l1/compiler/shared/runtime/dea_rt_traced.symbols`
   - `l1/docs/reference/standard-library.md`
 - Test modules:
-  - `l1/compiler/tests/process_runtime_test.l0`
-  - `l1/compiler/tests/pipe_runtime_test.l0`
+  - `l1/compiler/tests/process_runtime_test.py`
+  - `l1/compiler/tests/fixtures/process_runtime/`
   - `l1/compiler/tests/analysis_trace_test.l0`
 - Related:
   - `l1/work/initiatives/0006-process-and-host-services.md`
   - `l1/work/initiatives/closed/0005-filesystem-and-stream-io.md`
   - `l1/work/plans/features/closed/2026-08-30-os-error-and-io-results-noref.md`
   - `l1/work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md`
-- Repro: `make -C l1 test-compiler TESTS="process_runtime_test pipe_runtime_test analysis_trace_test"`
+- Repro: `make -C l1 test-compiler TESTS="process_runtime_test.py analysis_trace_test"`
+- Child traces: `make -C l1 test-compiler-trace-children TESTS="process_main pipe_main"`
 
 ## Summary
 
@@ -86,6 +89,23 @@ required.
 3. Add spawn and wait/try-wait on POSIX and Windows without a shell.
 4. Add termination, kill, and exit-status normalization.
 5. Add explicit file/pipe routing, failure injection, handle-leak checks, and hostile-argument fixtures.
+
+## Implementation and verification
+
+`std.process` uses counted string vectors, parent-PATH lookup and explicit stream selection. POSIX uses `posix_spawn`
+file actions. Windows uses `CreateProcessW` with a Unicode environment and a handle allowlist. `std.pipe` reuses the
+direct file wrapper and checked byte ranges. Successful spawns own the child and any new parent pipe ends. Cleanup
+closes those ends before reaping the child.
+
+The public L1 fixtures exercise exact argv, environment, working directory, binary file capture, caller-created and
+process-owned pipes, termination, repeatable waits, and failed setup. The native probe counts descriptors or handles,
+injects acquisition failures, and exercises cleared POSIX environments and closed child output pipes. Linux also checks
+partial writes after reader closure and executable lookup with different real and effective IDs when permitted. macOS
+Intel with Clang 20.1.8 and Linux x86_64 with GCC 12.2.0 passed the public process and pipe tests and both child traces
+with zero leaked object or string pointers. macOS also passed file and OS regressions and analysis trace. The runtime
+and native probe cross-compiled for Windows x64, and the probe passed under Wine 11.15. A macOS comparison of 9,331
+quoted argument spellings matched Python's Windows CRT encoding. Native macOS ARM and Windows UCRT64 runs remain
+pending.
 
 ## Non-Goals
 

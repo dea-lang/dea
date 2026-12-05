@@ -14,7 +14,7 @@ module std.file;
 
 export opaque { File }, FileOffset, AccessMode, CreateMode, SeekOrigin, OpenOptions,
     OpenFileResult, CloseResult, OffsetResult, ReadExactResult, WriteAllResult,
-    _adopt_open_handle, open, close, free_open_file_result, read_some, read_exact, write_some, write_all,
+    _adopt_open_handle, _borrow_handle, open, close, free_open_file_result, read_some, read_exact, write_some, write_all,
     seek, position, read_at, write_at, size, truncate, metadata, flush, sync_data, sync_all;
 
 import sys.fs;
@@ -311,6 +311,14 @@ func _offset_result(result: RtFileOffset) -> OffsetResult {
  * @return Borrowable file pointer with one result cleanup obligation.
  */
 unsafe func _adopt_open_handle(handle: void*) -> File* { return new File(handle); }
+
+/**
+ * Borrow the wrapper for synchronous native standard-stream routing.
+ *
+ * @param file Live public file wrapper.
+ * @return Native wrapper, valid only during the owner's lifetime.
+ */
+unsafe func _borrow_handle(file: File*) -> void* { return file._handle; }
 
 /**
  * Open a file with direct native I/O and child inheritance disabled.

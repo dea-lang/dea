@@ -1,0 +1,276 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+/**
+ * Shell-free child processes with explicit standard-stream routing.
+ */
+module std.process;
+
+export opaque { Process }, ProcessId, ExitStatus, WaitResult, SpawnResult, SpawnOptions, Stdio,
+    defaults, spawn, wait, try_wait, terminate, kill, pid, stdin, stdout, stderr, free_spawn_result,
+    find_executable, current_executable;
+
+import sys.process;
+import std.vector as vec;
+import std.file as file;
+import std.fs as fs;
+import std.pipe as pipe;
+import std.os as os;
+
+/**
+ * Host process identifier widened without loss.
+ */
+type ProcessId = long;
+
+/**
+ * Normal host exit code or POSIX terminating signal.
+ */
+enum ExitStatus { Exited(code: long); Signaled(signal: int); }
+
+/**
+ * A cached terminal status, a running child, or an observation error.
+ */
+enum WaitResult { Finished(status: ExitStatus); Running; WaitFailed(error: os::OsError); }
+
+/**
+ * Select the source or destination for one child standard stream.
+ */
+enum Stdio {
+    Inherit; Null; Piped; UseFile(file: file::File*);
+    UseReader(end: pipe::PipeReader*); UseWriter(end: pipe::PipeWriter*);
+}
+
+/**
+ * Borrowed arguments exclude argv[0]. Environment entries use name=value in caller order.
+ */
+struct SpawnOptions {
+    args: vec::StringVector*?;
+    env: vec::StringVector*?;
+    replace_env: bool;
+    cwd: string?;
+    input: Stdio;
+    output: Stdio;
+    errout: Stdio;
+}
+
+/**
+ * Owns the direct child and the parent endpoints of all requested pipes.
+ */
+struct Process {
+    handle: void*;
+    id: ProcessId;
+    input: pipe::PipeWriter*?;
+    output: pipe::PipeReader*?;
+    errout: pipe::PipeReader*?;
+}
+
+/**
+ * Successful process pointers borrow the result's single cleanup obligation.
+ */
+enum SpawnResult { Spawned(child: Process*); SpawnFailed(error: os::OsError); }
+
+/**
+ * Use the parent environment and working directory with all standard streams routed to null.
+ *
+ * @return Options with no additional arguments.
+ */
+func defaults() -> SpawnOptions {
+    return SpawnOptions(null, null, false, null, Null, Null, Null);
+}
+
+/**
+ * Translate a stream selection to its native request.
+ *
+ * @param stream Borrowed routing policy.
+ * @param input Whether this is the child input stream.
+ * @return Native selection, with invalid directions rejected at spawn.
+ */
+func _route(stream: Stdio, input: bool) -> RtRoute {
+    match (stream) {
+        Inherit => { return RtRoute(0, null); }
+        Null => { return RtRoute(1, null); }
+        Piped => { return RtRoute(2, null); }
+        UseFile(f) => { return RtRoute(3, file::_borrow_handle(f)); }
+        UseReader(r) => {
+            if (input) { return RtRoute(3, pipe::_reader_handle(r)); }
+            return RtRoute(-1, null);
+        }
+        UseWriter(w) => {
+            if (!input) { return RtRoute(3, pipe::_writer_handle(w)); }
+            return RtRoute(-1, null);
+        }
+    }
+}
+
+/**
+ * Borrow contiguous string storage for a synchronous native call.
+ *
+ * @param values Optional live string vector.
+ * @return Counted span valid until vector mutation.
+ */
+func _strings(values: vec::StringVector*?) -> RtStrings {
+    if (values == null) { return RtStrings(null, 0); }
+    let v = values as vec::StringVector*;
+    let count = vec::sv_size(v);
+    if (v.arr.element_size != sizeof(string) || count < 0 || count > vec::sv_capacity(v)) {
+        return RtStrings(null, -1);
+    }
+    if (count == 0) { return RtStrings(null, 0); }
+    return RtStrings(vec::vec_get(v, 0), count);
+}
+
+/**
+ * Find an executable before any child working-directory change.
+ *
+ * @param name Explicit path or a name to search on the parent PATH.
+ * @return Absolute invocation spelling or captured error.
+ */
+func find_executable(name: string) -> fs::PathResult {
+    return fs::_fs_path_result(rt_process_find(name));
+}
+
+/**
+ * Discover the host-reported path to the calling executable.
+ *
+ * @return Image spelling or captured failure.
+ */
+func current_executable() -> fs::PathResult {
+    return fs::_fs_path_result(rt_process_current());
+}
+
+/**
+ * Start a direct child with an explicit argument vector.
+ *
+ * @param program Executable path or bare name to find on the parent PATH.
+ * @param options Borrowed arguments, environment, cwd and stream selections.
+ * @return Owned child result or a captured preparation or launch failure.
+ */
+func spawn(program: string, options: SpawnOptions) -> SpawnResult {
+    let path = rt_process_find(program);
+    if (!path.ok) { return SpawnFailed(os::_os_error_from_rt(path.error)); }
+    let child = rt_process_spawn(path.value, _strings(options.args), _strings(options.env), options.replace_env,
+        options.cwd, _route(options.input, true), _route(options.output, false), _route(options.errout, false));
+    if (child.handle == null) { return SpawnFailed(os::_os_error_from_rt(child.error)); }
+    let input: pipe::PipeWriter*? = null;
+    let output: pipe::PipeReader*? = null;
+    let errout: pipe::PipeReader*? = null;
+    if (child.input != null) { input = pipe::_writer(child.input as void*); }
+    if (child.output != null) { output = pipe::_reader(child.output as void*); }
+    if (child.errout != null) { errout = pipe::_reader(child.errout as void*); }
+    return Spawned(new Process(child.handle as void*, child.id, input, output, errout));
+}
+
+/**
+ * Return the original child identifier.
+ *
+ * @param child Live process wrapper.
+ * @return The original child identifier.
+ */
+func pid(child: Process*) -> ProcessId {
+    return child.id;
+}
+
+/**
+ * Return the borrowed parent writer for piped stdin.
+ *
+ * @param child Live process wrapper.
+ * @return The borrowed parent writer for piped stdin, or null for other routes.
+ */
+func stdin(child: Process*) -> pipe::PipeWriter*? {
+    return child.input;
+}
+
+/**
+ * Return the borrowed parent reader for piped stdout.
+ *
+ * @param child Live process wrapper.
+ * @return The borrowed parent reader for piped stdout, or null for other routes.
+ */
+func stdout(child: Process*) -> pipe::PipeReader*? {
+    return child.output;
+}
+
+/**
+ * Return the borrowed parent reader for piped stderr.
+ *
+ * @param child Live process wrapper.
+ * @return The borrowed parent reader for piped stderr, or null for other routes.
+ */
+func stderr(child: Process*) -> pipe::PipeReader*? {
+    return child.errout;
+}
+
+/**
+ * Convert an observed native status.
+ *
+ * @param value Native child observation.
+ * @return Typed status or failure.
+ */
+func _status(value: RtExit) -> WaitResult {
+    if (value.state == 0) { return Running; }
+    if (value.state == 1) { return Finished(Exited(value.code)); }
+    if (value.state == 2) { return Finished(Signaled(value.code as int)); }
+    return WaitFailed(os::_os_error_from_rt(value.error));
+}
+
+/**
+ * Wait for the direct child and cache its terminal status.
+ *
+ * @param child Live process wrapper.
+ * @return Process observation.
+ */
+func wait(child: Process*) -> WaitResult {
+    return _status(rt_process_wait(child.handle, true));
+}
+
+/**
+ * Poll the direct child without blocking.
+ *
+ * @param child Live process wrapper.
+ * @return Process observation.
+ */
+func try_wait(child: Process*) -> WaitResult {
+    return _status(rt_process_wait(child.handle, false));
+}
+
+/**
+ * Send SIGTERM on POSIX or request forceful Windows termination.
+ *
+ * @param child Live process wrapper.
+ * @return Request outcome. Call wait to observe termination.
+ */
+func terminate(child: Process*) -> fs::FsResult {
+    return fs::_fs_status(rt_process_signal(child.handle, false));
+}
+
+/**
+ * Send SIGKILL on POSIX or request forceful Windows termination.
+ *
+ * @param child Live process wrapper.
+ * @return Request outcome. Call wait to observe termination.
+ */
+func kill(child: Process*) -> fs::FsResult {
+    return fs::_fs_status(rt_process_signal(child.handle, true));
+}
+
+/**
+ * Close owned endpoints, wait for the direct child and consume a successful result once.
+ *
+ * @param result Owner to consume.
+ * @return Final observation, or the original spawn error.
+ */
+func free_spawn_result(result: SpawnResult) -> WaitResult {
+    match (result) {
+        SpawnFailed(error) => { return WaitFailed(error); }
+        Spawned(child) => {
+            if (child.input != null) { pipe::free_end(pipe::Writer(child.input as pipe::PipeWriter*)); }
+            if (child.output != null) { pipe::free_end(pipe::Reader(child.output as pipe::PipeReader*)); }
+            if (child.errout != null) { pipe::free_end(pipe::Reader(child.errout as pipe::PipeReader*)); }
+            let outcome = _status(rt_process_free(child.handle));
+            drop child;
+            return outcome;
+        }
+    }
+}

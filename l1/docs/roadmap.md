@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-11-27
+Version: 2026-12-05
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -390,9 +390,9 @@ file-watch design, and concurrency now belong to L2.
 
 - [l1/work/initiatives/0003-c-ffi.md][c-ffi] remains on hold. Broader first-class C interoperability is deferred to L2;
   the existing L1 history is preserved.
-- [l1/work/initiatives/0006-process-and-host-services.md][host-services] remains active for shell-free processes and
-  anonymous pipes. Secure entropy, temporary objects, and time/deadline work are complete. Process output uses explicit
-  files or pipes. Concurrent in-memory capture is deferred.
+- [l1/work/initiatives/0006-process-and-host-services.md][host-services] tracks native validation of the implemented
+  shell-free process and anonymous pipe APIs. Secure entropy, temporary objects, and time/deadline work are complete.
+  Process output uses explicit files or pipes. Concurrent in-memory capture is deferred.
 - [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][explicit-profiles] has completed phases A
   through C and implements Phase D's P1689R5 report and external Make adapter in
   [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][dependency-discovery].

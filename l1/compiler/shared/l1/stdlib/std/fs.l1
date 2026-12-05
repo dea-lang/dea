@@ -9,7 +9,7 @@ export FileInfo, stat, exists, is_file, is_dir, file_size, mtime_sec, delete_fil
     FileType, Metadata, FsResult, MetadataResult, SameFileResult, PathResult,
     metadata, symlink_metadata, same_file, absolute, canonicalize, current_dir, set_current_dir,
     create_dir, create_dir_all, remove_file, remove_dir, remove_dir_all, rename, replace, copy_file,
-    _fs_type, _fs_status;
+    _fs_type, _fs_status, _fs_path_result;
 
 import sys.rt;
 import sys.fs;

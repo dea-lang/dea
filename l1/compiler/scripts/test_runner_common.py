@@ -157,6 +157,14 @@ CHILD_TRACE_FIXTURES = (
         10, "temp_main", TESTS_DIR / "fixtures/temp_runtime/temp_main.l1",
         "temp_runtime_test.py", frozenset({"mem", "arc"}),
     ),
+    ChildTraceFixture(
+        11, "pipe_main", TESTS_DIR / "fixtures/process_runtime/pipe_main.l1",
+        "process_runtime_test.py", frozenset({"mem", "arc"}),
+    ),
+    ChildTraceFixture(
+        12, "process_main", TESTS_DIR / "fixtures/process_runtime/process_main.l1",
+        "process_runtime_test.py", frozenset({"mem", "arc"}),
+    ),
 )
 
 

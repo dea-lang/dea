@@ -1,6 +1,6 @@
 # L1 Initiative 0011 - Stabilization for Compilers and Tools
 
-- Version: 2026-11-22
+- Version: 2026-12-05
 - Status: Active
 - Kind: Initiative
 - Open plans:
@@ -25,7 +25,7 @@ membership entries. Compiler migration away from private native helpers is separ
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Borrowed-slice safety                           | [l1/work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md][slices]          | Complete; native CI passed on all four platforms                     |
 | Dynamic byte buffers and files                  | [l1/work/initiatives/closed/0005-filesystem-and-stream-io.md][files]                        | Complete; native CI passed on all four platforms                     |
-| Entropy, temporary objects, processes and pipes | [l1/work/initiatives/0006-process-and-host-services.md][process]                            | Entropy and temporary objects complete. Processes and pipes planned. |
+| Entropy, temporary objects, processes and pipes | [l1/work/initiatives/0006-process-and-host-services.md][process]                            | Processes and pipes implemented, native platform validation pending. |
 | Typed string formatting                         | [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][format]                | Complete                                                             |
 | Semantic dependency discovery                   | [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][profiles]             | Implemented; exhaustive platform validation pending                  |
 | Public-API acceptance programs                  | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]  | Planned                                                              |
@@ -36,7 +36,7 @@ membership entries. Compiler migration away from private native helpers is separ
 
 1. Record the boundary and correct borrowed-slice escapes in L1 (complete).
 2. Opaque byte buffers, file handles, secure entropy, and temporary objects passed native CI on all four platforms.
-   Deliver process spawning and anonymous pipes.
+   Complete native platform verification of process spawning and anonymous pipes.
 3. Typed string formatting and semantic dependency discovery are implemented. Complete the dependency-discovery
    initiative's required exhaustive native-platform validation.
 4. Exercise source indexing, explicit child execution with file-routed capture, and bounded-memory binary copying.

@@ -1,0 +1,52 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module pipe_main;
+
+import std.pipe;
+import std.bytes as bytes;
+import std.file as file;
+import std.os as os;
+import std.assert;
+
+/**
+ * Check independent close, binary range progress, EOF and synchronous broken pipe.
+ *
+ * @return Zero after all checks pass.
+ */
+func main() -> int {
+    with (let b = bytes::from_string("ax\0zb") => bytes::free(b)) {
+        match (create()) {
+            CreatedPipe(r, w) => {
+                match (write_all(w, b, 1, 3)) {
+                    WriteComplete(n) => { assert(n == 3, "write count"); }
+                    _ => { assert(false, "write"); }
+                }
+                assert(is(close(Writer(w)), file::Closed), "close writer");
+                assert(is(close(Writer(w)), file::Closed), "repeat close writer");
+                match (read_exact(r, b, 0, 4)) {
+                    ReadExactEof(n) => { assert(n == 3 && bytes::to_string(b) == "x\0zzb", "partial EOF"); }
+                    _ => { assert(false, "read_exact terminal state"); }
+                }
+                assert(is(read_some(r, b, 0, 1), os::Eof), "repeat EOF");
+                assert(is(write_some(w, b, 0, 1), os::WriteFailed), "closed writer");
+                free_end(Reader(r));
+                free_end(Writer(w));
+            }
+            PipeFailed(error) => { assert(false, os::error_message(error)); }
+        }
+        match (create()) {
+            CreatedPipe(r, w) => {
+                free_end(Reader(r));
+                match (write_some(w, b, 0, 1)) {
+                    WriteFailed(error) => { assert(is(error.kind, os::BrokenPipe), "broken pipe kind"); }
+                    _ => { assert(false, "broken pipe"); }
+                }
+                free_end(Writer(w));
+            }
+            PipeFailed(error) => { assert(false, os::error_message(error)); }
+        }
+    }
+    return 0;
+}

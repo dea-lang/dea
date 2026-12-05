@@ -1,0 +1,101 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+/**
+ * Native shell-free process and anonymous pipe transport.
+ */
+module sys.process;
+
+import sys.os;
+import sys.fs;
+
+/**
+ * Two independently owned native file wrappers.
+ */
+struct RtPipe { reader: void*?; writer: void*?; error: RtOsError; }
+
+/**
+ * Synchronous borrow of a contiguous vector of Dea strings.
+ */
+struct RtStrings { data: void*?; count: int; }
+
+/**
+ * Stream routing tag and optional borrowed file wrapper.
+ */
+struct RtRoute { kind: int; file: void*?; }
+
+/**
+ * Owned child and optional parent ends of the requested pipes.
+ */
+struct RtChild { handle: void*?; id: long; input: void*?; output: void*?; errout: void*?; error: RtOsError; }
+
+/**
+ * Running, exited, signaled or failed child observation.
+ */
+struct RtExit { state: int; code: long; error: RtOsError; }
+
+/**
+ * Create an anonymous pipe with separately owned endpoints.
+ *
+ * @return Two native file wrappers or a captured failure.
+ */
+extern func rt_pipe_create() -> RtPipe;
+
+/**
+ * Find an executable using the parent environment.
+ *
+ * @param name Explicit path or bare program name.
+ * @return Anchored alias spelling or a captured failure.
+ */
+extern func rt_process_find(name: string) -> RtFsPath;
+
+/**
+ * Discover the executable image of the calling process.
+ *
+ * @return Host-reported path or a captured failure.
+ */
+extern func rt_process_current() -> RtFsPath;
+
+/**
+ * Launch a child with explicit argv and stream selection.
+ *
+ * @param program Anchored executable spelling used for argv[0].
+ * @param args Borrowed arguments after argv[0].
+ * @param env Borrowed name=value overrides, last value wins.
+ * @param replace Start with an empty environment.
+ * @param cwd Optional child working directory.
+ * @param input Child stdin routing.
+ * @param output Child stdout routing.
+ * @param errout Child stderr routing.
+ * @return Owned child and requested parent endpoints or a captured failure.
+ */
+unsafe extern func rt_process_spawn(program: string, args: RtStrings, env: RtStrings, replace: bool,
+    cwd: string?, input: RtRoute, output: RtRoute, errout: RtRoute) -> RtChild;
+
+/**
+ * Observe and cache the termination status of a direct child.
+ *
+ * @param handle Live child wrapper.
+ * @param block Wait until the child exits.
+ * @return Running, cached exit status or captured failure.
+ */
+unsafe extern func rt_process_wait(handle: void*, block: bool) -> RtExit;
+
+/**
+ * Request termination of a live direct child.
+ *
+ * @param handle Live child wrapper.
+ * @param force Select forced termination.
+ * @return Request outcome or a captured failure.
+ */
+unsafe extern func rt_process_signal(handle: void*, force: bool) -> RtFsStatus;
+
+/**
+ * Reap the child and consume its native wrapper.
+ *
+ * @param handle Owned child wrapper, consumed exactly once.
+ * @return Final observation or captured failure.
+ */
+unsafe extern func rt_process_free(handle: void*) -> RtExit;

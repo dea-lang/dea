@@ -1,6 +1,6 @@
 # L1 Initiative 0006 - Process and Host Services
 
-- Version: 2026-11-22
+- Version: 2026-12-05
 - Status: Active
 - Kind: Initiative
 - Open plans:
@@ -32,8 +32,8 @@ requirements for this initiative or its stdlib plans.
 
 ## Current baseline
 
-- `std.system::system` runs one shell command string but does not model a child process or argument vector.
-- L1 has no pipe endpoints, wait status, child standard-stream redirection, or termination API.
+- `std.process` launches direct children with explicit argv, environment, cwd and stream routing.
+- `std.pipe` provides independently owned reader and writer endpoints with checked binary transfers.
 - `std.entropy` supplies fallible secure host bytes through the synchronous buffer range protocol. Native CI passed on
   all four platforms, and ADR-0064 records the completed feature. `std.rand` is deterministic and is not a secure
   entropy source.
@@ -73,9 +73,8 @@ ARM64, and Windows UCRT64. ADR-0065 records the accepted contract.
 
 ### Phase 2 - Process spawning and pipes (Stdlib Tier 2)
 
-Add anonymous pipe endpoints, child spawning, wait and try-wait, exit status, termination, and explicit standard-stream
-routing. Add executable lookup and current-executable discovery. Concurrent in-memory capture is deferred to L2;
-acceptance captures output to temporary files.
+Implemented process control, executable discovery and anonymous pipes. The L1 build-driver fixture captures each output
+stream to a separate private file and checks its exact bytes after waiting. Native platform validation remains open.
 
 Spawned plan: [process spawning and anonymous pipes].
 

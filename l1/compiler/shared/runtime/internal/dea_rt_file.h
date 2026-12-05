@@ -123,6 +123,7 @@ typedef struct DeaFile {
 #else
     int fd;
 #endif
+    int pipe_writer;
     int closed;
     int append;
     FsStatus close_result;
@@ -307,6 +308,44 @@ static FsStatus file_positional_handle(DeaFile *file) {
 }
 #endif
 
+#if defined(__linux__)
+#include <pthread.h>
+#include <signal.h>
+
+/**
+ * Write without delivering a new synchronous SIGPIPE to the calling thread.
+ *
+ * @param fd Open anonymous pipe writer.
+ * @param buffer Borrowed byte storage.
+ * @param count Positive byte count.
+ * @return Native write result with its original errno on failure.
+ */
+static ssize_t file_pipe_write(int fd, const void *buffer, size_t count) {
+    sigset_t mask, saved, pending;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGPIPE);
+    int rc = pthread_sigmask(SIG_BLOCK, &mask, &saved);
+    if (rc) { errno = rc; return -1; }
+    ssize_t written = -1;
+    if (sigpending(&pending) == 0) {
+        written = DEA_FILE_WRITE(fd, buffer, count);
+        int write_errno = errno;
+
+        /* Linux may queue SIGPIPE after copying a prefix if the last reader closes. */
+        if (((written > 0 && (size_t)written < count) || (written < 0 && write_errno == EPIPE)) &&
+            !sigismember(&pending, SIGPIPE)) {
+            struct timespec zero = {0, 0};
+            while (sigtimedwait(&mask, NULL, &zero) < 0 && errno == EINTR) {}
+        }
+        errno = write_errno;
+    }
+    int cause = errno;
+    pthread_sigmask(SIG_SETMASK, &saved, NULL);
+    errno = cause;
+    return written;
+}
+#endif
+
 /**
  * Perform one direct native transfer without implicit retries or buffering.
  *
@@ -376,6 +415,10 @@ static FileIo file_transfer(void *handle, void *buffer, dea_int count, dea_long 
     if (positional) {
         transferred = write_operation ? DEA_FILE_PWRITE(file->fd, buffer, request, native_offset)
                                       : DEA_FILE_PREAD(file->fd, buffer, request, native_offset);
+#if defined(__linux__)
+    } else if (file->pipe_writer && write_operation) {
+        transferred = file_pipe_write(file->fd, buffer, request);
+#endif
     } else {
         transferred = write_operation ? DEA_FILE_WRITE(file->fd, buffer, request)
                                       : DEA_FILE_READ(file->fd, buffer, request);
