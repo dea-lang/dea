@@ -1,0 +1,174 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+/**
+ * Blocking anonymous byte pipes with independently closable endpoints.
+ */
+module std.pipe;
+
+export opaque { PipeReader, PipeWriter }, PipeResult, PipeEnd, create, close, free_end,
+    read_some, read_exact, write_some, write_all, _reader, _writer, _reader_handle, _writer_handle;
+
+import sys.process;
+import std.bytes as bytes;
+import std.file as file;
+import std.os as os;
+
+/**
+ * Borrowed reader wrapper, valid until its owner is freed.
+ */
+struct PipeReader { file: file::File*; }
+
+/**
+ * Borrowed writer wrapper, valid until its owner is freed.
+ */
+struct PipeWriter { file: file::File*; }
+
+/**
+ * Each endpoint in a successful pair carries its own cleanup obligation.
+ */
+enum PipeResult { CreatedPipe(reader: PipeReader*, writer: PipeWriter*); PipeFailed(error: os::OsError); }
+
+/**
+ * Select either endpoint for close or consuming cleanup.
+ */
+enum PipeEnd { Reader(end: PipeReader*); Writer(end: PipeWriter*); }
+
+/**
+ * Adopt a newly owned native pipe reader.
+ *
+ * @param handle Native file wrapper.
+ * @return An owned endpoint.
+ */
+unsafe func _reader(handle: void*) -> PipeReader* {
+    return new PipeReader(file::_adopt_open_handle(handle));
+}
+
+/**
+ * Borrow a pipe reader for synchronous child routing.
+ *
+ * @param end Live endpoint.
+ * @return Borrowed native file wrapper.
+ */
+unsafe func _reader_handle(end: PipeReader*) -> void* {
+    return file::_borrow_handle(end.file);
+}
+
+/**
+ * Adopt a newly owned native pipe writer.
+ *
+ * @param handle Native file wrapper.
+ * @return An owned endpoint.
+ */
+unsafe func _writer(handle: void*) -> PipeWriter* {
+    return new PipeWriter(file::_adopt_open_handle(handle));
+}
+
+/**
+ * Borrow a pipe writer for synchronous child routing.
+ *
+ * @param end Live endpoint.
+ * @return Borrowed native file wrapper.
+ */
+unsafe func _writer_handle(end: PipeWriter*) -> void* {
+    return file::_borrow_handle(end.file);
+}
+
+/**
+ * Create a blocking, non-inheritable anonymous pipe.
+ *
+ * @return Two independent owners or a captured creation failure.
+ */
+func create() -> PipeResult {
+    let pair = rt_pipe_create();
+    if (pair.reader == null) { return PipeFailed(os::_os_error_from_rt(pair.error)); }
+    return CreatedPipe(_reader(pair.reader as void*), _writer(pair.writer as void*));
+}
+
+/**
+ * Close one endpoint, preserving its wrapper and first close outcome.
+ *
+ * @param end Live endpoint.
+ * @return First close outcome.
+ */
+func close(end: PipeEnd) -> file::CloseResult {
+    match (end) {
+        Reader(r) => { return file::close(r.file); }
+        Writer(w) => { return file::close(w.file); }
+    }
+}
+
+/**
+ * Close and consume one independently owned endpoint exactly once.
+ *
+ * @param end Endpoint from create, or an endpoint whose owner is being destroyed.
+ * @return First close outcome.
+ */
+func free_end(end: PipeEnd) -> file::CloseResult {
+    match (end) {
+        Reader(r) => {
+            let outcome = file::free_open_file_result(file::OpenedFile(r.file));
+            drop r;
+            return outcome;
+        }
+        Writer(w) => {
+            let outcome = file::free_open_file_result(file::OpenedFile(w.file));
+            drop w;
+            return outcome;
+        }
+    }
+}
+
+/**
+ * Read once into a checked logical byte range.
+ *
+ * @param end Open reader endpoint.
+ * @param buffer Borrowed byte buffer.
+ * @param start Logical byte offset.
+ * @param count Number of bytes requested.
+ * @return Transfer outcome including progress.
+ */
+func read_some(end: PipeReader*, buffer: bytes::ByteBuffer*, start: int, count: int) -> os::ReadResult {
+    return file::read_some(end.file, buffer, start, count);
+}
+
+/**
+ * Read until filled or EOF/failure into a checked logical byte range.
+ *
+ * @param end Open reader endpoint.
+ * @param buffer Borrowed byte buffer.
+ * @param start Logical byte offset.
+ * @param count Number of bytes requested.
+ * @return Transfer outcome including progress.
+ */
+func read_exact(end: PipeReader*, buffer: bytes::ByteBuffer*, start: int, count: int) -> file::ReadExactResult {
+    return file::read_exact(end.file, buffer, start, count);
+}
+
+/**
+ * Write once from a checked logical byte range.
+ *
+ * @param end Open writer endpoint.
+ * @param buffer Borrowed byte buffer.
+ * @param start Logical byte offset.
+ * @param count Number of bytes requested.
+ * @return Transfer outcome including progress.
+ */
+func write_some(end: PipeWriter*, buffer: bytes::ByteBuffer*, start: int, count: int) -> os::WriteResult {
+    return file::write_some(end.file, buffer, start, count);
+}
+
+/**
+ * Write until complete or failure from a checked logical byte range.
+ *
+ * @param end Open writer endpoint.
+ * @param buffer Borrowed byte buffer.
+ * @param start Logical byte offset.
+ * @param count Number of bytes requested.
+ * @return Transfer outcome including progress.
+ */
+func write_all(end: PipeWriter*, buffer: bytes::ByteBuffer*, start: int, count: int) -> file::WriteAllResult {
+    return file::write_all(end.file, buffer, start, count);
+}

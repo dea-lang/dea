@@ -7,6 +7,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#if defined(_UCRT)
+#include <corecrt_startup.h>
+#endif
 #endif
 
 /* =========================================================================
@@ -20,6 +23,9 @@
 
 static int _rt_argc = 0;
 static char** _rt_argv = NULL;
+#if defined(_WIN32) && defined(_UCRT)
+static wchar_t **_rt_wargv;
+#endif
 
 /**
  * Initialize command-line arguments.
@@ -33,6 +39,21 @@ void _rt_init_args(int argc, char** argv) {
 #endif
     _rt_argc = argc;
     _rt_argv = argv;
+#if defined(_WIN32) && defined(_UCRT)
+
+    /* A real UCRT entry point can recover Unicode arguments before code-page loss. */
+    _rt_wargv = NULL;
+    if (!argv || !__argv || argc != __argc) return;
+    if (argv != __argv) {
+        for (int i = 0; i < argc; i++)
+            if (!argv[i] || strcmp(argv[i], __argv[i])) return;
+    }
+    if (_configure_wide_argv(_crt_argv_unexpanded_arguments) || !__wargv)
+        _rt_panic("cannot initialize Windows Unicode arguments");
+    _rt_wargv = __wargv;
+    _rt_argc = 0;
+    while (_rt_wargv[_rt_argc]) _rt_argc++;
+#endif
 }
 
 /* -------------------------------------------------------------------------
@@ -161,6 +182,19 @@ dea_string rt_get_argv(dea_int i) {
     if (i < 0 || i >= _rt_argc) {
         _rt_panic_fmt("rt_get_argv: index %d out of bounds (argc=%d)", (int)i, _rt_argc);
     }
+#if defined(_WIN32) && defined(_UCRT)
+    if (_rt_wargv) {
+        const wchar_t *arg = _rt_wargv[i];
+        if (!*arg) return DEA_STRING_EMPTY;
+        int units = (int)wcslen(arg);
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, arg, units, NULL, 0, NULL, NULL);
+        if (!bytes) _rt_panic("cannot measure Windows Unicode argument");
+        dea_string result = _rt_alloc_string(bytes);
+        if (!WideCharToMultiByte(CP_UTF8, 0, arg, units, _rt_string_bytes(result), bytes, NULL, NULL))
+            _rt_panic("cannot convert Windows Unicode argument");
+        return result;
+    }
+#endif
     return _rt_dea_string_from_const_literal(_rt_argv[i]);
 }
 

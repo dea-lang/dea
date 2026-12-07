@@ -1,6 +1,6 @@
 # The L1 Standard Library
 
-Version: 2026-11-22
+Version: 2026-12-05
 
 The standard library provides ergonomic L1 modules (`std.*`) and low-level runtime bindings (`sys.*`).
 
@@ -17,15 +17,16 @@ For canonical ownership behavior around `new`/`drop`, ARC strings, and container
                              v
 +---------------------------------------------------------+
 |                      std.* Modules                      |
-| array, assert, bytes, dir, format, fs, hashmap, hashset, |
-| integer, io, linear_map, optional, os, path, rand, real, |
-| string, system, text, time, types, unit, vector         |
+| array, assert, bytes, dir, entropy, file, format, fs,   |
+| hashmap, hashset, integer, io, linear_map, optional,    |
+| os, path, pipe, process, rand, real, string, system,    |
+| temp, text, time, types, unit, vector                   |
 +---------------------------------------------------------+
                              |
                              v
 +---------------------------------------------------------+
 |                      sys.* Modules                      |
-|      hash, memory, os, real, rt, time (runtime API)     |
+| fs, hash, memory, os, process, real, rt, time           |
 +---------------------------------------------------------+
                              |
                              v
@@ -860,6 +861,85 @@ See [l1/docs/decisions/0045-direct-os-errors-and-io-results.md][os-results].
 | `to_lower`      | `func(c: byte) -> byte`                                   | Lowercases ASCII letter; returns input otherwise.                        |
 | `trim_s`        | `func(s: string) -> string`                               | Trims leading/trailing ASCII whitespace (`' '`, `'\n'`, `'\t'`, `'\r'`). |
 
+### `std.process`
+
+`spawn(program, options)` starts one direct child. It passes each argument literally, including empty strings, spaces,
+quotes and shell metacharacters. A successful `Spawned(child)` owns one cleanup obligation, shared by copies of the
+result. `SpawnFailed(error)` carries an `os::OsError`.
+
+Start with `defaults()` and set fields on the returned `SpawnOptions`.
+
+| Field                       | Contract                                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `args`                      | Optional borrowed `std.vector::StringVector*` of arguments after the executable name.     |
+| `env`                       | Optional borrowed string vector of `name=value` entries.                                  |
+| `replace_env`               | Start with an empty environment when true or the parent environment when false.           |
+| `cwd`                       | Optional child working directory. Relative paths start at the parent's working directory. |
+| `input`, `output`, `errout` | Independent `Stdio` selections. Each defaults to `Null`.                                  |
+
+Environment names must be nonempty and contain no equals sign. Values may be empty or contain equals signs. The last
+entry for a name wins. POSIX names are case-sensitive and Windows names are case-insensitive.
+
+Select `Inherit` for the corresponding open parent standard stream, `UseFile(f)` for a compatible open file, or `Piped`
+for a new parent endpoint. On POSIX, a child writing to a closed `Piped` output follows its own `SIGPIPE` disposition.
+`UseReader(r)` feeds stdin from an existing pipe. `UseWriter(w)` routes stdout or stderr to an existing pipe and shares
+that writer's native settings. On macOS a supplied Dea pipe writer suppresses `SIGPIPE`, so a native child writing after
+the last reader closes receives `EPIPE`.
+
+Options borrow their inputs for the duration of `spawn`. NUL inside an argument, path or environment entry fails
+validation. POSIX transports native bytes. Windows uses UTF-16 for the image path, CRT-quoted arguments and environment
+block and requires valid UTF-8 input. L1 programs using UCRT read startup arguments as UTF-8. Only selected child
+standard streams cross the spawn boundary. The caller retains its original file or pipe owners. A file route shares the
+open file's cursor.
+
+`pid(child)` returns a `long` process identifier. For `Piped`, `stdin(child)` borrows a parent-side `PipeWriter*`, and
+`stdout(child)` and `stderr(child)` borrow parent-side `PipeReader*` values. Other routes return `null`. Close the stdin
+writer to send EOF. Read piped output while the child can still make progress. Waiting first can deadlock if a child
+fills a pipe. For independent binary captures of arbitrary size, route stdout and stderr to two `std.temp` files, wait,
+rewind and read each file.
+
+`wait(child)` blocks and `try_wait(child)` polls. Both return `Finished(Exited(code))` for an ordinary exit,
+`Finished(Signaled(signal))` for POSIX signal termination, or `WaitFailed(error)`. A poll also returns `Running`. Both
+replay the first observed terminal status. Windows reports its unsigned 32-bit exit code widened to `long`.
+`terminate(child)` sends SIGTERM on POSIX and `kill(child)` sends SIGKILL. Both call `TerminateProcess` with code 1 on
+Windows. Success acknowledges the request. Call `wait` to observe completion. A child already observed to have exited
+returns `InvalidHandle` on either request.
+
+Consume a successful result exactly once with `free_spawn_result(result)`. It closes owned pipe ends, waits, reaps the
+direct child and releases its wrapper. This operation can block. Its return value reports the final wait outcome. Call
+`pipe::close` before cleanup to inspect an endpoint's close result. A failed spawn owns nothing and cleanup returns its
+original error. Serialize operations on a process owner and leave reaping to that owner. POSIX spawn returns
+`Unsupported` when SIGCHLD is ignored or automatic reaping is enabled with `SA_NOCLDWAIT`. Keep children waitable until
+cleanup.
+
+`find_executable(name)` returns an `fs::PathResult`. An explicit path bypasses search. A bare name searches the parent
+`PATH` in order, even when the child replaces its environment. Empty components select the current directory, relative
+components start there, and an unset `PATH` yields `NotFound`. POSIX checks execute access to a regular file using the
+effective credentials of the launching process. Windows follows file links, checks execute access and recognizes App
+Execution Aliases. It appends `.exe` to a suffixless name and accepts explicit `.exe` or `.com` case-insensitively.
+Shell scripts requiring a Windows command interpreter must be launched by explicitly selecting that interpreter. Search
+continues past missing or inaccessible candidates, retaining a permission failure if no candidate succeeds. Other
+inspection errors propagate. The selected absolute spelling preserves the final alias and becomes the child's first
+argument before applying `cwd`.
+
+`current_executable()` queries the host image path through `/proc/self/exe`, `_NSGetExecutablePath` or
+`GetModuleFileNameW`. The host may return a different alias or spelling from the original invocation. Unavailable image
+information returns a captured error. A returned path can be renamed, replaced or deleted before a later launch.
+
+### `std.pipe`
+
+`create()` returns `CreatedPipe(reader, writer)` or `PipeFailed(error)`. Each successful endpoint has its own cleanup
+obligation. `read_some` and `read_exact` take a `PipeReader*`, a pre-sized `std.bytes::ByteBuffer*`, a start and a
+count. `write_some` and `write_all` take a `PipeWriter*` and the same buffer range. The operations reuse the byte
+counts, bounds checks and partial-progress results from `std.file`. Reads report EOF after the last writer closes and
+all buffered bytes have been consumed. A write with no readers returns `BrokenPipe`. If the last reader closes during a
+Linux write, `write_some` reports any bytes already accepted. POSIX pipe writes preserve the caller's signal
+disposition.
+
+`close(Reader(r))` and `close(Writer(w))` retire only the selected endpoint and replay its first close outcome.
+`free_end(Reader(r))` and `free_end(Writer(w))` consume the independent owners returned by `create()`, including
+already-closed ones. Endpoints borrowed from a spawned process support `close` and are freed by process cleanup.
+
 ### `std.system`
 
 **Imports:** `sys.rt`
@@ -1116,6 +1196,16 @@ The normal and traced runtime symbol manifests contain the same direct-error sur
 | `rt_stderr_write_result` | `unsafe func(buf: byte*?, count: int) -> RtIoResult`    | Returns one direct stderr write result.                      |
 | `rt_flush_stdout_result` | `func() -> RtIoResult`                                  | Returns one direct stdout stdio flush result.                |
 | `rt_flush_stderr_result` | `func() -> RtIoResult`                                  | Returns one direct stderr stdio flush result.                |
+
+### Declared in `sys.process` (7)
+
+| Functions                               | Native transport                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `rt_process_find`, `rt_process_current` | Owned `sys.fs::RtFsPath` with the selected spelling or an error.                           |
+| `rt_pipe_create`                        | `RtPipe` with two independently owned native file wrappers.                                |
+| `rt_process_spawn`                      | `RtChild` with a native child owner, widened PID, and optional parent-side endpoints.      |
+| `rt_process_wait`, `rt_process_free`    | `RtExit` with the observed state and native exit or signal value. Free consumes the owner. |
+| `rt_process_signal`                     | `sys.fs::RtFsStatus` after requesting ordinary or forced termination.                      |
 
 ### Declared in `sys.rt` (52)
 

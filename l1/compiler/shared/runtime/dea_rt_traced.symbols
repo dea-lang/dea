@@ -165,6 +165,7 @@ rt_memset
 rt_os_error_from_errno
 rt_os_error_from_win32
 rt_os_error_message
+rt_pipe_create
 rt_print
 rt_print_bool
 rt_print_bool_stderr
@@ -183,6 +184,12 @@ rt_print_ulong
 rt_print_ulong_stderr
 rt_println
 rt_println_stderr
+rt_process_current
+rt_process_find
+rt_process_free
+rt_process_signal
+rt_process_spawn
+rt_process_wait
 rt_rand
 rt_read_char
 rt_read_file_all

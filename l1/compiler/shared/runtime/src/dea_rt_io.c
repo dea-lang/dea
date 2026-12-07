@@ -8,6 +8,9 @@
 #endif
 
 #ifndef _WIN32
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #ifndef _DARWIN_C_SOURCE
 #define _DARWIN_C_SOURCE 1
 #endif
@@ -112,6 +115,9 @@ extern void DEA_RUNTIME_OS_CLEARERR(FILE *stream);
 
 /* Stateful file operations reuse the direct filesystem transports. */
 #include "../internal/dea_rt_file.h"
+
+/* Process streams reuse the direct file wrapper and filesystem path conversions. */
+#include "../internal/dea_rt_process.h"
 
 /* Temporary owners adopt the existing native file wrapper. */
 #include "../internal/dea_rt_temp.h"

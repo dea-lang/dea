@@ -642,6 +642,96 @@ struct __deaM3sys2fsS13RtTempCleanup {
 };
 #endif
 
+#ifndef DEA_DEFINED___deaM3sys7processS6RtPipe
+#define DEA_DEFINED___deaM3sys7processS6RtPipe
+
+/**
+ * Two independently owned native file wrappers.
+ */
+struct __deaM3sys7processS6RtPipe {
+    void *reader;
+    void *writer;
+    struct __deaM3sys2osS9RtOsError error;
+};
+#endif
+
+#ifndef DEA_DEFINED___deaM3sys7processS9RtStrings
+#define DEA_DEFINED___deaM3sys7processS9RtStrings
+
+/**
+ * Synchronous borrow of a contiguous vector of Dea strings.
+ */
+struct __deaM3sys7processS9RtStrings {
+    void *data;
+    dea_int count;
+};
+#endif
+
+#ifndef DEA_DEFINED___deaM3sys7processS7RtRoute
+#define DEA_DEFINED___deaM3sys7processS7RtRoute
+
+/**
+ * Stream routing tag and optional borrowed file wrapper.
+ */
+struct __deaM3sys7processS7RtRoute {
+    dea_int kind;
+    void *file;
+};
+#endif
+
+#ifndef DEA_DEFINED___deaM3sys7processS7RtChild
+#define DEA_DEFINED___deaM3sys7processS7RtChild
+
+/**
+ * Owned child and optional parent ends of the requested pipes.
+ */
+struct __deaM3sys7processS7RtChild {
+    void *handle;
+    dea_long id;
+    void *input;
+    void *output;
+    void *errout;
+    struct __deaM3sys2osS9RtOsError error;
+};
+#endif
+
+#ifndef DEA_DEFINED___deaM3sys7processS6RtExit
+#define DEA_DEFINED___deaM3sys7processS6RtExit
+
+/**
+ * Running, exited, signaled or failed child observation.
+ */
+struct __deaM3sys7processS6RtExit {
+    dea_int state;
+    dea_long code;
+    struct __deaM3sys2osS9RtOsError error;
+};
+#endif
+
+/* Create an anonymous pipe with separately owned endpoints. */
+struct __deaM3sys7processS6RtPipe rt_pipe_create(void);
+
+/* Find an executable using the parent environment. */
+struct __deaM3sys2fsS8RtFsPath rt_process_find(dea_string name);
+
+/* Discover the executable image of the calling process. */
+struct __deaM3sys2fsS8RtFsPath rt_process_current(void);
+
+/* Launch a child with explicit argv and stream selection. */
+struct __deaM3sys7processS7RtChild rt_process_spawn(
+    dea_string program, struct __deaM3sys7processS9RtStrings args, struct __deaM3sys7processS9RtStrings env,
+    dea_bool replace, dea_opt_string cwd, struct __deaM3sys7processS7RtRoute input,
+    struct __deaM3sys7processS7RtRoute output, struct __deaM3sys7processS7RtRoute errout);
+
+/* Observe and cache the termination status of a direct child. */
+struct __deaM3sys7processS6RtExit rt_process_wait(void *handle, dea_bool block);
+
+/* Request termination of a live direct child. */
+struct __deaM3sys2fsS10RtFsStatus rt_process_signal(void *handle, dea_bool force);
+
+/* Reap the child and consume its native wrapper. */
+struct __deaM3sys7processS6RtExit rt_process_free(void *handle);
+
 /* Inspect the selected system temporary directory. */
 struct __deaM3sys2fsS8RtFsPath rt_temp_parent(void);
 

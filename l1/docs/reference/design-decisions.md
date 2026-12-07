@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-11-25
+Version: 2026-12-05
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -760,8 +760,8 @@ positive partial transfers succeed. Interrupted operations return without an imp
 Additive `std.io` standard-stream result helpers establish the first consumer while preserving the existing nullable,
 sentinel, and void APIs. They retain asserted byte-array range checks. Writes count acceptance by C stdio, flush reports
 delayed output errors, and neither operation requests filesystem durability or changes `SIGPIPE` policy. `std.file` uses
-the common attempt results and adds exact/all results that retain accumulated progress on terminal outcomes. Process
-spawning and networking remain separate work.
+the common attempt results and adds exact/all results that retain accumulated progress on terminal outcomes. `std.pipe`
+reuses these transfer results for anonymous byte pipes.
 
 See [l1/docs/decisions/0045-direct-os-errors-and-io-results.md][os-results].
 

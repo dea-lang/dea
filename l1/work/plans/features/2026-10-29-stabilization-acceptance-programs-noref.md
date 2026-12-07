@@ -25,6 +25,9 @@ workloads establish practical capability without migrating compiler-private supp
 3. Binary copier: copy arbitrary bytes in bounded reusable chunks, handling partial transfers and failures. Validate
    exact contents and byte count independently, with inputs larger than the working buffer.
 
+The build-driver fixture is implemented in [l1/compiler/tests/fixtures/process_runtime/process_main.l1][build-driver].
+Its integration test runs both environment modes and checks the exact file bytes and exit status.
+
 ## Verification
 
 Run actual `.l1` programs against the delivered target stdlib. Cover spaces, quotes, empty arguments, Unicode, binary
@@ -40,3 +43,7 @@ declaration.
   - ADR: None
   - Rationale: These programs validate the stabilization initiative's contracts without introducing an independent
     architecture.
+
+## References
+
+[build-driver]: ../../../compiler/tests/fixtures/process_runtime/process_main.l1

@@ -8,6 +8,9 @@
  * Fixture-only host substitutions for creation, publication and cleanup failures.
  */
 #ifndef _WIN32
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #define _DARWIN_C_SOURCE 1
 #define _DEFAULT_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
@@ -133,7 +136,7 @@ BOOL temp_probe_close(HANDLE handle) {
  * @return Native or injected outcome.
  */
 static int temp_probe_fcntl(int fd, int command, ...) {
-    if (command == F_GETFD) return fcntl(fd, command);
+    if (command == F_GETFD || command == F_GETFL) return fcntl(fd, command);
     va_list args;
     va_start(args, command);
     int argument = va_arg(args, int);
