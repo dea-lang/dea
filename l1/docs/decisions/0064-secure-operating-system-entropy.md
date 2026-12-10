@@ -1,7 +1,7 @@
 # ADR-0064: Secure Operating-System Entropy
 
 - Decision date: 2026-11-20
-- Last edited: 2026-11-20
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -63,6 +63,8 @@ keeps native operations out of the buffer module.
 
 ## Related Plans
 
+- [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services]
+
 - [l1/work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md][entropy-plan]
 
 ## Current Docs
@@ -73,6 +75,7 @@ keeps native operations out of the buffer module.
 
 [design]: ../reference/design-decisions.md#secure-operating-system-entropy
 [entropy-plan]: ../../work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md
+[host-services]: ../../work/initiatives/closed/0006-process-and-host-services.md
 [os-errors]: 0045-direct-os-errors-and-io-results.md
 [ownership]: ../reference/ownership.md#stdentropy-randombytesresult
 [range-actions]: 0063-synchronous-byte-buffer-range-actions.md

@@ -3,7 +3,7 @@
 ## Audit standard-library capability coverage
 
 - Date: 2026-08-30
-- Last reviewed: 2026-11-05
+- Last reviewed: 2026-12-10
 - Status: Draft
 - Title: Document portable systems capability and C99 coverage for the L1 standard library
 - Kind: Feature
@@ -18,7 +18,7 @@
   - `scripts/check_adr_impact.py`
 - Related:
   - `l1/work/initiatives/closed/0005-filesystem-and-stream-io.md`
-  - `l1/work/initiatives/0006-process-and-host-services.md`
+  - `l1/work/initiatives/closed/0006-process-and-host-services.md`
   - `l2/work/initiatives/0001-blocking-networking.md`
   - `l2/work/initiatives/0002-data-format-modules.md`
 - Repro: `rg -n "^## |^### " l1/docs/reference/standard-library.md l1/compiler/shared/l1/stdlib`
@@ -31,9 +31,8 @@ planned, what Dea intentionally replaces, what belongs to FFI/packages, and what
 
 ## Scheduling and Maintenance
 
-Defer the comprehensive audit until the main L1 stdlib additions have landed and their public reference documentation
-describes the delivered APIs. Complete the audit and reconcile its findings before declaring L1 stable. Its current
-readiness is `not-ready` because preceding stdlib delivery is now an explicit prerequisite.
+The required L1 library additions have landed and their public contracts are documented. The audit is ready to begin.
+Complete the matrix and reconcile its findings before declaring L1 stable.
 
 Use [l1/docs/roadmap.md][roadmap] to identify the main additions at stabilization. Streams, networking, JSON, file
 watching, concurrency, owned slices, and broader C interoperability are deferred to L2 and outside this scheduling gate.

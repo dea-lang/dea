@@ -1,7 +1,7 @@
 # ADR-0050: Wide Time and Monotonic Deadlines
 
 - Decision date: 2026-10-28
-- Last edited: 2026-10-28
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -47,7 +47,7 @@ monotonic source. Scheduling has no hard real-time upper-latency guarantee.
 ## Related Plans
 
 - [l1/work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md][time-plan]
-- [l1/work/initiatives/0006-process-and-host-services.md][host-services]
+- [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services]
 
 ## Current Docs
 
@@ -57,6 +57,6 @@ monotonic source. Scheduling has no hard real-time upper-latency guarantee.
 
 [abi]: ../specs/compiler/abi.md
 [design]: ../reference/design-decisions.md
-[host-services]: ../../work/initiatives/0006-process-and-host-services.md
+[host-services]: ../../work/initiatives/closed/0006-process-and-host-services.md
 [stdlib]: ../reference/standard-library.md
 [time-plan]: ../../work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md

@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-05
+Version: 2026-12-10
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -851,6 +851,18 @@ retains the original object identity independently of the file handle and the pu
 publish a file before cleanup. Cleanup consumes the owner even on failure and reports the failed operation, affected
 path, and number of entries removed. See [l1/docs/decisions/0065-secure-temporary-files-and-directories.md][temp-adr].
 
+## Shell-Free Processes and Anonymous Pipes
+
+A process result owns its child and any new parent pipe endpoints. Callers select each inherited stream and retain
+ownership of supplied files and pipes. See
+[l1/docs/decisions/0066-shell-free-processes-and-pipe-ownership.md][process-ownership].
+
+Executable search uses the parent's environment and anchors the selected spelling before changing the child's working
+directory. See [l1/docs/decisions/0067-executable-discovery-and-alias-preservation.md][executable-discovery].
+
+For independent stdout and stderr capture, callers can route each stream to a private file, wait, and read the exact
+bytes. See [l1/docs/decisions/0068-explicit-child-output-capture.md][output-capture].
+
 ## Wide Time, Monotonic Deadlines, and Explicit Sleep Interruption
 
 `std.time` uses signed `long` seconds and normalized `int` nanoseconds. Checked second arithmetic and explicit
@@ -878,6 +890,7 @@ See [l1/docs/decisions/0050-wide-time-and-monotonic-deadlines.md][time-width] an
 [entropy-adr]: ../decisions/0064-secure-operating-system-entropy.md
 [entropy-library]: standard-library.md#stdentropy
 [entropy-ownership]: ownership.md#stdentropy-randombytesresult
+[executable-discovery]: ../decisions/0067-executable-discovery-and-alias-preservation.md
 [file-buffers]: ../decisions/0059-presized-byte-buffer-file-transfers.md
 [file-flush]: ../decisions/0056-direct-file-io-and-flush-liveness.md
 [file-library]: standard-library.md#stdfile
@@ -894,6 +907,8 @@ See [l1/docs/decisions/0050-wide-time-and-monotonic-deadlines.md][time-width] an
 [filesystem-width]: ../decisions/0037-wide-filesystem-metadata.md
 [nullable-widening]: ../../../docs/specs/language/nullable-numeric-widening.md
 [os-results]: ../decisions/0045-direct-os-errors-and-io-results.md
+[output-capture]: ../decisions/0068-explicit-child-output-capture.md
+[process-ownership]: ../decisions/0066-shell-free-processes-and-pipe-ownership.md
 [stdlib-io-delivery]: ../decisions/0061-stdlib-first-io-delivery-boundary.md
 [temp-adr]: ../decisions/0065-secure-temporary-files-and-directories.md
 [time-sleep]: ../decisions/0051-explicit-sleep-interruption-and-restart.md

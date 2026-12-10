@@ -1,6 +1,6 @@
 # L1 Project Status
 
-Version: 2026-12-05
+Version: 2026-12-10
 
 This document summarizes what is implemented in the Dea/L1 subtree today.
 
@@ -294,8 +294,9 @@ namespace separately from Win32 loader errors. `random_bytes` frees a partial bu
 `std.os` and `sys.os` supply normalized OS errors with captured native domain/code data and concrete read, write, and
 flush results. Additive `std.io` standard-stream result helpers distinguish clean EOF, timeout, interrupted or other
 failure, and successful partial transfers. Existing helpers retain their signatures. `std.file` consumes these attempt
-results and adds exact/all transfers with accumulated progress. Process consumers remain planned L1 work; networking is
-deferred to L2. The contract is recorded in [l1/docs/decisions/0045-direct-os-errors-and-io-results.md][os-results].
+results and adds exact/all transfers with accumulated progress. `std.pipe` uses these results for process I/O.
+Networking is deferred to L2. The contract is recorded in
+[l1/docs/decisions/0045-direct-os-errors-and-io-results.md][os-results].
 
 `std.fs` now supplies structured metadata, native identity, absolute/canonical paths, directory creation/removal,
 rename/replace, exclusive copying, and working-directory operations. `std.dir` provides owned streaming cursors,

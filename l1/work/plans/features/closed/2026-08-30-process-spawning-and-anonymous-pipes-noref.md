@@ -2,14 +2,14 @@
 
 ## Add process spawning and anonymous pipes
 
-- Date: 2026-08-30
-- Last reviewed: 2026-12-05
-- Status: Implemented, native platform validation pending
+- Date: 2026-12-10
+- Last reviewed: 2026-12-10
+- Status: Completed
 - Title: Add shell-free process spawning, waiting, and anonymous pipe endpoints
 - Kind: Feature
 - Priority: Medium
 - Stdlib Tier: 2
-- Parent Initiative: `l1/work/initiatives/0006-process-and-host-services.md`
+- Parent Initiative: `l1/work/initiatives/closed/0006-process-and-host-services.md`
 - Subsystem: Stdlib / runtime / process control / I/O
 - Modules:
   - `l1/compiler/shared/l1/stdlib/std/process.l1`
@@ -28,7 +28,7 @@
   - `l1/compiler/tests/fixtures/process_runtime/`
   - `l1/compiler/tests/analysis_trace_test.l0`
 - Related:
-  - `l1/work/initiatives/0006-process-and-host-services.md`
+  - `l1/work/initiatives/closed/0006-process-and-host-services.md`
   - `l1/work/initiatives/closed/0005-filesystem-and-stream-io.md`
   - `l1/work/plans/features/closed/2026-08-30-os-error-and-io-results-noref.md`
   - `l1/work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md`
@@ -37,8 +37,8 @@
 
 ## Summary
 
-Replace `std.system::system` as the only child-execution option with a typed, shell-free process API and first-class
-anonymous pipe endpoints. The existing shell helper remains available as an explicitly shell-oriented convenience.
+L1 provides a typed, shell-free process API and independently owned anonymous pipe endpoints. The existing shell helper
+remains available as an explicitly shell-oriented convenience.
 
 ## Stdlib-First Direction and Reference Material
 
@@ -71,7 +71,8 @@ required.
 
 1. The primary API never invokes a shell and never concatenates arguments into a command string.
 2. Pipe ends have separate ownership and close behavior.
-3. On POSIX, writes to a closed pipe return `BrokenPipe` rather than terminating the process through `SIGPIPE`.
+3. A runtime pipe write with no readers returns `BrokenPipe`. If a Linux write accepted a prefix before the last reader
+   closed, the call reports that progress.
 4. Child inheritance is opt-in and limited to explicitly selected endpoints.
 5. `wait` is idempotence-defined, and `try_wait` distinguishes running, exited, and failure.
 6. `ExitStatus` distinguishes normal exit from signal or host termination where available.
@@ -104,8 +105,9 @@ partial writes after reader closure and executable lookup with different real an
 Intel with Clang 20.1.8 and Linux x86_64 with GCC 12.2.0 passed the public process and pipe tests and both child traces
 with zero leaked object or string pointers. macOS also passed file and OS regressions and analysis trace. The runtime
 and native probe cross-compiled for Windows x64, and the probe passed under Wine 11.15. A macOS comparison of 9,331
-quoted argument spellings matched Python's Windows CRT encoding. Native macOS ARM and Windows UCRT64 runs remain
-pending.
+quoted argument spellings matched Python's Windows CRT encoding. Unified CI passed `make -C l1 test-ci` on Linux x86_64,
+macOS Intel, macOS ARM64, and Windows UCRT64. Each platform passed `process_runtime_test.py`, including file-routed
+binary capture, and the `process_main` and `pipe_main` child traces reported zero leaked object or string pointers.
 
 ## Non-Goals
 
@@ -122,20 +124,20 @@ pending.
   normalization, and termination semantics.
   - Scope: L1
   - Disposition: New ADR
-  - ADR: `l1/docs/decisions/`
+  - ADR: `l1/docs/decisions/0066-shell-free-processes-and-pipe-ownership.md`
   - Rationale: These choices form the portable security, lifetime, and behavior contract for compiler drivers and build
     tools that launch child processes.
 - Decision: Define executable search and current-executable discovery independently of shell interpretation and
   invocation-time working-directory changes.
   - Scope: L1
   - Disposition: New ADR
-  - ADR: `l1/docs/decisions/`
+  - ADR: `l1/docs/decisions/0067-executable-discovery-and-alias-preservation.md`
   - Rationale: Search order, Windows suffix selection, alias preservation, and host-discovered identity are durable
     process API behavior.
 - Decision: Defer concurrent in-memory output capture and use explicit file/pipe routing in L1.
   - Scope: L1
   - Disposition: New ADR
-  - ADR: `l1/docs/decisions/`
+  - ADR: `l1/docs/decisions/0068-explicit-child-output-capture.md`
   - Rationale: Compiler drivers can capture output through temporary files without adding concurrent draining, timeout,
     and buffering policy to the L1 stabilization boundary.
 
@@ -153,5 +155,5 @@ pending.
 8. The acceptance build driver captures stdout and stderr to temporary files and inspects exact binary output after
    waiting. No generic stream or concurrent capture helper is required.
 
-[compiler-support]: ../../../compiler/support/compiler_support.c
-[platform-support]: ../../../compiler/support/preparation/platform.h
+[compiler-support]: ../../../../compiler/support/compiler_support.c
+[platform-support]: ../../../../compiler/support/preparation/platform.h

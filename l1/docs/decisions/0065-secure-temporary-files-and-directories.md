@@ -1,7 +1,7 @@
 # ADR-0065: Secure Temporary Files and Directories
 
 - Decision date: 2026-11-22
-- Last edited: 2026-11-22
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -43,6 +43,8 @@ an identity mismatch.
 
 ## Related Plans
 
+- [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services]
+
 - [l1/work/plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md][plan]
 
 ## Current Docs
@@ -52,6 +54,7 @@ an identity mismatch.
 - [l1/docs/reference/design-decisions.md][design]
 
 [design]: ../reference/design-decisions.md#secure-temporary-files-and-directories
+[host-services]: ../../work/initiatives/closed/0006-process-and-host-services.md
 [ownership]: ../reference/ownership.md
 [plan]: ../../work/plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md
 [stdlib]: ../reference/standard-library.md#stdtemp

@@ -9,7 +9,7 @@
 - Kind: Feature
 - Priority: Medium
 - Stdlib Tier: 3
-- Parent Initiative: `l1/work/initiatives/0006-process-and-host-services.md`
+- Parent Initiative: `l1/work/initiatives/closed/0006-process-and-host-services.md`
 - Subsystem: Stdlib / runtime / time
 - Modules:
   - `l1/compiler/shared/l1/stdlib/std/time.l1`
@@ -31,7 +31,7 @@
   - `l1/compiler/tests/io_runtime_test.py`
   - `l1/compiler/tests/runtime_symbol_manifest_test.py`
 - Related:
-  - `l1/work/initiatives/0006-process-and-host-services.md`
+  - `l1/work/initiatives/closed/0006-process-and-host-services.md`
   - `l2/work/initiatives/0001-blocking-networking.md`
   - `l1/work/plans/features/closed/2026-08-30-wide-filesystem-metadata-noref.md`
   - [l1/work/plans/features/closed/2026-08-30-os-error-and-io-results-noref.md][os-errors]

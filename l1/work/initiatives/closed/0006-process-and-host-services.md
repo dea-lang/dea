@@ -1,11 +1,11 @@
 # L1 Initiative 0006 - Process and Host Services
 
-- Version: 2026-12-05
-- Status: Active
+- Version: 2026-12-10
+- Status: Completed
 - Kind: Initiative
-- Open plans:
-  - `l1/work/plans/features/2026-08-30-process-spawning-and-anonymous-pipes-noref.md`
+- Open plans: (none)
 - Closed plans:
+  - `l1/work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md`
   - `l1/work/plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md`
   - `l1/work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md`
   - `l1/work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md`
@@ -73,10 +73,12 @@ ARM64, and Windows UCRT64. ADR-0065 records the accepted contract.
 
 ### Phase 2 - Process spawning and pipes (Stdlib Tier 2)
 
-Implemented process control, executable discovery and anonymous pipes. The L1 build-driver fixture captures each output
-stream to a separate private file and checks its exact bytes after waiting. Native platform validation remains open.
+Completed. The build-driver fixture passes literal arguments and captures stdout and stderr to separate private files,
+then waits and verifies the exit status and exact output bytes. Unified CI passed L1 `make test-ci` on Linux x86_64,
+macOS Intel, macOS ARM64, and Windows UCRT64. The process runtime suite and both child traces passed on each platform
+with zero leaked object or string pointers in the traces. All four host-service plans are closed.
 
-Spawned plan: [process spawning and anonymous pipes].
+[l1/work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md][process spawning and anonymous pipes]
 
 ### Phase 3 - Sleep, deadlines, and timeouts (Stdlib Tier 3)
 
@@ -104,11 +106,21 @@ Spawned plan: [time width, sleep, and deadlines].
 ## ADR Impact
 
 - Decision: Define shell-free process spawning, separately owned anonymous pipe endpoints, explicit standard-stream
-  routing, executable discovery, and non-inherited native handles by default.
+  routing, and inheritance of selected handles.
   - Scope: L1
   - Disposition: New ADR
-  - ADR: `l1/docs/decisions/`
+  - ADR: `l1/docs/decisions/0066-shell-free-processes-and-pipe-ownership.md`
   - Rationale: Process construction and endpoint inheritance are durable portability, security, and ownership contracts.
+- Decision: Anchor executable discovery in the parent and preserve the selected alias.
+  - Scope: L1
+  - Disposition: New ADR
+  - ADR: `l1/docs/decisions/0067-executable-discovery-and-alias-preservation.md`
+  - Rationale: Search and working-directory rules determine which program a caller launches.
+- Decision: Let callers select files or pipes for child output capture.
+  - Scope: L1
+  - Disposition: New ADR
+  - ADR: `l1/docs/decisions/0068-explicit-child-output-capture.md`
+  - Rationale: Output routing determines when callers can wait and who owns capture storage.
 - Decision: Separate secure operating-system entropy from deterministic pseudorandom generation.
   - Scope: L1
   - Disposition: Covered by ADR
@@ -134,9 +146,9 @@ Spawned plan: [time width, sleep, and deadlines].
 
 ## References
 
-[initiative 0005]: closed/0005-filesystem-and-stream-io.md
-[l1 roadmap]: ../../docs/roadmap.md
-[process spawning and anonymous pipes]: ../plans/features/2026-08-30-process-spawning-and-anonymous-pipes-noref.md
-[secure os entropy]: ../plans/features/closed/2026-08-30-secure-os-entropy-noref.md
-[secure temporary objects]: ../plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md
-[time width, sleep, and deadlines]: ../plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md
+[initiative 0005]: 0005-filesystem-and-stream-io.md
+[l1 roadmap]: ../../../docs/roadmap.md
+[process spawning and anonymous pipes]: ../../plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md
+[secure os entropy]: ../../plans/features/closed/2026-08-30-secure-os-entropy-noref.md
+[secure temporary objects]: ../../plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md
+[time width, sleep, and deadlines]: ../../plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md

@@ -8,7 +8,7 @@
 - Kind: Feature
 - Priority: Medium
 - Stdlib Tier: 2
-- Parent Initiative: `l1/work/initiatives/0006-process-and-host-services.md`
+- Parent Initiative: `l1/work/initiatives/closed/0006-process-and-host-services.md`
 - Subsystem: Stdlib / runtime / host services
 - Modules:
   - `l1/compiler/shared/l1/stdlib/std/entropy.l1`
@@ -24,7 +24,7 @@
   - `l1/compiler/tests/entropy_native_simulation.py`
   - `l1/compiler/tests/fixtures/entropy_runtime/`
 - Related:
-  - `l1/work/initiatives/0006-process-and-host-services.md`
+  - `l1/work/initiatives/closed/0006-process-and-host-services.md`
   - `l1/work/plans/features/closed/2026-08-30-os-error-and-io-results-noref.md`
   - [l1/work/plans/refactors/closed/2026-11-10-byte-buffer-range-actions-noref.md][range-actions]
 - Repro: From `l1/`, `make test-compiler TESTS="entropy_runtime_test.py"`; focused child traces and allocation checks

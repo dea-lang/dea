@@ -1,7 +1,7 @@
 # ADR-0051: Explicit Sleep Interruption and Restart
 
 - Decision date: 2026-10-28
-- Last edited: 2026-10-28
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -49,7 +49,7 @@ Windows timer/wait failures are host failures; this path does not manufacture PO
 ## Related Plans
 
 - [l1/work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md][time-plan]
-- [l1/work/initiatives/0006-process-and-host-services.md][host-services]
+- [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services]
 
 ## Current Docs
 
@@ -58,7 +58,7 @@ Windows timer/wait failures are host failures; this path does not manufacture PO
 - [l1/docs/project-status.md][status]
 
 [design]: ../reference/design-decisions.md
-[host-services]: ../../work/initiatives/0006-process-and-host-services.md
+[host-services]: ../../work/initiatives/closed/0006-process-and-host-services.md
 [status]: ../project-status.md
 [stdlib]: ../reference/standard-library.md
 [time-plan]: ../../work/plans/features/closed/2026-08-30-time-width-sleep-and-deadlines-noref.md

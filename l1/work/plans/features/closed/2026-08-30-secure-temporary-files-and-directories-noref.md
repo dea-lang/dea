@@ -8,7 +8,7 @@
 - Kind: Feature
 - Priority: Medium
 - Stdlib Tier: 2
-- Parent Initiative: `l1/work/initiatives/0006-process-and-host-services.md`
+- Parent Initiative: `l1/work/initiatives/closed/0006-process-and-host-services.md`
 - Subsystem: Stdlib / runtime / filesystem / tooling
 - Modules:
   - `l1/compiler/shared/l1/stdlib/std/temp.l1`
@@ -23,7 +23,7 @@
   - `l1/compiler/tests/temp_runtime_test.py`
   - `l1/compiler/tests/analysis_trace_test.l0`
 - Related:
-  - `l1/work/initiatives/0006-process-and-host-services.md`
+  - `l1/work/initiatives/closed/0006-process-and-host-services.md`
   - `l1/work/initiatives/closed/0005-filesystem-and-stream-io.md`
   - `l1/work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md`
 - Repro:

@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-05
+Version: 2026-12-10
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -390,9 +390,6 @@ file-watch design, and concurrency now belong to L2.
 
 - [l1/work/initiatives/0003-c-ffi.md][c-ffi] remains on hold. Broader first-class C interoperability is deferred to L2;
   the existing L1 history is preserved.
-- [l1/work/initiatives/0006-process-and-host-services.md][host-services] tracks native validation of the implemented
-  shell-free process and anonymous pipe APIs. Secure entropy, temporary objects, and time/deadline work are complete.
-  Process output uses explicit files or pipes. Concurrent in-memory capture is deferred.
 - [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][explicit-profiles] has completed phases A
   through C and implements Phase D's P1689R5 report and external Make adapter in
   [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][dependency-discovery].
@@ -413,6 +410,10 @@ file-watch design, and concurrency now belong to L2.
 - Initiative [l1/work/initiatives/closed/0005-filesystem-and-stream-io.md][filesystem-io] completed OS errors, wide
   metadata, path operations, owned directory traversal, dynamic byte buffers, and file handles. Native CI passed on all
   four platforms, and the architectural decisions are recorded. Streams and file watching belong to L2.
+- [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services] completed secure entropy, private
+  temporary objects, time and deadlines, and shell-free process spawning with anonymous pipes. All four supported
+  platforms passed the runtime suite and both child traces recorded in
+  [l1/work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md][plan-process].
 
 ## Completed standalone plans
 
@@ -509,11 +510,10 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                            |
-| --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| ready     | [l1/work/plans/features/2026-08-30-process-spawning-and-anonymous-pipes-noref.md][plan-process]    | File ownership and native CI prerequisites are satisfied. |
-| not-ready | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Required public APIs.                                     |
-| not-ready | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | Required capabilities delivered before final audit.       |
+| Readiness | Plan                                                                                               | Remaining gate                                                  |
+| --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
+| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -572,8 +572,8 @@ backlog does not imply missing work where L1 already has a narrower surface.
   byte helpers, structured standard-stream results, complete path operations, owned streaming directory traversal, and
   opaque dynamic byte buffers form the implemented baseline. Stateful file handles passed native CI on all four
   platforms and their plan is complete. Atomic no-replace rename is deferred; streams and file watching are L2-owned.
-- Secure entropy, temporary objects, process spawning, anonymous pipes, and scheduling-time helpers are tracked by
-  Initiative [0006-process-and-host-services][host-services].
+- Secure entropy, temporary objects, process spawning, anonymous pipes, and scheduling-time helpers were delivered by
+  [l1/work/initiatives/closed/0006-process-and-host-services.md][host-services].
 - L2 blocking TCP, UDP, and DNS are tracked by Initiative
   [l2/work/initiatives/0001-blocking-networking.md][blocking-networking].
 - L2 JSON is tracked by Initiative [l2/work/initiatives/0002-data-format-modules.md][data-formats]. IFF scope selection
@@ -649,7 +649,7 @@ update to be promoted to an initiative or plan:
 [float-literals]: ../work/plans/features/closed/2026-04-04-l1-float-double-literals-noref.md
 [function-pointers]: ../work/plans/features/closed/2026-04-18-l1-function-pointer-types-noref.md
 [generated-c-foundation]: ../work/plans/features/closed/2026-08-21-per-module-generated-c-foundation-noref.md
-[host-services]: ../work/initiatives/0006-process-and-host-services.md
+[host-services]: ../work/initiatives/closed/0006-process-and-host-services.md
 [iff-scope]: ../../l2/work/plans/features/2026-08-30-iff-scope-and-format-selection-noref.md
 [interface-emission]: ../work/plans/features/closed/2026-04-24-module-interface-emission-noref.md
 [interface-fingerprints]: ../work/plans/features/closed/2026-07-17-interface-fingerprint-canonicalization-and-verification-noref.md
@@ -680,7 +680,7 @@ update to be promoted to an initiative or plan:
 [plan-buffers]: ../work/plans/features/closed/2026-08-30-dynamic-byte-buffers-noref.md
 [plan-entropy]: ../work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md
 [plan-files]: ../work/plans/features/closed/2026-08-30-file-handles-and-random-access-noref.md
-[plan-process]: ../work/plans/features/2026-08-30-process-spawning-and-anonymous-pipes-noref.md
+[plan-process]: ../work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md
 [plan-temp]: ../work/plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md
 [pointer-equality]: ../work/plans/features/closed/2026-04-19-pointer-identity-equality-noref.md
 [prefixed-literals]: ../work/plans/features/closed/2026-04-04-l1-prefixed-int-literals-noref.md
