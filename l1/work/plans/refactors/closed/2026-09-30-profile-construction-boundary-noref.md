@@ -9,7 +9,7 @@
 - Kind: Refactor
 - Severity: Medium
 - Stage: Shared
-- Parent Initiative: `l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md`
+- Parent Initiative: `l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md`
 - Targets:
   - L1 Stage 1: Completed
   - L1 Stage 2: Completed
@@ -39,7 +39,7 @@
   - `l1/compiler/stage1_l0/tests/l1c_stage1_installed_preparation_test.py`
   - `l1/tests/test_stage2_tooling.py`
 - Related:
-  - [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][initiative]
+  - [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]
   - [l1/work/plans/features/closed/2026-09-30-explicit-profile-artifacts-noref.md][profile-plan]
   - [l1/work/plans/refactors/closed/2026-09-12-native-preparation-economy-noref.md][economy-plan]
 - Repro: From `l1/`, exercise explicit preparation plus cold, warm, forced and private-fallback native consumers.
@@ -303,7 +303,7 @@ its own fresh authorization under `AGENTS.md`; writing or implementing this plan
 [architecture]: ../../../../docs/reference/architecture.md
 [diagnostics]: ../../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [economy-plan]: 2026-09-12-native-preparation-economy-noref.md
-[initiative]: ../../../initiatives/0010-explicit-profiles-and-composable-builds.md
+[initiative]: ../../../initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [l1-agents]: ../../../../AGENTS.md
 [preparation]: ../../../../docs/reference/stdlib-preparation.md
 [profile-plan]: ../../features/closed/2026-09-30-explicit-profile-artifacts-noref.md

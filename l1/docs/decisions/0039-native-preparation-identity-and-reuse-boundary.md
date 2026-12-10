@@ -1,7 +1,7 @@
 # ADR-0039: Native Preparation Identity and Reuse Boundary
 
 - Decision date: 2026-09-11
-- Last edited: 2026-10-21
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -95,6 +95,11 @@ bytes without managed identity, toolchain/DLL freshness observations or cache po
 compiler/SDK/environment inputs suitable and recreates the profile when those change. An explicit success does not
 authorize managed reuse.
 
+This boundary also applies when an external build uses `--scan-deps --profile PATH` before compiling. The scan validates
+the selected profile inventory and resolves its semantic providers without probing the host compiler. The subsequent
+native compile and link operations use the recorded configuration. The caller tracks external toolchain, SDK and
+configuration changes as build inputs and recreates the explicit profile when they change.
+
 ## Rationale
 
 Separate identities distinguish compiler-owned content from native configuration without making semantic-only commands
@@ -120,6 +125,8 @@ general toolchain or project build system.
 - Native integrity checks do not authenticate caller-owned object/interface pairs or infer compatible ABIs.
 
 ## Related Plans
+
+- [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]
 
 - [l1/work/plans/refactors/closed/2026-10-21-managed-profile-client-integration-noref.md][managed-client]
 
@@ -155,6 +162,7 @@ general toolchain or project build system.
 [environment-identity]: ../../work/plans/refactors/closed/2026-09-15-native-identity-environment-text-reassessment-noref.md
 [explicit-profile-plan]: ../../work/plans/features/closed/2026-09-30-explicit-profile-artifacts-noref.md
 [explicit-profiles]: ../reference/explicit-profiles.md
+[initiative]: ../../work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [legacy-clang]: ../../work/plans/bug-fixes/closed/2026-09-27-legacy-clang-preparation-compatibility-noref.md
 [managed-client]: ../../work/plans/refactors/closed/2026-10-21-managed-profile-client-integration-noref.md
 [preparation]: ../reference/stdlib-preparation.md

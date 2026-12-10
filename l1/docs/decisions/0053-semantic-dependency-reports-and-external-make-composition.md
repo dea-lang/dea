@@ -1,7 +1,7 @@
 # ADR-0053: Semantic Dependency Reports and External Make Composition
 
 - Decision date: 2026-11-05
-- Last edited: 2026-11-09
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -52,9 +52,11 @@ configuration/profile changes remain caller-owned prerequisites. Timestamp-based
 unchanged public interfaces.
 
 This decision does not change production compiler/stdlib builds, the L0 bootstrap, L2, arbitrary output mappings or
-retained-C discovery. Initiative completion still requires its separately recorded platform validation.
+retained-C discovery. The external Make fixture passed on all four native L1 platforms.
 
 ## Related Plans
+
+- [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]
 
 - [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][plan]
 
@@ -67,4 +69,5 @@ retained-C discovery. Initiative completion still requires its separately record
 [cli]: ../../../docs/specs/compiler/cli-contract.md
 [compilation]: ../reference/separate-compilation.md
 [discovery]: ../reference/dependency-discovery.md
+[initiative]: ../../work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [plan]: ../../work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md

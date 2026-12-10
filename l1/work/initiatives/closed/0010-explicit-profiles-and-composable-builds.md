@@ -1,7 +1,7 @@
 # L1 Initiative 0010 - Explicit Profiles and Composable Builds
 
-- Version: 2026-11-09
-- Status: In progress
+- Version: 2026-12-10
+- Status: Completed
 - Kind: Initiative
 - Open plans: None
 - Closed plans:
@@ -15,26 +15,13 @@
 
 ## Summary
 
-Preserve the convenient `l1c --build` and `l1c --run` workflows while making their preparation and compilation
-operations explicitly composable. Introduce a caller-owned profile artifact, separate from the managed cache used to
-find and reuse profiles automatically.
+Canonical L1 supports caller-owned native profiles, managed preparation, and externally scheduled builds. A shared
+constructor accepts frozen inputs and a destination. Compile, link, build and run can select an explicit profile.
+Managed preparation shares construction and payload validation while retaining responsibility for cache freshness.
+Semantic dependency discovery supplies a P1689R5 report that the external GNU Make adapter consumes.
 
-Start with a behavior-preserving internal extraction. Follow it with a bounded feature that creates a profile at an
-explicit destination and consumes it through existing compile, link, build and run modes. Do not begin a general build
-system, a new package manager, or a rewrite of the compiler bootstrap.
-
-This initiative records the direction agreed in the September 30 design discussion and reviewed against the repository
-on October 1. Phase A is complete: the internal constructor accepts frozen inputs and a caller-owned destination. Phase
-B implements the public artifact contract and exact compile/link/build/run selection. Phase C is complete: managed,
-command-private and explicit creation share configuration projection, and managed/public readers share payload checks
-under separate authority. Phase D implements a P1689R5 dependency report and external Make adapter with separate
-discovery and compilation inputs. Initiative closure awaits the required exhaustive native-platform evidence.
-
-## Compiler-lineage placement
-
-Complete this work in canonical L1 first, then carry the accepted implementation forward into L2 under a later scoped
-change. This split does not implement or advance profiles/composable builds and adds no dependency on them. Former
-paired-stage compatibility scenarios now refer to canonical L1 producer/consumer consistency, not a second L1 compiler.
+All four phases and all five child plans are complete. L2 adoption and conversion of the compiler's own build remain
+separately scoped.
 
 ## ADR Impact
 
@@ -61,9 +48,8 @@ paired-stage compatibility scenarios now refer to canonical L1 producer/consumer
 
 ## Current State
 
-The proposal was drafted against public `dea-lang/dea`, branch `main`, on 2026-09-30 and rechecked against the local
-worktree on 2026-10-01. Recheck current sources before each implementation phase. The current architecture is documented
-in [l1/docs/reference/architecture.md][architecture] and [l1/docs/reference/stdlib-preparation.md][preparation].
+The current compiler and preparation contracts are documented in [l1/docs/reference/architecture.md][architecture] and
+[l1/docs/reference/stdlib-preparation.md][preparation].
 
 The compiler already has per-module generation, `.o + .l1m` compile-only output, standalone verified linking and a
 source-graph build/run pipeline. Managed preparation already produces complete internal native profiles. Explicit
@@ -144,9 +130,6 @@ The managed adapter retains the existing internal layout; the private cache dire
 profile format. Any later storage change must state cold-start behavior and legacy-entry handling explicitly; no silent
 migration or pruning is authorized here.
 
-Review whether a cache-output locator is useful only after there is a stable artifact consumers can use. Debug logs are
-not a machine-readable API, and no public print/export mode is required by the first two plans.
-
 ### Phase D: Expose only the missing semantic dependency information
 
 Implemented in [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][dependency-plan]. A
@@ -168,9 +151,8 @@ source additions/removals and the two-output publication rule. A public fingerpr
 rebuild dependency signature. Timestamp-only Make rules will still rebuild consumers when unchanged interface bytes are
 republished with a new timestamp; solving that is separate from merely emitting a depfile.
 
-Use a small external Make fixture to demonstrate discovery, dependency-ordered compile calls and standalone linking. Do
-not serialize every native command into a new build-plan execution language. The delivered CLI and adapter contract are
-documented in [l1/docs/reference/dependency-discovery.md][dependency-discovery].
+The external Make fixture demonstrates discovery, dependency-ordered compile calls and standalone linking. The CLI and
+adapter contract are documented in [l1/docs/reference/dependency-discovery.md][dependency-discovery].
 
 ## CLI Migration Policy
 
@@ -203,34 +185,27 @@ with [l1/work/plans/features/closed/2026-09-24-preparation-reuse-efficiency-nore
 its unselected alternatives. Keep legacy compiler compatibility work independently owned; this initiative must not
 become their prerequisite or claim their results.
 
-## Completion Criteria
+## Completion and verification
 
-The first two plans may close without waiting for Phases C and D. The initiative closes only after all four phases are
-implemented: the construction boundary, explicit artifacts, managed integration and semantic dependency discovery.
-Deferring a required phase leaves the initiative active. Phases A through D are implemented. Complete L1 `test-ci`
-evidence on Linux x86_64, macOS Intel/ARM64 and Windows UCRT64 remains required before initiative closure; simulated
-path checks do not replace native-platform execution.
+Unified CI passed `make -C l1 test-ci` on Linux x86_64, macOS Intel, macOS ARM64, and Windows UCRT64. Each platform
+passed both composition fixtures.
 
-Completion also requires both the manual composition fixture and the dependency-discovery integration fixture to pass,
-every ADR Impact record to be resolved, and roadmap, initiative membership and current CLI/reference documentation to
-agree. Reuse the L1 profile ADR established by the feature plan and maintain its related-plan links at initiative
-closure.
+- `l1c_profile_test.py` compiled the providers in dependency order and linked the entry with a foreign lifecycle
+  observer. The manual and convenience builds produced the expected program output, lifecycle order and matching
+  retained module C under equivalent explicit and managed configurations. The fixture also checked provider precedence
+  and failure on invalid selected inputs.
+- `l1c_dependency_discovery_test.py` exercised the P1689R5 report and external GNU Make build, including incremental
+  rebuilds, source and prebuilt provider changes, generated-interface shadowing and standalone entry selection.
 
-A valid completion must demonstrate the same program behavior, provider authority, lifecycle semantics and applicable
-module-C identity through explicit and managed composition. Do not require byte-identical native executables across
-arbitrary host toolchains or identical retention inventories when one workflow consumes prebuilt providers.
+Reproduce the two checks from `l1/` with
+`make test-compiler TESTS="l1c_profile_test.py l1c_dependency_discovery_test.py"`.
 
-Maintain [l1/docs/roadmap.md][roadmap] and the parent/open/closed links as each child plan advances. The child plans
-record implementation and verification for their respective phases. Drafting and local implementation do not authorize
-remote writes, releases or workflow dispatches.
-
-[architecture]: ../../docs/reference/architecture.md
-[boundary-plan]: ../plans/refactors/closed/2026-09-30-profile-construction-boundary-noref.md
-[dependency-discovery]: ../../docs/reference/dependency-discovery.md
-[dependency-plan]: ../plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md
-[efficiency-plan]: ../plans/features/closed/2026-09-24-preparation-reuse-efficiency-noref.md
-[managed-client-plan]: ../plans/refactors/closed/2026-10-21-managed-profile-client-integration-noref.md
-[preparation]: ../../docs/reference/stdlib-preparation.md
-[profile-plan]: ../plans/features/closed/2026-09-30-explicit-profile-artifacts-noref.md
-[reuse-adr]: ../../docs/decisions/0039-native-preparation-identity-and-reuse-boundary.md
-[roadmap]: ../../docs/roadmap.md
+[architecture]: ../../../docs/reference/architecture.md
+[boundary-plan]: ../../plans/refactors/closed/2026-09-30-profile-construction-boundary-noref.md
+[dependency-discovery]: ../../../docs/reference/dependency-discovery.md
+[dependency-plan]: ../../plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md
+[efficiency-plan]: ../../plans/features/closed/2026-09-24-preparation-reuse-efficiency-noref.md
+[managed-client-plan]: ../../plans/refactors/closed/2026-10-21-managed-profile-client-integration-noref.md
+[preparation]: ../../../docs/reference/stdlib-preparation.md
+[profile-plan]: ../../plans/features/closed/2026-09-30-explicit-profile-artifacts-noref.md
+[reuse-adr]: ../../../docs/decisions/0039-native-preparation-identity-and-reuse-boundary.md

@@ -6,7 +6,7 @@
 - Status: Completed
 - Title: Resolve explicit profile conformance and correctness findings from independent review
 - Kind: Bug Fix
-- Parent Initiative: `l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md`
+- Parent Initiative: `l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md`
 - Severity: Medium
 - Subsystem: Explicit profile native option policy and artifact consumption
 - Modules: `l1/compiler/support/preparation/profile.h`

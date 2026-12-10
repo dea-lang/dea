@@ -7,7 +7,7 @@
 - Title: Add caller-owned L1 profiles with `--create-profile` and `--profile PATH`
 - Kind: Feature
 - Priority: Medium
-- Parent Initiative: `l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md`
+- Parent Initiative: `l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md`
 - Targets:
   - Canonical L1: Completed
 - Subsystem: Native support artifacts, CLI selection, compilation and linking
@@ -30,9 +30,9 @@ Its behavior and applicable module-C bytes agree with both convenient profile-ba
 composition. Explicit `-I` precedence and invalid-provider failure remain intact. Retained C excludes prebuilt profile
 providers.
 
-Phase B of [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][initiative] is complete. Managed-client
-integration, dependency discovery, compiler Make conversion, L2 adoption and arbitrary-project stdlib construction
-remain separate work. No release, artifact-distribution or remote publication action was performed.
+Phase B of [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative] is complete.
+Managed-client integration, dependency discovery, compiler Make conversion, L2 adoption and arbitrary-project stdlib
+construction remain separate work. No release, artifact-distribution or remote publication action was performed.
 
 ## ADR Impact
 
@@ -150,5 +150,5 @@ reads on the subsequently warm filesystem. Both recorded zero identity-content r
 build commands and module compiles. These single measurements describe integrity work, not a performance comparison or
 an external freshness guarantee. No persistent validation memo was added.
 
-[initiative]: ../../../initiatives/0010-explicit-profiles-and-composable-builds.md
+[initiative]: ../../../initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [profiles]: ../../../../docs/reference/explicit-profiles.md

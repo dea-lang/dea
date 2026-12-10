@@ -27,7 +27,7 @@ membership entries. Compiler migration away from private native helpers is separ
 | Dynamic byte buffers and files                  | [l1/work/initiatives/closed/0005-filesystem-and-stream-io.md][files]                        | Complete; native CI passed on all four platforms                                      |
 | Entropy, temporary objects, processes and pipes | [l1/work/initiatives/closed/0006-process-and-host-services.md][process]                     | Complete on all four native platforms                                                 |
 | Typed string formatting                         | [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][format]                | Complete                                                                              |
-| Semantic dependency discovery                   | [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][profiles]             | Implemented; exhaustive platform validation pending                                   |
+| Semantic dependency discovery                   | [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][profiles]      | Complete on all four native platforms                                                 |
 | Public-API acceptance programs                  | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]  | Build driver verified on all four platforms. Source indexer and binary copier remain. |
 | Capability audit                                | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][coverage] | Ready for audit                                                                       |
 | Documentation and fresh artifact acceptance     | Existing compiler, reference and productization gates                                       | Before stability declaration                                                          |
@@ -37,8 +37,8 @@ membership entries. Compiler migration away from private native helpers is separ
 1. Record the boundary and correct borrowed-slice escapes in L1 (complete).
 2. Opaque byte buffers, file handles, secure entropy, temporary objects, processes, and pipes passed native CI on all
    four platforms.
-3. Typed string formatting and semantic dependency discovery are implemented. Complete the dependency-discovery
-   initiative's required exhaustive native-platform validation.
+3. Typed formatting is complete. Explicit profile composition and semantic dependency discovery passed exhaustive L1 CI
+   on all four platforms.
 4. Complete the source indexer and bounded-memory binary copier alongside the verified build driver.
 5. Reconcile the capability audit and documentation, complete native compiler validation and fresh L1 artifact
    acceptance, then select the stable L1 baseline.
@@ -70,5 +70,5 @@ do not reopen this stabilization target automatically.
 [files]: closed/0005-filesystem-and-stream-io.md
 [format]: ../plans/features/closed/2026-08-30-typed-formatting-noref.md
 [process]: closed/0006-process-and-host-services.md
-[profiles]: 0010-explicit-profiles-and-composable-builds.md
+[profiles]: closed/0010-explicit-profiles-and-composable-builds.md
 [slices]: ../plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md

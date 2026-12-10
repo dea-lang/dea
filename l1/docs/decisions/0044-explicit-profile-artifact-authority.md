@@ -1,7 +1,7 @@
 # ADR-0044: Explicit Profile Artifact Authority
 
 - Decision date: 2026-10-19
-- Last edited: 2026-10-21
+- Last edited: 2026-12-10
 - Status: Accepted
 
 ## Context
@@ -45,7 +45,7 @@ Profiles can move on the same host with suitable unchanged external dependencies
 original bundled inputs. Changing a profile means constructing a new destination. Cross-host distribution and automatic
 toolchain mutation detection remain outside the contract. Shared construction and validation do not grant managed
 freshness authority to an explicit success, route managed inputs through the public option whitelist, or change either
-manifest format. Dependency discovery remains a later phase of the active initiative.
+manifest format. `--scan-deps` uses the selected profile's bundled semantic providers during dependency discovery.
 
 ## Related Plans
 
@@ -55,7 +55,7 @@ manifest format. Dependency discovery remains a later phase of the active initia
 
 - [l1/work/plans/bug-fixes/closed/2026-10-19-explicit-profile-review-gaps-noref.md][profile-review]
 
-- [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][initiative]
+- [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]
 
 ## Current Docs
 
@@ -64,7 +64,7 @@ manifest format. Dependency discovery remains a later phase of the active initia
 - [docs/specs/compiler/cli-contract.md][cli]
 
 [cli]: ../../../docs/specs/compiler/cli-contract.md
-[initiative]: ../../work/initiatives/0010-explicit-profiles-and-composable-builds.md
+[initiative]: ../../work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [managed-client]: ../../work/plans/refactors/closed/2026-10-21-managed-profile-client-integration-noref.md
 [preparation]: ../reference/stdlib-preparation.md
 [profile-plan]: ../../work/plans/features/closed/2026-09-30-explicit-profile-artifacts-noref.md

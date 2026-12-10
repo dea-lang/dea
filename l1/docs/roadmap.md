@@ -390,11 +390,6 @@ file-watch design, and concurrency now belong to L2.
 
 - [l1/work/initiatives/0003-c-ffi.md][c-ffi] remains on hold. Broader first-class C interoperability is deferred to L2;
   the existing L1 history is preserved.
-- [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][explicit-profiles] has completed phases A
-  through C and implements Phase D's P1689R5 report and external Make adapter in
-  [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][dependency-discovery].
-  Cross-platform exhaustive validation remains an initiative completion gate. Compiler build conversion remains separate
-  adoption work.
 - [l1/work/initiatives/0011-l1-stabilization.md][stabilization] coordinates the capability target and acceptance without
   duplicating existing feature ownership.
 
@@ -414,6 +409,10 @@ file-watch design, and concurrency now belong to L2.
   temporary objects, time and deadlines, and shell-free process spawning with anonymous pipes. All four supported
   platforms passed the runtime suite and both child traces recorded in
   [l1/work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md][plan-process].
+- [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][explicit-profiles] completed caller-owned
+  profiles, shared managed preparation, and external builds using the P1689R5 report and GNU Make adapter. Both the
+  manual composition and dependency-discovery fixtures passed native L1 CI on all four platforms. The adapter is
+  documented in [l1/work/plans/features/closed/2026-10-21-semantic-dependency-discovery-noref.md][dependency-discovery].
 
 ## Completed standalone plans
 
@@ -638,7 +637,7 @@ update to be promoted to an initiative or plan:
 [embedded-members]: ../work/proposals/anonymous-embedded-struct-members.md
 [entry-file]: ../work/plans/bug-fixes/closed/2026-11-21-explicit-entry-file-identity-noref.md
 [env-text-reassessment]: ../work/plans/refactors/closed/2026-09-15-native-identity-environment-text-reassessment-noref.md
-[explicit-profiles]: ../work/initiatives/0010-explicit-profiles-and-composable-builds.md
+[explicit-profiles]: ../work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [export-imports]: ../work/plans/features/closed/2026-04-24-export-manifests-and-aliased-imports-noref.md
 [field-names]: ../../work/plans/bug-fixes/closed/2026-11-26-shared-c-field-name-emission-noref.md
 [filesystem-io]: ../work/initiatives/closed/0005-filesystem-and-stream-io.md

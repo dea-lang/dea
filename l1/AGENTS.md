@@ -89,8 +89,10 @@ Fresh native artifact acceptance is required on Linux x86_64, macOS Intel, macOS
 platform/hosted evidence explicitly. Hosted releases remain separate work and require normal authorization gates. L1 is
 not frozen and its feature plans are not automatically migrated to L2. Explicit profile creation, compile/link/build/run
 selection and shared managed-client construction/validation are implemented in L1; `--scan-deps` and the optional
-external Make adapter implement dependency discovery. Initiative closure still requires its cross-platform exhaustive
-validation evidence. L2 adoption requires a separately scoped change.
+external Make adapter implement dependency discovery. Native L1 `test-ci` passed on all four supported platforms as
+recorded in
+[l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md](work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md).
+L2 adoption requires a separately scoped change.
 
 ## Release Preparation
 

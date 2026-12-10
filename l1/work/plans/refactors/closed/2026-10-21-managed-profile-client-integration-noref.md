@@ -6,7 +6,7 @@
 - Status: Completed
 - Title: Make managed preparation a client of shared profile configuration and payload validation
 - Kind: Refactor
-- Parent Initiative: `l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md`
+- Parent Initiative: `l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md`
 - Priority: Medium
 - Subsystem: Native preparation, profile construction, payload validation and managed cache policy
 - Modules:
@@ -45,7 +45,7 @@
 
 ## Summary
 
-Completed Phase C of [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][initiative]. Managed,
+Completed Phase C of [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]. Managed,
 command-private and explicit profile creation now share frozen configuration projection; managed and public inventory
 validation share payload mechanics. Separate adapters retain managed freshness/storage authority and caller-owned
 explicit artifact authority. CLI behavior, cache/public formats, provider precedence, diagnostics and failure ownership
@@ -175,16 +175,16 @@ managed observation/memo authority and manifest-certified warm semantic validati
 [l1/docs/reference/architecture.md][architecture] and [l1/docs/reference/stdlib-preparation.md][preparation] describe
 the delivered internal boundary. The explicit-profile reference was audited and needed no external contract change.
 
-Initiative 0010 remains active for Phase D semantic dependency discovery. This refactor adds no CLI mode, schema or
-contract version, cache migration, locator/export mode, dependency scanner, native authenticity guarantee or cross-host
-compatibility claim. Older entries remain untouched; compiler/source content changes legitimately select new `D` and `N`
-identities. Production Make adoption, L0/L2 implementation, L2 profile adoption and release/publication work remain
-separately scoped.
+[l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative] records the subsequent Phase D
+delivery and native validation. This refactor adds no CLI mode, schema or contract version, cache migration,
+locator/export mode, dependency scanner, native authenticity guarantee or cross-host compatibility claim. Older entries
+remain untouched; compiler/source content changes legitimately select new `D` and `N` identities. Production Make
+adoption, L0/L2 implementation, L2 profile adoption and release/publication work remain separately scoped.
 
 [architecture]: ../../../../docs/reference/architecture.md
 [boundary-plan]: 2026-09-30-profile-construction-boundary-noref.md
 [diagnostics]: ../../../../../docs/specs/compiler/diagnostic-code-catalog.md
-[initiative]: ../../../initiatives/0010-explicit-profiles-and-composable-builds.md
+[initiative]: ../../../initiatives/closed/0010-explicit-profiles-and-composable-builds.md
 [preparation]: ../../../../docs/reference/stdlib-preparation.md
 [profile-plan]: ../../features/closed/2026-09-30-explicit-profile-artifacts-noref.md
 [profile-review]: ../../bug-fixes/closed/2026-10-19-explicit-profile-review-gaps-noref.md

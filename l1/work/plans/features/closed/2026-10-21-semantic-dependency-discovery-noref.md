@@ -6,7 +6,7 @@
 - Status: Completed
 - Title: Add L1 semantic dependency discovery with a neutral P1689R5 report and external Make composition
 - Kind: Feature
-- Parent Initiative: `l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md`
+- Parent Initiative: `l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md`
 - Priority: Medium
 - Subsystem: Compiler CLI, module resolution, separate compilation and external build integration
 - Modules:
@@ -33,9 +33,9 @@
 
 ## Summary
 
-Implement Phase D of [l1/work/initiatives/0010-explicit-profiles-and-composable-builds.md][initiative]: expose the
-canonical resolver's scheduling facts as P1689R5, then consume that neutral report through an optional external GNU Make
-adapter. The compiler owns semantic analysis and interface validation; the project owns native inputs, recipes,
+Implement Phase D of [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative]: expose
+the canonical resolver's scheduling facts as P1689R5, then consume that neutral report through an optional external GNU
+Make adapter. The compiler owns semantic analysis and interface validation; the project owns native inputs, recipes,
 freshness, scheduling and execution.
 
 ## ADR Impact
@@ -144,10 +144,10 @@ and GNU Make 4.4.1. Builds and compiler checks explicitly select `L0_CC`, `L1_CC
   platform-specific productization cases were skipped on this host.
 - ADR Impact, staged whitespace and root pre-commit gates passed before the local commit.
 
-Windows drive, UNC, mixed-separator and case behavior has portable simulated coverage; this is not native Windows
-validation. Linux x86_64, macOS ARM64 and Windows UCRT64 execution, plus exhaustive L1 `test-ci` platform evidence,
-remain initiative completion gates. Initiative 0010 therefore remains active. No remote writes, workflow dispatches,
-releases or publication were performed.
+The local path tests covered simulated Windows drive, UNC, mixed-separator and case behavior. The subsequent
+four-platform native L1 `test-ci` gate passed, including the dependency-discovery integration fixture. See
+[l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][initiative] for the initiative's final
+verification.
 
 ## Deferred scope
 
@@ -157,4 +157,4 @@ production compiler/stdlib Make conversion, package manager, bootstrap conversio
 do not prove complete rebuild validity; P1689R5 does not imply automatic CMake integration or ISO standardization.
 
 [discovery]: ../../../../docs/reference/dependency-discovery.md
-[initiative]: ../../../initiatives/0010-explicit-profiles-and-composable-builds.md
+[initiative]: ../../../initiatives/closed/0010-explicit-profiles-and-composable-builds.md
