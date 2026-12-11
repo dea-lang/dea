@@ -1,6 +1,6 @@
 # L1 Initiative 0011 - Stabilization for Compilers and Tools
 
-- Version: 2026-12-10
+- Version: 2026-12-11
 - Status: Active
 - Kind: Initiative
 - Open plans:
@@ -39,7 +39,8 @@ membership entries. Compiler migration away from private native helpers is separ
    four platforms.
 3. Typed formatting is complete. Explicit profile composition and semantic dependency discovery passed exhaustive L1 CI
    on all four platforms.
-4. Complete the source indexer and bounded-memory binary copier alongside the verified build driver.
+4. Complete the source indexer and bounded-memory binary copier alongside the verified build driver. When all three pass
+   on all four platforms, close the acceptance plan with a linked L2 plan to migrate compiler helpers to L1 stdlib APIs.
 5. Reconcile the capability audit and documentation, complete native compiler validation and fresh L1 artifact
    acceptance, then select the stable L1 baseline.
 

@@ -35,6 +35,22 @@ bytes, EOF, partial transfers and resource cleanup. Keep native Windows evidence
 Require Linux, macOS Intel/ARM and Windows UCRT64 results plus fresh L1 artifact acceptance before stability
 declaration.
 
+## L2 compiler migration plan
+
+When all three acceptance programs pass on the four supported native platforms, open a Draft L2 refactor plan under
+`l2/work/plans/refactors/` in the same change that closes this acceptance plan. Link the new plan from this closure
+record and [l2/docs/roadmap.md][l2-roadmap].
+
+The follow-up covers the L2 compiler's L1 source. Map private native helpers and their callers to public L1 stdlib APIs
+exercised by the acceptance programs. For each proposed replacement, identify the compiler behavior to preserve and the
+L2 regression tests that will verify it. For example, assess whether `cfs_run_process` can preserve exact arguments and
+distinguish a launch failure from a child exiting with status 127. Remove a helper only after its last caller has
+migrated and the replacement passes those tests.
+
+The L1 deliverable is the linked plan. Schedule its implementation after explicit L2 activation and completion of
+[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up], following the adoption boundary in
+[l1/docs/decisions/0061-stdlib-first-io-delivery-boundary.md][stdlib-first].
+
 ## ADR Impact
 
 - Decision: Verify the selected stabilization capabilities through bounded public-API workloads.
@@ -47,3 +63,6 @@ declaration.
 ## References
 
 [build-driver]: ../../../compiler/tests/fixtures/process_runtime/process_main.l1
+[l2-catch-up]: ../../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
+[l2-roadmap]: ../../../../l2/docs/roadmap.md
+[stdlib-first]: ../../../docs/decisions/0061-stdlib-first-io-delivery-boundary.md
