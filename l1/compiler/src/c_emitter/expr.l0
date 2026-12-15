@@ -92,24 +92,13 @@ func cem_emit_int_literal(value: int) -> string {
 }
 
 /**
- * Emit a bigint literal with its base prefix reconstructed.
+ * Convert significant binary digits to a C99 hexadecimal magnitude.
  *
- * @param text Canonical bigint payload text.
- * @return C spelling for the literal.
+ * @param digits Unsigned binary digits without a prefix.
+ * @return Hexadecimal spelling including the base prefix.
  */
-func cem_emit_binary_bigint_literal(text: string) -> string {
-    let negative = len_s(text) > 0 && char_at_s(text, 0) == '-';
-    let digits = text;
-    if (negative) {
-        digits = slice_s(text, 1, len_s(text));
-    }
-    while (len_s(digits) > 1 && char_at_s(digits, 0) == '0') {
-        digits = slice_s(digits, 1, len_s(digits));
-    }
+func cem_binary_magnitude_as_hex(digits: string) -> string {
     with (let sb = sb_create() => sb_free(sb)) {
-        if (negative) {
-            sb_append(sb, "-");
-        }
         sb_append(sb, "0x");
         let n = len_s(digits);
         let first_group = n % 4;
@@ -140,46 +129,27 @@ func cem_emit_binary_bigint_literal(text: string) -> string {
 /**
  * Format a bigint literal without a destination-specific integer suffix.
  *
- * Binary payloads are converted to hexadecimal so their output does not require
- * C binary-literal extensions. Other bases use the shared prefix formatter.
- * Digit validity and range checking belong to semantic analysis.
+ * C99 interprets leading zeroes as octal and has no binary prefix. Keep the
+ * source spelling for diagnostics and render only the checked value here.
  *
  * @param text Canonical prefix-free lowercase digits with an optional `-`.
  * @param base Literal base, expected to be 2, 8, 10, or 16.
  * @return ARC-managed literal spelling; input strings are not consumed.
  */
 func cem_emit_bigint_literal(text: string, base: int) -> string {
-    if (base == 2) {
-        return cem_emit_binary_bigint_literal(text);
-    }
-    return bigint_to_string(text, base);
-}
-
-/**
- * Recognize the canonical bigint payload for the minimum signed 64-bit value.
- *
- * Matching uses exact digit spellings rather than numeric normalization;
- * equivalent payloads with extra leading zeroes do not match. The typed literal
- * emitter uses this result to choose `INT64_MIN` safely.
- *
- * @param text Canonical prefix-free lowercase digits with an optional `-`.
- * @param base Literal base, expected to be 2, 8, 10, or 16.
- * @return `true` only for an exact supported spelling of -9223372036854775808.
- */
-func cem_is_long_min_bigint(text: string, base: int) -> bool {
     if (base == 10) {
-        return text == "-9223372036854775808";
+        let decimal = bigint_to_canonical_decimal(text, base);
+        if (decimal != null) return decimal as string;
+        return cem_ice_string("[ICE-1400] C emission received an out-of-domain bigint literal");
     }
-    if (base == 16) {
-        return text == "-8000000000000000";
-    }
-    if (base == 8) {
-        return text == "-1000000000000000000000";
-    }
-    if (base == 2) {
-        return text == "-1000000000000000000000000000000000000000000000000000000000000000";
-    }
-    return false;
+    let digits = bigint_significant_digits(text);
+    if (digits == "0") return "0";
+    let sign = "";
+    if (bigint_is_negative(text)) sign = "-";
+    if (base == 2) return sign + cem_binary_magnitude_as_hex(digits);
+    if (base == 8) return sign + "0" + digits;
+    if (base == 16) return sign + "0x" + digits;
+    return cem_ice_string("[ICE-1400] C emission received an unsupported bigint base");
 }
 
 /**
@@ -191,14 +161,19 @@ func cem_is_long_min_bigint(text: string, base: int) -> bool {
  * @return C spelling for the literal.
  */
 func cem_emit_typed_bigint_literal(text: string, base: int, ty: Type*) -> string {
+    // The magnitude of a signed minimum cannot be written as a positive signed literal.
+    if (bigint_is_negative(text)) {
+        let limit = bigint_limit_text(ty, base, true);
+        if (limit != null && bigint_significant_digits(text) == (limit as string)) {
+            if (type_is_builtin(ty, "long")) return "INT64_MIN";
+            if (type_is_builtin(ty, "int")) return "INT32_MIN";
+        }
+    }
     let literal = cem_emit_bigint_literal(text, base);
     if (type_is_builtin(ty, "uint")) {
         return literal + "U";
     }
     if (type_is_builtin(ty, "long")) {
-        if (cem_is_long_min_bigint(text, base)) {
-            return "INT64_MIN";
-        }
         return literal + "LL";
     }
     if (type_is_builtin(ty, "ulong")) {

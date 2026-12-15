@@ -1,7 +1,7 @@
 # ADR-0004: Wide Integer Types
 
 - Decision date: 2026-04-04
-- Last edited: 2026-05-20
+- Last edited: 2026-12-15
 - Status: Accepted
 
 ## Context
@@ -52,12 +52,14 @@ shadowing the shared `int` surface.
 - [l1/work/plans/features/closed/2026-04-04-l1-small-int-builtins-on-dea-abi-noref.md][small-ints]
 - [l1/work/plans/features/closed/2026-04-13-l1-uint-long-ulong-bigint-builtins-noref.md][wide-ints]
 - [l1/work/plans/features/closed/2026-04-14-l1-std-math-wide-integer-followup-noref.md][wide-stdlib]
+- [l1/work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md][bigint-emission]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §11 (integer and failure semantics), §15 (numeric literal
   representation)
 
+[bigint-emission]: ../../work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [small-ints]: ../../work/plans/features/closed/2026-04-04-l1-small-int-builtins-on-dea-abi-noref.md
 [wide-ints]: ../../work/plans/features/closed/2026-04-13-l1-uint-long-ulong-bigint-builtins-noref.md

@@ -209,6 +209,12 @@ def check_constants(compiler: Path, work: Path) -> None:
     for name in ("constants_invalid_negation", "constants_invalid_shift"):
         result = run([*common, name], cwd=work)
         assert result.returncode != 0 and "error:" in result.stderr, (name, result)
+    for mode in ("--check", "--gen"):
+        result = run([
+            str(compiler), mode, "--no-managed-stdlib", "--project-root", str(FIXTURES.parent / "typing"),
+            "typing_large_int_literal_overflow",
+        ], cwd=work)
+        assert result.returncode == 1 and not result.stdout and result.stderr.count("[TYP-0700]") == 8, result
     print("L1 integer boundaries: constant checks PASS", flush=True)
 
 

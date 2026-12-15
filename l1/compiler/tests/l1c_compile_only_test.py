@@ -554,11 +554,11 @@ def test_generated_c_matches_compile_retention(
     assert_no_transactions(root)
 
 
-def test_aggregate_array_fields_compile_and_run(
+def test_generated_c99_fixtures(
     compiler: Path,
     root: Path,
 ) -> None:
-    """Compile array-valued aggregate fields and execute the layout matrix.
+    """Compile positive fixtures as C99 and run the ones with an entry point.
 
     Args:
         compiler: Canonical compiler launcher.
@@ -566,7 +566,7 @@ def test_aggregate_array_fields_compile_and_run(
 
     Raises:
         CompileOnlyFailure: If generation, C99 compilation, retained-C identity,
-            linking, or the aggregate value/ownership checks fail.
+            linking, or the runtime checks fail.
     """
 
     from support.driver_inputs import native_driver_args
@@ -574,8 +574,13 @@ def test_aggregate_array_fields_compile_and_run(
     c_compiler = resolve_host_c_compiler()
     # Match the compiler's whitespace-delimited options, preserving backslashes.
     c_options = os.environ.get("L1_CFLAGS", "").split()
-    for module_name in ("fixed_array_field", "fixed_array_field_main"):
-        case_root = root / "aggregate array fields" / module_name
+    for project, module_name, has_main in (
+        (DRIVER_FIXTURES, "fixed_array_field", False),
+        (DRIVER_FIXTURES, "fixed_array_field_main", True),
+        (FIXTURES / "typing", "typing_large_int_ok", False),
+        (FIXTURES / "integer_boundary", "wide_literals", True),
+    ):
+        case_root = root / "C99 fixtures" / module_name
         case_root.mkdir(parents=True)
         generated_c = case_root / "generated.c"
         compiled_object = case_root / "retained.o"
@@ -583,7 +588,7 @@ def test_aggregate_array_fields_compile_and_run(
             "--no-line-directives",
             "--no-managed-stdlib",
             "-Rp",
-            str(DRIVER_FIXTURES),
+            str(project),
         ]
         generated = run_compiler(
             compiler, case_root, "--gen", *common_args,
@@ -630,9 +635,9 @@ def test_aggregate_array_fields_compile_and_run(
             raise CompileOnlyFailure(
                 f"{module_name} generated and retained C bytes differ"
             )
-        if module_name != "fixed_array_field_main":
+        if not has_main:
             continue
-        executable = case_root / ("arrays.exe" if os.name == "nt" else "arrays")
+        executable = case_root / ("program.exe" if os.name == "nt" else "program")
         linked = run_compiler(
             compiler, case_root, "--link", str(compiled_object),
             *native_driver_args(compiler, c_compiler, source=False),
@@ -640,7 +645,7 @@ def test_aggregate_array_fields_compile_and_run(
         )
         if linked.returncode != 0:
             raise CompileOnlyFailure(
-                "aggregate array layout link failed:\n" + linked.stderr
+                f"{module_name} link failed:\n" + linked.stderr
             )
         executed = subprocess.run(
             [str(executable)],
@@ -655,7 +660,7 @@ def test_aggregate_array_fields_compile_and_run(
         )
         if executed.returncode != 0:
             raise CompileOnlyFailure(
-                "aggregate array layout executable failed with check "
+                f"{module_name} executable failed with check "
                 f"{executed.returncode}:\n{executed.stderr}"
             )
     assert_no_transactions(root)
@@ -1637,7 +1642,7 @@ def main() -> int:
         sentinel = build_host_tool_sentinel(root, CURRENT_SENTINEL_MARKER)
         test_generated_c_is_pure_and_exact(compiler, root, sentinel)
         test_generated_c_matches_compile_retention(compiler, root)
-        test_aggregate_array_fields_compile_and_run(compiler, root)
+        test_generated_c99_fixtures(compiler, root)
         test_host_compiler_sees_module_relative_paths(compiler, root, sentinel)
         test_bare_compiler_path_resolution(compiler, root, sentinel)
         test_driver_controlled_object_path_neutrality(compiler, root)

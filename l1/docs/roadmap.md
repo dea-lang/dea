@@ -496,10 +496,11 @@ file-watch design, and concurrency now belong to L2.
   text, as recorded in
   [l0/work/plans/bug-fixes/closed/2026-11-26-stage1-discarded-string-comment-investigation-noref.md][l0-comment].
 
-## Active standalone plans
+- Bug Fix [l1/work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md][bigint-emission] preserves wide
+  integer values in generated C99, including padded decimal literals, octal literals and signed minima in initializers
+  and `case` comparisons.
 
-- Bug Fix [2026-12-15-bigint-c-literal-emission-noref][bigint-emission] addresses invalid C99 integer spellings and the
-  risk of silently interpreting a decimal value as octal, including in `case` labels.
+## Active standalone plans
 
 - Bug Fix [2026-12-15-composite-type-declaration-ordering-noref][composite-order] covers C declaration order for nominal
   types, callable typedefs, slice descriptors, arrays and optional wrappers.
@@ -517,7 +518,6 @@ design investigation. `implemented` means implementation is present but the plan
 
 | Readiness | Plan                                                                                               | Remaining gate                                                  |
 | --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| ready     | [2026-12-15-bigint-c-literal-emission-noref][bigint-emission]                                      | Compile the positive fixture and check exact runtime values.    |
 | ready     | [2026-12-15-composite-type-declaration-ordering-noref][composite-order]                            | Compile and run the existing slice lifetime fixture.            |
 | ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
 | ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
@@ -619,7 +619,7 @@ update to be promoted to an initiative or plan:
 [acceptance]: ../work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md
 [arrays-unsafe]: ../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
 [artifact-graph]: ../work/plans/features/closed/2026-07-17-separate-compilation-artifact-layout-and-module-graph-noref.md
-[bigint-emission]: ../work/plans/bug-fixes/2026-12-15-bigint-c-literal-emission-noref.md
+[bigint-emission]: ../work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md
 [bitwise-operators]: ../work/plans/features/closed/2026-04-18-l1-bitwise-operators-noref.md
 [blocking-networking]: ../../l2/work/initiatives/0001-blocking-networking.md
 [bootstrap-productization]: ../work/plans/tools/closed/2026-04-02-l1-bootstrap-productization-noref.md

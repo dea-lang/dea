@@ -1,0 +1,73 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module wide_literals;
+
+const DECIMAL: uint = 03000000000;
+const COPY: uint = DECIMAL;
+let padded: uint = 0004294967295;
+let limit: ulong = 0o0001777777777777777777777;
+let lower: long = -(0009223372036854775808);
+let present: ulong? = 00018446744073709551615;
+let copied: uint? = COPY;
+
+struct Packet { number: uint; low: long; }
+enum Value { Wide(number: ulong); }
+
+/**
+ * Check a contextual argument and an independently spelled case label.
+ *
+ * @param n Unsigned value to match.
+ * @return True when the padded decimal label matches.
+ */
+func matches(n: uint) -> bool {
+    case (n) {
+        03000000000 => { return true; }
+        _ => { return false; }
+    }
+}
+
+/**
+ * Check stored values and branch selection across source bases.
+ *
+ * @return Zero on success, otherwise the first failed check.
+ */
+func main() -> int {
+    let n: uint = 03000000000;
+    let expected: uint = 0xb2d05e00;
+    if (n != expected || COPY != expected || !matches(0x0000b2d05e00)) { return 1; }
+    case (expected) {
+        DECIMAL => {}
+        _ => { return 2; }
+    }
+    let top: uint = 0xffffffff;
+    let max: ulong = 0xffffffffffffffff;
+    if (padded != top || limit != max || present == null || (present as ulong) != max) { return 3; }
+    case (max) {
+        0o0001777777777777777777777 => {}
+        _ => { return 4; }
+    }
+
+    let upper: long = 0009223372036854775807;
+    let neighbor: long = -(0x00007fffffffffffffff);
+    let minimum: long = -0x8000000000000000;
+    if (lower != minimum || upper != -(minimum + 1) || neighbor != minimum + 1) { return 5; }
+    let binary: long? = -0b0001000000000000000000000000000000000000000000000000000000000000000;
+    if (binary == null || (binary as long) != minimum) { return 6; }
+    case (minimum) {
+        -0o0001000000000000000000000 => {}
+        _ => { return 7; }
+    }
+    let packet = Packet(03000000000, -0x0008000000000000000);
+    if (packet.number != expected || packet.low != minimum) { return 8; }
+    let item = Wide(0b0001111111111111111111111111111111111111111111111111111111111111111);
+    match (item) {
+        Wide(number) => { if (number != max) { return 9; } }
+    }
+    let min32: int = -2147483648;
+    if (min32 + 1 != -2147483647) { return 10; }
+    if (copied == null || (copied as uint) != expected) { return 11; }
+    return 0;
+}

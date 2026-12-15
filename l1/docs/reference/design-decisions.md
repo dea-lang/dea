@@ -600,14 +600,16 @@ Current decision:
 - contextual checks and canonical-interface conversion reuse the same textual builtin range table; canonical decimal
   conversion rejects values outside the implemented `long` / `ulong` domain before decimal normalization or bounded
   non-decimal multiply-add
-- `bigint_to_string` remains a spelling-oriented helper for diagnostics and generated C: it restores the stored base
-  prefix rather than producing canonical decimal text
+- `bigint_to_string` restores the L1 base prefix and retains leading zeros for diagnostics and source display
+- C99 emission strips leading zeros from decimal magnitudes, uses a single leading zero for octal and emits binary and
+  hexadecimal payloads in hexadecimal. For example, L1 `03000000000` in a `uint` context becomes `3000000000U` in C,
+  including in a `case` comparison
+- the destination type selects `U`, `LL` or `ULL`. Signed minima use `INT32_MIN` or `INT64_MIN` according to the
+  destination width, independent of the source base and padding
 - 32-bit `int` compile-time constants can fold checked arithmetic, non-negative bitwise/shift operations, short-circuit
   boolean operators, scalar equality/comparison, and selected scalar casts
 - overflow, invalid shifts, divide/modulo by zero, and unsupported bitwise operands are non-evaluable rather than
   compiler failures
-- generated C reconstructs equivalent literal spellings from the stored payload/base pair and adds destination-aware C
-  suffixes or macros where required
 - IR and semantic nodes remain typed, so the payload encoding is an internal implementation detail rather than a
   language-level contract
 

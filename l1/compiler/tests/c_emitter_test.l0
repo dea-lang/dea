@@ -288,7 +288,7 @@ func test_emitter_type_lowering_and_null_forms() {
 }
 
 /**
- * Tests test_emitter_large_integer_helpers.
+ * Check C99 literal spellings, widening, and checked integer operations.
  */
 func test_emitter_large_integer_helpers() {
     let int_ty = type_builtin_int();
@@ -304,6 +304,22 @@ func test_emitter_large_integer_helpers() {
         "typed ulong bigint literal mismatch");
     assert(cem_emit_typed_bigint_literal("11111111", 2, uint_ty) == "0xffU",
         "binary bigint literal should lower through a C99-safe spelling");
+    assert(cem_emit_bigint_literal("03000000000", 10) == "3000000000",
+        "unsuffixed decimal must not become octal");
+    assert(cem_emit_typed_bigint_literal("0004294967295", 10, uint_ty) == "4294967295U",
+        "decimal padding must not survive before a uint suffix");
+    assert(cem_emit_typed_bigint_literal("0001777777777777777777777", 8, ulong_ty) == "01777777777777777777777ULL",
+        "C99 octal requires a single leading zero");
+    assert(cem_emit_typed_bigint_literal("-000777777777777777777777", 8, long_ty) == "-0777777777777777777777LL",
+        "negative octal neighbor must retain its sign and suffix");
+    assert(cem_emit_typed_bigint_literal("-0009223372036854775808", 10, long_ty) == "INT64_MIN" &&
+        cem_emit_typed_bigint_literal("-0001000000000000000000000", 8, long_ty) == "INT64_MIN" &&
+        cem_emit_typed_bigint_literal("-0008000000000000000", 16, long_ty) == "INT64_MIN" &&
+        cem_emit_typed_bigint_literal("-0001000000000000000000000000000000000000000000000000000000000000000",
+            2, long_ty) == "INT64_MIN", "signed minimum should be recognized by value in every base");
+    assert(cem_emit_typed_bigint_literal("-00080000000", 16, int_ty) == "INT32_MIN" &&
+        cem_emit_typed_bigint_literal("-00080000000", 16, long_ty) == "-0x80000000LL",
+        "minimum selection must respect the destination width");
     assert(cem_emit_widen_int("x", uint_ty, ulong_ty) == "((dea_ulong)(x))",
         "uint-to-ulong widening mismatch");
     assert(cem_emit_checked_int_add_for_type(long_ty, "a", "b") == "(_rt_ladd(a, b))",

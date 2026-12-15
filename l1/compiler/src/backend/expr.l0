@@ -528,7 +528,9 @@ func be_try_emit_evaluated_const_initializer(self: Backend*, expr_id: ExprId, ex
 func be_try_emit_let_initializer(self: Backend*, expr_id: ExprId, expected_type: Type*) -> string? {
     if (ord(expected_type.kind) == ord(TY_NULLABLE)) {
         with (let natural = be_expr_type(self, expr_id) => type_free_opt(natural)) {
-            if (natural != null && type_numeric_widening_injections(expected_type, natural as Type*) >= 0) {
+            // Contextual integers already have the payload type, so injection may need no widening.
+            if (natural != null && (tr_type_is_integer(natural as Type*) ||
+                type_numeric_widening_injections(expected_type, natural as Type*) >= 0)) {
                 if (ord((natural as Type*).kind) == ord(TY_NULLABLE)) {
                     return null; // Inspect the source tag during module initialization.
                 }
@@ -727,14 +729,14 @@ func be_emit_pattern_bindings(self: Backend*, pattern_id: PatternId, enum_type: 
  * @return Lowered constant expression.
  */
 func be_emit_case_literal(self: Backend*, expr_id: ExprId, expected_type: Type*) -> string {
-    let bigint_literal = be_emit_typed_bigint_expr(self, expr_id, null);
+    let bigint_literal = be_emit_typed_bigint_expr(self, expr_id, expected_type);
     if (bigint_literal != null) {
         return bigint_literal as string;
     }
     let expr = expr_arena_get(be_current_expr_arena(self), expr_id);
     match (expr.kind) {
         EX_INT => { return cem_emit_int_literal(expr.int_value); }
-        EX_BIGINT => { return cem_emit_bigint_literal(expr.text_value, expr.base_value); }
+        EX_BIGINT => { return cem_emit_typed_bigint_literal(expr.text_value, expr.base_value, expected_type); }
         EX_FLOAT => { return cem_emit_real_literal(expr.text_value); }
         EX_DOUBLE => { return cem_emit_real_literal(expr.text_value); }
         EX_BYTE => { return cem_emit_byte_literal(expr.int_value as byte); }
