@@ -133,6 +133,9 @@ class ExpressionInference:
             local_scope_idx = self.lookup._lookup_local_scope_index(expr.name)
             if local_scope_idx is not None:
                 local_ty = self.state._local_scopes[local_scope_idx][expr.name]
+                if local_ty is None:
+                    self.state._rejected_function_uses += 1
+                    return None
                 self.state._store_var_resolution(expr, VarRefResolution.LOCAL)
                 if self.state._is_guarded_cleanup_header_ref(expr.name, local_scope_idx):
                     self.state._error(
@@ -146,7 +149,7 @@ class ExpressionInference:
                     self.state._error(expr, f"[TYP-0150] use of dropped variable '{expr.name}'")
                 return local_ty
 
-        # 2. Module-level symbols (functions only, for now)
+        # 2. Module-level symbols
         assert self.state._current_module is not None
         module_name = self.state._current_module
 
@@ -180,10 +183,11 @@ class ExpressionInference:
                 self.state._error(expr, f"[TYP-0159] unknown identifier '{qualified_name}'")
             return None
 
-        if sym.kind is SymbolKind.FUNC and sym.type is not None:
-            # Functions have a FuncType
-            self.state._store_var_resolution(expr, VarRefResolution.MODULE)
-            return sym.type
+        if sym.kind is SymbolKind.FUNC:
+            name = f"{'.'.join(expr.module_path)}::{expr.name}" if expr.module_path else expr.name
+            self.state._error(expr, f"[TYP-0151] function '{name}' cannot be used as a value in L0")
+            self.state._rejected_function_uses += 1
+            return None
 
         if sym.kind is SymbolKind.LET and sym.type is not None:
             # Top-level let bindings have their resolved type
@@ -441,6 +445,12 @@ class ExpressionInference:
         sym_result = resolve_symbol(self.state.module_envs, module_name, expr.callee.name,
                                     module_path=expr.callee.module_path)
         sym = sym_result.symbol
+        if sym is None and expr.callee.module_path is None and self.lookup._is_rejected_local(expr.callee.name):
+            # The initializer explains why this name cannot be called. Other arguments can still fail.
+            self.state._rejected_function_uses += 1
+            for arg in expr.args:
+                self._infer_expr(arg)
+            return None
         if sym is None:
             qualified_name = (
                 f"{'.'.join(expr.callee.module_path)}::{expr.callee.name}"

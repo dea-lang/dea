@@ -109,8 +109,9 @@ func etc_decl_outer_has(self: ExpressionTypeChecker*, name: string) -> bool {
  * @param self Expression checker state.
  * @param name Local name being declared.
  * @param span Source span to report for diagnostics.
+ * @param rejected Whether the initializer failed because of a function used as a value.
  */
-func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span) {
+func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span, rejected: bool) {
     let current = etc_decl_scope_current(self);
     if (current == null) {
         return;
@@ -146,7 +147,28 @@ func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, spa
             }
         }
     }
-    sim_put(current as StringIntMap*, name, 1);
+    if (rejected) {
+        sim_put(current as StringIntMap*, name, 0);
+    } else {
+        sim_put(current as StringIntMap*, name, 1);
+    }
+}
+
+/**
+ * Check only the nearest visible declaration when recovering from a rejected initializer.
+ *
+ * @param self Expression checker state.
+ * @param name Unqualified local name.
+ * @return True when the binding already has a function-value diagnostic.
+ */
+func etc_is_rejected_local(self: ExpressionTypeChecker*, name: string) -> bool {
+    if (self.rejected_function_uses == 0 || self.decl_scopes == null) return false;
+    let scopes = self.decl_scopes as VectorBase*;
+    for (let i = vec_size(scopes) - 1; i >= 0; i = i - 1) {
+        let binding = sim_get(ptr_vec_get(scopes, i) as StringIntMap*, name);
+        if (binding != null) return (binding as int) == 0;
+    }
+    return false;
 }
 
 /**

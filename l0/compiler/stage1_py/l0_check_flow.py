@@ -258,6 +258,7 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, LetStmt):
+            rejected_before = self.state._rejected_function_uses
             annot_ty = None  # type from annotation (if any)
             value_ty = None  # type from expression
 
@@ -276,7 +277,8 @@ class StatementFlow:
                                             context_code="TYP-0310",
                                             context_descriptor=f"initializer for variable '{stmt.name}'")
                 if value_ty is None:
-                    # Error already reported by _infer_expr
+                    if self.state._rejected_function_uses != rejected_before:
+                        self.lookup._declare_local(stmt.name, None, stmt)
                     return StmtFlow.FALLTHROUGH
 
             # When widening_type is provided, _infer_expr already checks compatibility
@@ -290,8 +292,10 @@ class StatementFlow:
 
             # Type inference
             if value_ty is None:
-                # Error in expression, can't infer (should have been reported already)
-                self.state._error(stmt, f"[TYP-0051] initializer for '{stmt.name}' type mismatch")
+                if self.state._rejected_function_uses != rejected_before:
+                    self.lookup._declare_local(stmt.name, None, stmt)
+                else:
+                    self.state._error(stmt, f"[TYP-0051] initializer for '{stmt.name}' type mismatch")
                 return StmtFlow.FALLTHROUGH
             elif isinstance(value_ty, NullType):
                 self.state._error(stmt, "[TYP-0052] cannot infer type from 'null'; explicit type required")
@@ -338,6 +342,8 @@ class StatementFlow:
         if isinstance(stmt, DropStmt):
             var_ty = self.lookup._lookup_local(stmt.name)
             if var_ty is None:
+                if self.lookup._is_rejected_local(stmt.name):
+                    return StmtFlow.FALLTHROUGH
                 assert self.state._current_module is not None
                 sym_result = resolve_symbol(
                     self.state.module_envs,

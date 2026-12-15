@@ -1,0 +1,39 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module rejected;
+
+import std.string;
+import sys.rt;
+
+/**
+ * Increment a number.
+ *
+ * @param value Input number.
+ * @return The successor.
+ */
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+/**
+ * Exercise value contexts and independent call errors.
+ *
+ * @return An invalid function reference.
+ */
+func main() -> int {
+    let callback = (increment);
+    let copy = callback;
+    copy(missing());
+    let typed: int = increment;
+    typed;
+    increment(increment);
+    std.string::len_s;
+    sys.rt::rt_strlen;
+    (increment)(41);
+    increment(increment, 0);
+    drop copy;
+    return increment;
+}

@@ -1,0 +1,46 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module direct;
+
+import std.string;
+import sys.rt;
+
+struct Box { value: int; }
+type Alias = Box;
+enum State { Idle; Active(value: int); }
+
+/**
+ * Increment a number.
+ *
+ * @param value Input number.
+ * @return The successor.
+ */
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+/**
+ * Read a parameter that shares its name with a function.
+ *
+ * @param increment Local number.
+ * @return The result of calling the function on the local value.
+ */
+func read_local(increment: int) -> int {
+    return increment(increment);
+}
+
+/**
+ * Check constructors, intrinsics and direct calls.
+ *
+ * @return 42 when all controls succeed.
+ */
+func main() -> int {
+    let box = Alias(read_local(40));
+    if (box.value != 41 || sizeof(Box) != sizeof(int)) { return 1; }
+    if (ord(Idle) == ord(Active(1))) { return 2; }
+    if (std.string::len_s("Dea") != 3 || sys.rt::rt_strlen("L0") != 2) { return 3; }
+    return increment(41);
+}

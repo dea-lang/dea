@@ -24,14 +24,14 @@
 - Related:
   - [l0/docs/specs/compiler/diagnostic-code-policy.md](../../../docs/specs/compiler/diagnostic-code-policy.md)
   - [l0/docs/specs/compiler/diagnostic-format.md](../../../docs/specs/compiler/diagnostic-format.md)
-  - [l0/work/plans/bug-fixes/2026-12-15-unsupported-function-value-acceptance-noref.md](2026-12-15-unsupported-function-value-acceptance-noref.md)
+  - [l0/work/plans/bug-fixes/closed/2026-12-15-unsupported-function-value-acceptance-noref.md](closed/2026-12-15-unsupported-function-value-acceptance-noref.md)
 - Repro: Compare `--check` output per top-level `.l0` file in the two fixture directories.
 
 ## Summary
 
 The severity is Medium because missing warnings and inconsistent error counts make compiler feedback and tooling depend
-on the selected stage. Stage 1 provides a practical oracle. The separate function-value plan owns the discrepancy that
-changes acceptance.
+on the selected stage. Stage 1 provides a practical oracle. The separate function-value fix resolved the acceptance
+discrepancy. Both stages now reject the renamed `typing_local_call_err.l0` at the initializer with `TYP-0151`.
 
 ## ADR Impact
 
@@ -56,6 +56,11 @@ differences below describe the affected code only. An extra count is relative to
 | `typing_toplet_initializer_err` | `TYP-0310` | 2          | 1          |
 | `alias_cycle_main`              | `TYP-0270` | Baseline   | 2 extra    |
 | `value_cycle_main`              | `SIG-0040` | 1          | 2          |
+
+After the function-value fix, a fresh check of the same 71 entries found matching exit statuses and confirmed the six
+count differences. Seven additional entries matched on codes, severities and counts but differed on diagnostic start
+positions. Recheck `amb_main`, `typing_call_err`, `typing_err`, `typing_match_validation_err`, `typing_new_err`,
+`typing_nullable_assignment` and `typing_nullable_widening_err` during the location comparison.
 
 ## Reproduction and scope
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -82,6 +83,43 @@ def compile_generated_c(compiler: str, src: Path, exe: Path) -> None:
         )
 
 
+def check_function_values(l0c: str, compiler: str, artifact_dir: Path) -> None:
+    """Check that only direct calls reach C generation.
+
+    Args:
+        l0c: Stage 2 compiler launcher.
+        compiler: Host C compiler command.
+        artifact_dir: Output directory for the direct-call control.
+
+    Raises:
+        ToolTestFailure: If a diagnostic, exit code or generated program is incorrect.
+    """
+    fixtures = REPO_ROOT / "tests/fixtures/function_values"
+    for root, module, expected in (
+        (STAGE2_ROOT / "tests/fixtures/typing", "typing_local_call_err", ["13:20: error: [TYP-0151]"]),
+        (fixtures, "unused", ["24:20: error: [TYP-0151]"]),
+        (fixtures, "rejected", [
+            "27:21: error: [TYP-0151]", "29:10: error: [TYP-0189]", "30:22: error: [TYP-0151]",
+            "32:15: error: [TYP-0151]", "33:5: error: [TYP-0151]", "34:5: error: [TYP-0151]",
+            "35:5: error: [TYP-0180]", "36:5: error: [TYP-0183]", "36:15: error: [TYP-0151]",
+            "38:12: error: [TYP-0151]",
+        ]),
+    ):
+        for mode in ("--check", "--gen"):
+            result = run([l0c, mode, "-Rp", native_path(root), module], expected_returncode=1)
+            actual = re.findall(r"\d+:\d+: (?:error|warning): \[[A-Z]+-\d+\]", result.stderr)
+            if result.stdout or actual != expected or "ICE-" in result.stderr:
+                raise ToolTestFailure(f"{module} {mode} failed analysis checks\n{result.stdout}\n{result.stderr}")
+
+    run([l0c, "--check", "-Rp", native_path(fixtures), "direct"])
+    generated = run([l0c, "--gen", "-Rp", native_path(fixtures), "direct"])
+    source = artifact_dir / "direct.c"
+    exe = artifact_dir / "direct.exe"
+    source.write_text(generated.stdout, encoding="utf-8")
+    compile_generated_c(compiler, source, exe)
+    run([exe], expected_returncode=42)
+
+
 def selected_case_names(args: list[str]) -> set[str] | None:
     """Return optional fixture filters supplied to the script directly."""
 
@@ -111,6 +149,7 @@ def main() -> int:
             compiler = resolved
 
         if wanted is None:
+            check_function_values(l0c, compiler, artifact_dir)
             check_deref_lvalue(
                 "c_emitter.values",
                 [l0c, "--run", "--project-root", native_path(STAGE2_ROOT / "src"),

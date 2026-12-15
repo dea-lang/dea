@@ -20,6 +20,7 @@ import type_resolve;
 import types;
 import expr_types.state;
 import expr_types.lookup;
+import expr_types.patterns;
 import expr_types.compat;
 import expr_types.liveness;
 
@@ -269,6 +270,39 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
 }
 
 /**
+ * Check arguments for independent errors when the callee has no usable signature.
+ *
+ * @param self Expression checker state.
+ * @param expr Call being checked.
+ */
+func etc_check_uncallable_args(self: ExpressionTypeChecker*, expr: ExprNode*) {
+    if (expr.ids == null) return;
+    let args = expr.ids as VectorBase*;
+    for (let i = 0; i < vec_size(args); i = i + 1) {
+        etc_type_free_opt(etc_infer_expr(self, id_vec_get(args, i)));
+    }
+}
+
+/**
+ * Check one supplied argument against its corresponding parameter or field.
+ *
+ * @param self Expression checker state.
+ * @param expr Call being checked.
+ * @param index Zero-based argument index.
+ * @param expected Borrowed parameter or field type.
+ * @return True only for a type mismatch that needs a call-site diagnostic.
+ */
+func etc_call_argument_rejected(self: ExpressionTypeChecker*, expr: ExprNode*, index: int, expected: Type*) -> bool {
+    let arg_id = id_vec_get(expr.ids as VectorBase*, index);
+    with (let actual = etc_infer_expr(self, arg_id) => etc_type_free_opt(actual)) {
+        if (actual == null) return false;
+        let check = etc_check_assign_expr(self, expected, actual as Type*, arg_id,
+            (self.current_unit as DriverUnit*).path, expr.span);
+        return ord(check) == ord(ASSIGN_REJECT);
+    }
+}
+
+/**
  * Infers the type for a call.
  *
  * @param self Expression checker state.
@@ -285,173 +319,96 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
         return etc_infer_ord_intrinsic(self, expr);
     }
 
-    let callee_ty: Type*? = null;
-    if (ord(callee.kind) == ord(EX_VAR_REF)) {
-        if (callee.name_qualifier != null) {
-            etc_diag_error(self, "TYP-0158", etc_nested_symbol_path_message(callee),
-                (self.current_unit as DriverUnit*).path, callee.span);
-            return null;
-        }
-        let sym = etc_lookup_symbol(self, callee.text_value, callee.module_path, null);
-        if (sym == null) {
-            if (callee.module_path != null) {
-                let owner = tr_module_from_path(callee.module_path as StringVector*);
-                etc_diag_error(self, "TYP-0189", "unknown function '" + owner + "::" + callee.text_value + "'",
-                    (self.current_unit as DriverUnit*).path, callee.span);
-                return null;
-            }
-            if (etc_lookup_visible_local_symbol(self, callee.text_value) == null &&
-                !nr_module_env_is_ambiguous(self.current_env as ModuleEnv*, callee.text_value)) {
-                etc_diag_error(self, "TYP-0189", "unknown function '" + callee.text_value + "'",
-                    (self.current_unit as DriverUnit*).path, callee.span);
-                return null;
-            }
+    let unit = self.current_unit as DriverUnit*;
+    if (ord(callee.kind) != ord(EX_VAR_REF)) {
+        etc_diag_error(self, "TYP-0180", "callee must be a function name", unit.path, expr.span);
+        etc_check_uncallable_args(self, expr);
+        return null;
+    }
+    if (callee.name_qualifier != null) {
+        etc_diag_error(self, "TYP-0158", etc_nested_symbol_path_message(callee), unit.path, callee.span);
+        return null;
+    }
+
+    // A direct call selects a declaration. A local value cannot supply a callable signature.
+    let target = etc_lookup_symbol(self, callee.text_value, callee.module_path, null);
+    if (target == null) {
+        if (callee.module_path == null && etc_is_rejected_local(self, callee.text_value)) {
+            self.rejected_function_uses = self.rejected_function_uses + 1;
+            etc_check_uncallable_args(self, expr);
+        } else if (callee.module_path == null &&
+            nr_module_env_is_ambiguous(self.current_env as ModuleEnv*, callee.text_value)) {
+            etc_diag_error(self, "TYP-0189", "ambiguous identifier '" + callee.text_value + "'", unit.path, expr.span);
         } else {
-            let cs = sym as Symbol*;
-            if (ord(cs.kind) == ord(SYM_STRUCT)) {
-                callee_ty = type_new_struct(cs.module_name, cs.name);
-            } else if (ord(cs.kind) == ord(SYM_ENUM)) {
-                callee_ty = type_new_enum(cs.module_name, cs.name);
-            } else if (ord(cs.kind) == ord(SYM_ENUM_VARIANT)) {
-                callee_ty = type_new_enum(cs.module_name, cs.owner_name);
-            } else if (ord(cs.kind) == ord(SYM_TYPE_ALIAS)) {
-                let alias_ty = etc_symbol_as_type(self, cs);
-                if (alias_ty != null && ord((alias_ty as Type*).kind) == ord(TY_STRUCT)) {
-                    callee_ty = alias_ty;
-                } else {
-                    if (alias_ty != null) {
-                        type_free(alias_ty as Type*);
-                    }
-                }
+            etc_diag_error(self, "TYP-0189", "unknown identifier '" + etc_nested_symbol_path_simple(callee) + "'",
+                unit.path, expr.span);
+        }
+        return null;
+    }
+
+    // Check supplied arguments that have a matching slot even after reporting an arity error.
+    let count = 0;
+    if (expr.ids != null) count = vec_size(expr.ids as VectorBase*);
+    let sym = target as Symbol*;
+    let signatures = self.result.signatures as SignatureTables*;
+    if (ord(sym.kind) == ord(SYM_FUNC)) {
+        let signature = sig_lookup_func_type(signatures, sym.module_name, sym.name);
+        if (signature == null) return null;
+        let fn = signature as Type*;
+        etc_set_var_res(self, expr.expr_a, VAR_RES_MODULE);
+        etc_set_expr_type(self, expr.expr_a, fn);
+        let params = fn.params as VectorBase*;
+        if (count != vec_size(params)) {
+            etc_diag_error(self, "TYP-0183", "function call argument count mismatch", unit.path, expr.span);
+        }
+        for (let i = 0; i < count && i < vec_size(params); i = i + 1) {
+            if (etc_call_argument_rejected(self, expr, i, *(vec_get(params, i) as Type**))) {
+                etc_diag_error(self, "TYP-0312", "function call argument type mismatch", unit.path, expr.span);
             }
         }
-    }
-    if (callee_ty == null) {
-        callee_ty = etc_infer_expr(self, expr.expr_a);
-    }
-    if (callee_ty == null) return null;
-    let c_ty = callee_ty as Type*;
-
-    if (ord(c_ty.kind) == ord(TY_FUNC)) {
-        let params = c_ty.params as VectorBase*;
-        let args = expr.ids as VectorBase*;
-        let arg_count = 0;
-        if (args != null) arg_count = vec_size(args);
-
-        if (arg_count != vec_size(params)) {
-            etc_diag_error(self, "TYP-0183", "function call argument count mismatch",
-                (self.current_unit as DriverUnit*).path, expr.span);
-        } else {
-            for (let i = 0; i < arg_count; i = i + 1) {
-                let arg_id = id_vec_get(args as VectorBase*, i);
-                let arg_ty = etc_infer_expr(self, arg_id);
-                if (arg_ty != null) {
-                    let p_ty = *(vec_get(params, i) as Type**);
-                    let assign_result = etc_check_assign_expr(self, p_ty, arg_ty as Type*, arg_id,
-                        (self.current_unit as DriverUnit*).path, expr.span);
-                    if (ord(assign_result) == ord(ASSIGN_REJECT)) {
-                        etc_diag_error(self, "TYP-0312", "function call argument type mismatch",
-                            (self.current_unit as DriverUnit*).path, expr.span);
-                    }
-                    type_free(arg_ty as Type*);
-                }
-            }
-        }
-        let res = type_clone(c_ty.result as Type*);
-        type_free(c_ty);
-        return res;
+        return type_clone(fn.result as Type*);
     }
 
-    if (ord(c_ty.kind) == ord(TY_STRUCT)) {
-        let info = sig_lookup_struct_info(self.result.signatures as SignatureTables*, c_ty.module_name, c_ty.name);
-        if (info != null) {
+    if (ord(sym.kind) == ord(SYM_STRUCT) || ord(sym.kind) == ord(SYM_TYPE_ALIAS)) {
+        let resolved = etc_symbol_as_type(self, sym);
+        if (resolved != null && ord((resolved as Type*).kind) == ord(TY_STRUCT)) {
+            let ty = resolved as Type*;
+            let info = sig_lookup_struct_info(signatures, ty.module_name, ty.name);
+            if (info == null) return ty;
             let fields = (info as StructInfo*).fields;
-            let args2 = expr.ids as VectorBase*;
-            let arg_count2 = 0;
-            if (args2 != null) arg_count2 = vec_size(args2);
-
-            if (arg_count2 != vec_size(fields)) {
-                etc_diag_error(self, "TYP-0191", "struct constructor field count mismatch",
-                    (self.current_unit as DriverUnit*).path, expr.span);
-            } else {
-                for (let i = 0; i < arg_count2; i = i + 1) {
-                    let arg_id2 = id_vec_get(args2 as VectorBase*, i);
-                    let arg_ty2 = etc_infer_expr(self, arg_id2);
-                    if (arg_ty2 != null) {
-                        let f_info = ptr_vec_get(fields, i) as StructFieldInfo*;
-                        let assign_result2 = etc_check_assign_expr(self, f_info.field_type, arg_ty2 as Type*, arg_id2,
-                            (self.current_unit as DriverUnit*).path, expr.span);
-                        if (ord(assign_result2) == ord(ASSIGN_REJECT)) {
-                            etc_diag_error(self, "TYP-0313", "struct constructor field type mismatch",
-                                (self.current_unit as DriverUnit*).path, expr.span);
-                        }
-                        type_free(arg_ty2 as Type*);
-                    }
+            if (count != vec_size(fields)) {
+                etc_diag_error(self, "TYP-0191", "struct constructor field count mismatch", unit.path, expr.span);
+            }
+            for (let i = 0; i < count && i < vec_size(fields); i = i + 1) {
+                let field = ptr_vec_get(fields, i) as StructFieldInfo*;
+                if (etc_call_argument_rejected(self, expr, i, field.field_type)) {
+                    etc_diag_error(self, "TYP-0313", "struct constructor field type mismatch", unit.path, expr.span);
                 }
             }
+            return ty;
         }
-        return c_ty;
+        etc_type_free_opt(resolved);
     }
 
-    if (ord(c_ty.kind) == ord(TY_ENUM)) {
-        let callee_expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr.expr_a);
-        let constructed_variant = false;
-        if (ord(callee_expr.kind) == ord(EX_VAR_REF)) {
-            let sym = etc_lookup_symbol(self, callee_expr.text_value, callee_expr.module_path, callee_expr.name_qualifier);
-            if (sym != null && ord((sym as Symbol*).kind) == ord(SYM_ENUM_VARIANT)) {
-                constructed_variant = true;
-                let s = sym as Symbol*;
-                let info2 = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
-                if (info2 != null) {
-                    let variants = (info2 as EnumInfo*).variants;
-                    for (let i = 0; i < vec_size(variants); i = i + 1) {
-                        let v_info = ptr_vec_get(variants, i) as EnumVariantInfo*;
-                        if (v_info.name == s.name) {
-                            let fields2 = v_info.field_types;
-                            let args3 = expr.ids as VectorBase*;
-                            let arg_count3 = 0;
-                            if (args3 != null) arg_count3 = vec_size(args3);
-
-                            if (arg_count3 != vec_size(fields2)) {
-                                etc_diag_error(self, "TYP-0201", "enum variant constructor field count mismatch",
-                                    (self.current_unit as DriverUnit*).path, expr.span);
-                            } else {
-                                for (let j = 0; j < arg_count3; j = j + 1) {
-                                    let arg_id3 = id_vec_get(args3 as VectorBase*, j);
-                                    let arg_ty3 = etc_infer_expr(self, arg_id3);
-                                    if (arg_ty3 != null) {
-                                        let f_ty = ptr_vec_get(fields2, j) as Type*;
-                                    let assign_result3 = etc_check_assign_expr(self, f_ty, arg_ty3 as Type*, arg_id3,
-                                        (self.current_unit as DriverUnit*).path, expr.span);
-                                    if (ord(assign_result3) == ord(ASSIGN_REJECT)) {
-                                        etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch",
-                                            (self.current_unit as DriverUnit*).path, expr.span);
-                                        }
-                                        type_free(arg_ty3 as Type*);
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
+    if (ord(sym.kind) == ord(SYM_ENUM_VARIANT)) {
+        let ty = type_new_enum(sym.module_name, sym.owner_name);
+        let info = sig_lookup_enum_info(signatures, sym.module_name, sym.owner_name);
+        if (info == null) return ty;
+        let variant = etc_find_enum_variant_info(info as EnumInfo*, sym.name);
+        if (variant == null) return ty;
+        let payload = (variant as EnumVariantInfo*).field_types;
+        if (count != vec_size(payload)) {
+            etc_diag_error(self, "TYP-0201", "enum variant constructor field count mismatch", unit.path, expr.span);
+        }
+        for (let i = 0; i < count && i < vec_size(payload); i = i + 1) {
+            if (etc_call_argument_rejected(self, expr, i, ptr_vec_get(payload, i) as Type*)) {
+                etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch", unit.path, expr.span);
             }
         }
-        if (!constructed_variant) {
-            etc_diag_error(self, "TYP-0181", "enum type is not callable; call a variant instead",
-                (self.current_unit as DriverUnit*).path, expr.span);
-        }
-        return c_ty;
+        return ty;
     }
 
-    if (ord(c_ty.kind) == ord(TY_ENUM)) {
-        etc_diag_error(self, "TYP-0181", "enum type is not callable; call a variant instead",
-            (self.current_unit as DriverUnit*).path, expr.span);
-    } else {
-        etc_diag_error(self, "TYP-0180", "expression is not callable",
-            (self.current_unit as DriverUnit*).path, expr.span);
-    }
-    type_free(c_ty);
+    etc_diag_error(self, "TYP-0181", "symbol '" + callee.text_value + "' is not callable", unit.path, expr.span);
     return null;
 }
 
@@ -617,6 +574,10 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
             }
             let local_ty: Type*? = null;
             if (expr.module_path == null && expr.name_qualifier == null) {
+                if (etc_is_rejected_local(self, expr.text_value)) {
+                    self.rejected_function_uses = self.rejected_function_uses + 1;
+                    return null;
+                }
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
@@ -643,40 +604,37 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 } else {
                     let sym = etc_lookup_symbol(self, expr.text_value, expr.module_path, expr.name_qualifier);
                     if (sym != null) {
-                    let s = sym as Symbol*;
-                    if (ord(s.kind) == ord(SYM_STRUCT) || ord(s.kind) == ord(SYM_ENUM) ||
-                        ord(s.kind) == ord(SYM_TYPE_ALIAS)) {
-                        etc_diag_error(self, "TYP-0151", "type name '" + expr.text_value + "' cannot be used as a value", unit.path, expr.span);
-                    } else if (ord(s.kind) == ord(SYM_ENUM_VARIANT)) {
-                        let variant_has_fields = false;
-                        let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
-                        if (enum_info != null) {
-                            let variants = (enum_info as EnumInfo*).variants;
-                            for (let i = 0; i < vec_size(variants); i = i + 1) {
-                                let variant = ptr_vec_get(variants, i) as EnumVariantInfo*;
-                                if (variant.name == s.name && vec_size(variant.field_types) > 0) {
-                                    variant_has_fields = true;
-                                }
+                        let s = sym as Symbol*;
+                        if (ord(s.kind) == ord(SYM_FUNC)) {
+                            etc_diag_error(self, "TYP-0151",
+                                "function '" + etc_nested_symbol_path_simple(expr) + "' cannot be used as a value in L0",
+                                unit.path, expr.span);
+                            self.rejected_function_uses = self.rejected_function_uses + 1;
+                        } else if (ord(s.kind) == ord(SYM_STRUCT) || ord(s.kind) == ord(SYM_ENUM) ||
+                            ord(s.kind) == ord(SYM_TYPE_ALIAS)) {
+                            etc_diag_error(self, "TYP-0151", "type name '" + expr.text_value + "' cannot be used as a value", unit.path, expr.span);
+                        } else if (ord(s.kind) == ord(SYM_ENUM_VARIANT)) {
+                            let variant_has_fields = false;
+                            let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
+                            if (enum_info != null) {
+                                let variant = etc_find_enum_variant_info(enum_info as EnumInfo*, s.name);
+                                variant_has_fields = variant != null && vec_size((variant as EnumVariantInfo*).field_types) > 0;
                             }
-                        }
-                        if (variant_has_fields) {
-                            etc_diag_error(self, "TYP-0152", "enum variant '" + expr.text_value + "' requires constructor arguments", unit.path, expr.span);
+                            if (variant_has_fields) {
+                                etc_diag_error(self, "TYP-0152", "enum variant '" + expr.text_value + "' requires constructor arguments", unit.path, expr.span);
+                            } else {
+                                etc_set_var_res(self, expr_id, VAR_RES_MODULE);
+                                ty = type_new_enum(s.module_name, s.owner_name);
+                            }
                         } else {
                             etc_set_var_res(self, expr_id, VAR_RES_MODULE);
-                            ty = type_new_enum(s.module_name, s.owner_name);
+                            if (s.resolved_type != null) {
+                                ty = type_clone(s.resolved_type as Type*);
+                            } else if (ord(s.kind) == ord(SYM_LET)) {
+                                let lt = sig_lookup_let_type(self.result.signatures as SignatureTables*, s.module_name, s.name);
+                                if (lt != null) ty = type_clone(lt as Type*);
+                            }
                         }
-                    } else {
-                        etc_set_var_res(self, expr_id, VAR_RES_MODULE);
-                        if (s.resolved_type != null) {
-                            ty = type_clone(s.resolved_type as Type*);
-                        } else if (ord(s.kind) == ord(SYM_FUNC)) {
-                            let ft = sig_lookup_func_type(self.result.signatures as SignatureTables*, s.module_name, s.name);
-                            if (ft != null) ty = type_clone(ft as Type*);
-                        } else if (ord(s.kind) == ord(SYM_LET)) {
-                            let lt = sig_lookup_let_type(self.result.signatures as SignatureTables*, s.module_name, s.name);
-                            if (lt != null) ty = type_clone(lt as Type*);
-                        }
-                    }
                     } else {
                         if (expr.module_path != null) {
                             etc_diag_error(self, "TYP-0154", "module path for '" + expr.text_value + "' is not imported", unit.path, expr.span);

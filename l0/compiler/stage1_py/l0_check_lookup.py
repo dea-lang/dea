@@ -16,12 +16,12 @@ class SemanticLookup:
 
     state: CheckerState
 
-    def _declare_local(self, name: str, typ: Type, node: Node) -> None:
+    def _declare_local(self, name: str, typ: Type | None, node: Node) -> None:
         """Declare a local variable in the innermost scope.
 
         Args:
             name: The name of the variable.
-            typ: The resolved Type of the variable.
+            typ: Resolved type, or None for a rejected function value.
             node: The AST node where the declaration occurs.
         """
         assert self.state._local_scopes, "no active scope"
@@ -31,7 +31,7 @@ class SemanticLookup:
                         f"[TYP-0020] local variable '{name}' already declared in this scope with type '{format_type(local[name])}'")
             return None
 
-        if self._lookup_local(name) is not None:
+        if self._lookup_local_scope_index(name) is not None:
             self.state._warn(node, f"[TYP-0021] local variable '{name}' shadows variable from outer scope")
 
         if self.state._current_module is not None:
@@ -75,6 +75,18 @@ class SemanticLookup:
         local[name] = typ
         self.state._alive_scopes[-1][name] = True
         return None
+
+    def _is_rejected_local(self, name: str) -> bool:
+        """Check whether the nearest local has an invalid function initializer.
+
+        Args:
+            name: Unqualified name in the current scope.
+
+        Returns:
+            True if the initializer has already been diagnosed.
+        """
+        index = self._lookup_local_scope_index(name)
+        return index is not None and self.state._local_scopes[index][name] is None
 
     def _lookup_local(self, name: str) -> Type | None:
         """Look up a local variable's type in the scope stack."""

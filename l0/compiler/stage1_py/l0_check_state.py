@@ -59,7 +59,9 @@ class CheckerState:
 
         # Per-function state (set in _check_function)
         self._current_func_type: FuncType | None = None
-        self._local_scopes: list[dict[str, Type]] = []
+        # A rejected function value binds its name for recovery without assigning it a type.
+        self._local_scopes: list[dict[str, Type | None]] = []
+        self._rejected_function_uses = 0
         self._alive_scopes: list[dict[str, bool]] = []  # definite liveness (True=usable)
         self._return_paths: bool = False  # does current path guarantee a return?
         self._breakable_loop_depth: int = 0  # depth of loops allowing 'break'/'continue'
@@ -72,9 +74,9 @@ class CheckerState:
         # be uninitialized on header `?` failure paths.
         self._cleanup_header_ref_guard_stack: list[tuple[int, set[str]]] = []
 
-    def _make_param_scope(self, func_env: FunctionEnv, func_type: FuncType) -> dict[str, Type]:
+    def _make_param_scope(self, func_env: FunctionEnv, func_type: FuncType) -> dict[str, Type | None]:
         """Create a name-to-type mapping for function parameters."""
-        scope: dict[str, Type] = {}
+        scope: dict[str, Type | None] = {}
         func = func_env.func
         for param, param_ty in zip(func.params, func_type.params):
             scope[param.name] = param_ty

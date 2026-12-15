@@ -30,7 +30,8 @@ struct ExpressionTypeChecker {
     current_ret_type: Type*?;
     current_scope: Scope*?;
     alive_scopes: VectorBase*?; // StringIntMap*
-    decl_scopes: VectorBase*?; // StringIntMap*
+    decl_scopes: VectorBase*?; // StringIntMap* with 0 for rejected function bindings, 1 otherwise
+    rejected_function_uses: int; // Compare across an initializer to suppress only dependent failures.
     decl_scope_defs: VectorBase*?; // Scope*
     loop_depth: int;
     next_stmt_unreachable: bool;
@@ -673,7 +674,7 @@ func etc_type_free_opt(ty: Type*?) {
  */
 func etc_create(result: AnalysisResult*) -> ExpressionTypeChecker* {
     return new ExpressionTypeChecker(result, "", null, null, null, null, null, ptr_vec_create(4),
-        ptr_vec_create(4), ptr_vec_create(4), 0, false, false, false, false, null, null);
+        ptr_vec_create(4), 0, ptr_vec_create(4), 0, false, false, false, false, null, null);
 }
 
 /**

@@ -679,12 +679,16 @@ func test_typing_call_err() {
     sp_free(sp);
 }
 
-/** Tests calls through an inferred local function value. */
-func test_typing_local_call_ok() {
+/**
+ * Reject the initializer once, without reporting the local call as an unknown function.
+ */
+func test_typing_local_call_err() {
     let sp = make_paths();
     with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
-        let result = analysis_analyze_entry(sp, "typing_local_call_ok", cfg);
-        assert(!analysis_has_errors(result), "expected local function-value call to type-check");
+        let result = analysis_analyze_entry(sp, "typing_local_call_err", cfg);
+        assert(analysis_has_errors(result), "expected a function-value error");
+        assert(analysis_diag_count(result) == 1, "unexpected follow-up diagnostics for callback");
+        assert(has_diag_start(result, "TYP-0151", 13, 20), "expected the error on increment");
         analysis_result_free(result);
     }
     sp_free(sp);
@@ -943,7 +947,7 @@ func main() {
     test_typing_cast_null_unwrap_err();
     test_typing_nullable_assignment();
     test_typing_call_err();
-    test_typing_local_call_ok();
+    test_typing_local_call_err();
     test_typing_match_flow_err();
     test_typing_match_warn_ok();
     test_typing_loop_control_err();

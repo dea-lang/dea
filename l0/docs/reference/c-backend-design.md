@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-11-27
+Version: 2026-12-15
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -262,7 +262,9 @@ Tracing details and runtime log contract are specified in [l0/docs/specs/runtime
 ## Current Constraints and Known Gaps
 
 1. Backend emits one `.c` file (no header/source split, no separate object emission strategy).
-2. Function type emission as first-class C function pointers is not implemented.
+2. L0 supports direct calls to named functions, including externs. Both stages use function signatures to check calls
+   and reject function names in value position during analysis (`TYP-0151`). A function type reaching C value type
+   emission indicates an internal compiler error (`ICE-1291`).
 3. Runtime/ABI surface is C-only and assumes C99-compatible toolchains. Its public foreign-C entry point is `dea_rt.h`;
    `l0_runtime.h` is the generated unit's implementation header.
 4. Advanced optimizations are delegated to the underlying C compiler (focus is correctness and explicit lowering).

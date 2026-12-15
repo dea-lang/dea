@@ -430,6 +430,10 @@ Notes:
 
 - A qualified reference selects a declaration owned by the current module or an explicitly imported module. This also
   applies to qualified enum variant patterns.
+- A function call names a declaration directly, as in `increment(41)` or `math::increment(41)`. This includes
+  `extern func` declarations. Functions have no runtime value in L0. Using a function as data, even in an unused binding
+  such as `let callback = increment;`, is an error (`TYP-0151`). Parentheses around a callee, as in `(increment)(41)`,
+  do not form a direct call (`TYP-0180`).
 - `Ident` as a primary expression is a simple variable reference. When the identifier resolves to a zero-argument enum
   variant, it acts as a constructor (e.g. `Red` is equivalent to `Red()`).
 - `as` casts support `T?` \<-> `T` conversion.

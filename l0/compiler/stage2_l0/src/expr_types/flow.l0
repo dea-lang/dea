@@ -219,6 +219,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             self.next_stmt_unreachable = false;
         }
         ST_LET => {
+            let rejected_before = self.rejected_function_uses;
             let declare_local = false;
             if (stmt.type_ref != null) {
                 with (let seen = ss_create() => ss_free(seen)) {
@@ -256,12 +257,13 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         declare_local = true;
                     }
                     type_free(expr_ty);
-                } else {
+                } else if (self.rejected_function_uses == rejected_before) {
                     etc_diag_error(self, "TYP-0051", "initializer for '" + stmt.name + "' type mismatch",
                         unit.path, stmt.span);
                 }
             }
-            etc_check_local_declaration(self, stmt.name, stmt.span);
+            let rejected = !declare_local && self.rejected_function_uses != rejected_before;
+            etc_check_local_declaration(self, stmt.name, stmt.span, rejected);
             if (declare_local) {
                 etc_alive_declare(self, stmt.name);
             }
@@ -777,6 +779,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             self.next_stmt_unreachable = true;
         }
         ST_DROP => {
+            if (etc_is_rejected_local(self, stmt.name)) return FLOW_FALLTHROUGH;
             let drop_ty = etc_lookup_local(self, stmt.name);
             if (drop_ty == null) {
                 let sym = etc_lookup_symbol(self, stmt.name, null, null);
