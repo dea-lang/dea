@@ -5,67 +5,155 @@
 
 module backend.coerce;
 
+import std.vector;
 import ast;
 
 import c_emitter.expr;
 import c_emitter.state;
 import c_emitter.stmt;
 import c_emitter.types;
+import scope_context;
+import sem_context;
 import types;
 import backend.lifetime;
 import backend.state;
 
 /**
- * Finalize a lowered call argument using its post-conversion type.
+ * Identify constants whose deferred evaluation cannot observe a later effect.
  *
- * @param self Backend state to update.
- * @param arg_id Source argument expression id.
- * @param c_arg Lowered argument expression.
- * @param lowered_ty Type of `c_arg` after contextual conversion.
- * @param is_out_of_order Whether the argument must be stabilized for reordering.
- * @return Lowered argument expression or a materialized temporary.
+ * @param self Backend providing the expression arena.
+ * @param id Operand to classify.
+ * @return True for an inert literal.
  */
-func be_finalize_lowered_call_arg(
-    self: Backend*,
-    arg_id: ExprId,
-    c_arg: string,
-    lowered_ty: Type*,
-    is_out_of_order: bool
-) -> string {
-    let result = c_arg;
-    if (be_should_materialize_arc_temp(self, arg_id, lowered_ty)) {
-        result = be_materialize_arc_temp(self, result, lowered_ty);
-    }
-    if (is_out_of_order) {
-        let arg_tmp = cem_fresh_tmp(self.emitter, "arg");
-        cem_emit_temp_decl(self.emitter, cem_emit_type(lowered_ty), arg_tmp, result);
-        result = arg_tmp;
-    }
-    return result;
+func be_inert_literal(self: Backend*, id: ExprId) -> bool {
+    let kind = expr_arena_get(be_current_expr_arena(self), id).kind;
+    return ord(kind) == ord(EX_INT) || ord(kind) == ord(EX_BYTE) || ord(kind) == ord(EX_BOOL) ||
+        ord(kind) == ord(EX_BIGINT) || ord(kind) == ord(EX_FLOAT) || ord(kind) == ord(EX_DOUBLE) ||
+        ord(kind) == ord(EX_STRING) || ord(kind) == ord(EX_NULL);
 }
 
 /**
- * Stabilize one reordered constructor argument using its post-conversion type.
+ * Check whether one evaluation can move past plain variable reads.
+ * Two checked operations still require sequencing because either can fail.
+ *
+ * @param self Backend providing the expression arena.
+ * @param id Operand to classify.
+ * @return True for reads and checked operations without calls or propagation.
+ */
+func be_commutes_with_reads(self: Backend*, id: ExprId) -> bool {
+    let expr = expr_arena_get(be_current_expr_arena(self), id);
+    if (ord(expr.kind) == ord(EX_PAREN) || ord(expr.kind) == ord(EX_CAST) ||
+        ord(expr.kind) == ord(EX_FIELD) || ord(expr.kind) == ord(EX_UNARY)) {
+        return be_commutes_with_reads(self, expr.expr_a);
+    }
+    if (ord(expr.kind) == ord(EX_BINARY)) {
+        return be_commutes_with_reads(self, expr.expr_a) && be_commutes_with_reads(self, expr.expr_b);
+    }
+    return ord(expr.kind) == ord(EX_VAR_REF) || be_inert_literal(self, id);
+}
+
+/**
+ * Find the last argument that must be ordered with earlier evaluations.
+ *
+ * @param self Backend providing the expression arena.
+ * @param ids Arguments in written order.
+ * @return Last nonliteral index, or -1 when the arguments commute.
+ */
+func be_order_boundary(self: Backend*, ids: VectorBase*?) -> int {
+    if (ids == null || vec_size(ids as VectorBase*) < 2) return -1;
+    let last = -1;
+    let candidate = -1;
+    let multiple = false;
+    for (let i = 0; i < vec_size(ids as VectorBase*); i = i + 1) {
+        let id = id_vec_get(ids as VectorBase*, i);
+        if (!be_inert_literal(self, id)) {
+            last = i;
+            if (ord(expr_arena_get(be_current_expr_arena(self), id).kind) != ord(EX_VAR_REF)) {
+                multiple = candidate >= 0;
+                candidate = id;
+            }
+        }
+    }
+    if (candidate < 0 || (!multiple && be_commutes_with_reads(self, candidate))) return -1;
+    return last;
+}
+
+/**
+ * Decide whether the left operand must finish before lowering the right.
+ *
+ * @param self Backend providing the expression arena.
+ * @param expr Eager binary expression.
+ * @return True if reordering could affect a read, effect or failure.
+ */
+func be_capture_left(self: Backend*, expr: ExprNode*) -> bool {
+    if (be_inert_literal(self, expr.expr_a) || be_inert_literal(self, expr.expr_b)) return false;
+    let arena = be_current_expr_arena(self);
+    if (ord(expr_arena_get(arena, expr.expr_a).kind) == ord(EX_VAR_REF)) {
+        return !be_commutes_with_reads(self, expr.expr_b);
+    }
+    if (ord(expr_arena_get(arena, expr.expr_b).kind) == ord(EX_VAR_REF)) {
+        return !be_commutes_with_reads(self, expr.expr_a);
+    }
+    return true;
+}
+
+/**
+ * Finish one converted operand and keep a borrowed ARC snapshot alive across later effects.
  *
  * @param self Backend state to update.
- * @param c_arg Lowered argument expression.
- * @param lowered_ty Type of `c_arg` after contextual conversion.
- * @param is_out_of_order Whether the argument must be stabilized for reordering.
- * @return Lowered argument expression or a materialized temporary.
+ * @param arg_id Source operand.
+ * @param c_arg Lowered expression.
+ * @param lowered_ty Post-conversion type.
+ * @param capture Whether to save the value before the next operand.
+ * @return Stable temporary or original expression.
  */
-func be_finalize_lowered_constructor_arg(
-    self: Backend*,
-    c_arg: string,
-    lowered_ty: Type*,
-    is_out_of_order: bool
-) -> string {
-    let result = c_arg;
-    if (is_out_of_order) {
-        let arg_tmp = cem_fresh_tmp(self.emitter, "arg");
-        cem_emit_temp_decl(self.emitter, cem_emit_type(lowered_ty), arg_tmp, result);
-        result = arg_tmp;
+func be_finalize_operand(self: Backend*, arg_id: ExprId, c_arg: string, lowered_ty: Type*, capture: bool) -> string {
+    if (be_should_materialize_arc_temp(self, arg_id, lowered_ty)) {
+        return be_materialize_arc_temp(self, c_arg, lowered_ty);
     }
-    return result;
+    if (!capture) return c_arg;
+    if (analysis_has_arc_data(self.result, lowered_ty)) {
+        let copy = be_emit_copy_expr_with_retains(self, c_arg, lowered_ty);
+        sc_add_owned(self.current_scope as ScopeContext*, copy, lowered_ty);
+        return copy;
+    }
+    let tmp = cem_fresh_tmp(self.emitter, "arg");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(lowered_ty), tmp, c_arg);
+    return tmp;
+}
+
+/**
+ * Protect an acquired field until its aggregate can take ownership.
+ *
+ * @param self Backend state to update.
+ * @param c_arg Converted owned initializer.
+ * @param ty Destination type.
+ * @param capture Whether to finish this initializer before later operands.
+ * @param pending Temporary owners to clean up if a later operand propagates.
+ * @return Stable field value or original expression.
+ */
+func be_finalize_initializer(self: Backend*, c_arg: string, ty: Type*, capture: bool, pending: StringVector*) -> string {
+    if (!capture) return c_arg;
+    let tmp = cem_fresh_tmp(self.emitter, "arg");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(ty), tmp, c_arg);
+    if (analysis_has_arc_data(self.result, ty)) {
+        sc_add_owned(self.current_scope as ScopeContext*, tmp, ty);
+        sv_push(pending, tmp);
+    }
+    return tmp;
+}
+
+/**
+ * Transfer pending owners to the completed value, preserving unrelated ARC temporaries.
+ *
+ * @param self Backend state to update.
+ * @param pending Temporary names to deregister and free.
+ */
+func be_finish_transfers(self: Backend*, pending: StringVector*) {
+    for (let i = 0; i < vec_size(pending); i = i + 1) {
+        sc_remove_owned(self.current_scope as ScopeContext*, sv_get(pending, i));
+    }
+    sv_free(pending);
 }
 
 /**

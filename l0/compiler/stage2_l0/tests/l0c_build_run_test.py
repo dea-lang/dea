@@ -343,6 +343,7 @@ def main() -> int:
             run([l0c, "--run", "--project-root", native_path(type_names), entry])
         widening = REPO_ROOT / "tests" / "fixtures" / "nullable_widening" / "widening.l0"
         run([l0c, "--run", native_path(widening)])
+        run([l0c, "--run", native_path(REPO_ROOT / "tests/fixtures/evaluation_order/main.l0")])
         defaults = REPO_ROOT / "tests/fixtures/default_initialization"
         run([l0c, "--run", native_path(defaults / "valid_defaults.l0")])
         for mode in ("--check", "--gen"):

@@ -304,7 +304,9 @@ func test_backend_generate_types_and_top_level_lets() {
             "struct should be emitted before dependent enum");
         assert(contains_s(generated, "static struct l0_demo_main_Point l0_demo_main_origin = { .x = 0, .y = 0 };"),
             "top-level alias-backed struct constructor let mismatch");
-        assert(contains_s(generated, "struct l0_demo_main_Point p = (struct l0_demo_main_Point){ .x = (l0_demo_main_origin).x, .y = (l0_demo_main_origin).y };"),
+        assert(contains_s(generated, " = (l0_demo_main_origin).x;") &&
+            contains_s(generated, "struct l0_demo_main_Point p = (struct l0_demo_main_Point){ .x = l0_arg_") &&
+            contains_s(generated, ", .y = (l0_demo_main_origin).y };"),
             "local alias-backed struct constructor lowering mismatch");
         assert(contains_s(generated, "static struct l0_demo_main_MaybePoint l0_demo_main_empty = { .tag = l0_demo_main_MaybePoint_None };"),
             "top-level bare variant let mismatch");
@@ -368,7 +370,8 @@ func test_backend_generate_basic_control_flow() {
             "for-loop lowering mismatch");
         assert(contains_s(generated, "if (i < 2)"), "if lowering mismatch");
         assert(!contains_s(generated, "if ((i < 2))"), "if lowering should avoid redundant condition parens");
-        assert(contains_s(generated, "sum = (_rt_iadd(sum, l0_demo_main_add(i, 1)));"),
+        assert(contains_s(generated, " = sum;") && contains_s(generated, "sum = (_rt_iadd(l0_arg_") &&
+            contains_s(generated, ", l0_demo_main_add(i, 1)));"),
             "assignment and call lowering mismatch");
         assert(contains_s(generated, "while (1)"), "while lowering mismatch");
 
@@ -1162,10 +1165,36 @@ func test_backend_generate_trigraph_safe_c_strings() {
 }
 
 /**
+ * Check sequencing independently of the host C compiler's argument order.
+ */
+func test_backend_generate_ordered_operands() {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources),
+          let lines = sv_create(6) => sv_free(lines),
+          let cfg = log_config_create(LL_ERROR, false) => drop cfg,
+          let opts = cg_options_create() => cg_options_free(opts)) {
+        sv_push(filenames, "demo.l0");
+        sv_push(lines, "module demo;");
+        sv_push(lines, "func tick(n: int*) -> int { *n = *n + 1; return *n; }");
+        sv_push(lines, "func digits(a: int, b: int) -> int { return 10 * a + b; }");
+        sv_push(lines, "func plain(n: int*) -> int { return digits(tick(n), tick(n)); }");
+        sv_push(sources, bt_source(lines));
+        let result = bt_analyze_sources("demo", filenames, sources);
+        assert(!analysis_has_errors(result), "ordered operands should analyze");
+        let generated = backend_generate(result, opts, cfg);
+        assert(contains_s(generated, " = l0_demo_tick(n);") &&
+            !contains_s(generated, "l0_demo_digits(l0_demo_tick(n),"),
+            "finish the first argument outside the C call");
+        analysis_result_free(result);
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
     test_codegen_options_defaults();
+    test_backend_generate_ordered_operands();
     test_scope_context_tracks_declared_and_owned_variables();
     test_scope_context_inline_cleanup_tracking();
     test_backend_scope_helpers_manage_cleanup_state();

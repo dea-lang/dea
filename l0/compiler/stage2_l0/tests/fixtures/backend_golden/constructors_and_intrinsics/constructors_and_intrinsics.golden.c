@@ -53,7 +53,8 @@ l0_int l0_main_main(void)
 {
     struct l0_main_Pair p = (struct l0_main_Pair){ .left = 1, .right = ((l0_int)sizeof(struct l0_main_Pair)) };
     struct l0_main_Flag f = (struct l0_main_Flag){ .tag = l0_main_Flag_On };
-    return (_rt_iadd((p).right, ((l0_int)((f).tag))));
+    l0_int l0_arg_1 = (p).right;
+    return (_rt_iadd(l0_arg_1, ((l0_int)((f).tag))));
 }
 
 /* C entry point wrapper */

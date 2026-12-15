@@ -2,7 +2,7 @@
 # Copyright (c) 2025-2026 gwz
 
 from dataclasses import dataclass, field
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from l0_analysis import VarRefResolution
 from l0_ast import Stmt, Block, LetStmt, AssignStmt, ExprStmt, IfStmt, WhileStmt, ReturnStmt, DropStmt, MatchStmt, CaseStmt, Expr, IntLiteral, StringLiteral, BoolLiteral, VarRef, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, VariantPattern, WildcardPattern, NullLiteral, TryExpr, NewExpr, BreakStmt, ContinueStmt, ForStmt, ByteLiteral, WithStmt, WithItem
@@ -12,6 +12,9 @@ from l0_types import Type, BuiltinType, StructType, EnumType, PointerType, Nulla
 from l0_backend_convert import OwnershipConversion
 from l0_backend_lifetime import ValueLifetime
 from l0_backend_state import BackendState, is_null_literal
+
+
+_LITERALS = (IntLiteral, ByteLiteral, BoolLiteral, StringLiteral, NullLiteral)
 
 
 @dataclass
@@ -1242,6 +1245,132 @@ class Lowering:
         # Not a constructor
         return None
 
+    @staticmethod
+    def _commutes_with_reads(arg: Expr) -> bool:
+        """Check whether an operand can move past plain variable reads.
+
+        Args:
+            arg: Operand to classify.
+
+        Returns:
+            True for reads and checked operations without calls or propagation.
+        """
+        if isinstance(arg, ParenExpr):
+            return Lowering._commutes_with_reads(arg.inner)
+        if isinstance(arg, CastExpr):
+            return Lowering._commutes_with_reads(arg.expr)
+        if isinstance(arg, FieldAccessExpr):
+            return Lowering._commutes_with_reads(arg.obj)
+        if isinstance(arg, UnaryOp):
+            return Lowering._commutes_with_reads(arg.operand)
+        if isinstance(arg, BinaryOp):
+            return Lowering._commutes_with_reads(arg.left) and Lowering._commutes_with_reads(arg.right)
+        return isinstance(arg, (*_LITERALS, VarRef))
+
+    @staticmethod
+    def _order_boundary(args: Sequence[Expr]) -> int:
+        """Find the last value that could observe an earlier effect or affect an earlier read.
+
+        Args:
+            args: Eager operands in written order.
+
+        Returns:
+            Last nonliteral index, or -1 when the operands commute.
+        """
+        last = -1
+        complex_args = []
+        for index, arg in enumerate(args):
+            if isinstance(arg, _LITERALS):
+                continue
+            last = index
+            if not isinstance(arg, VarRef):
+                complex_args.append(arg)
+        # One checked operation can commute with reads, but two could fail in different orders.
+        if len(complex_args) > 1 or (complex_args and not Lowering._commutes_with_reads(complex_args[0])):
+            return last
+        return -1
+
+    def _emit_operand(self, arg: Expr, expected: Type | None, capture: bool) -> str:
+        """Lower one borrowed operand, keeping a captured ARC value alive across later effects.
+
+        Args:
+            arg: Source expression.
+            expected: Parameter type, or None for a natural operand.
+            capture: Whether the value must precede another evaluation.
+
+        Returns:
+            Converted expression or stable temporary.
+        """
+        value = self._emit_expr_with_expected_type(arg, expected) if expected else self._emit_expr(arg)
+        ty = expected or self.state.analysis.expr_types.get(id(arg))
+        if ty is None:
+            return value
+        if self.lifetime._should_materialize_arc_temp(arg, ty):
+            return self.lifetime._materialize_arc_temp(value, ty)
+        if not capture or isinstance(arg, _LITERALS):
+            return value
+        if self.state.analysis.has_arc_data(ty):
+            temp = self.lifetime._emit_copy_expr_with_retains(value, ty)
+            self.state._current_scope.add_owned(temp, ty)
+            return temp
+        return self._save_operand(value, ty)
+
+    def _save_operand(self, value: str, ty: Type) -> str:
+        """Finish a converted expression before lowering the next operand.
+
+        Args:
+            value: C expression to evaluate once.
+            ty: Post-conversion type.
+
+        Returns:
+            Temporary name.
+        """
+        temp = self.state.emitter.names.fresh_tmp("arg")
+        self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(ty), temp, value)
+        return temp
+
+    def _emit_call_args(self, args: Sequence[Expr], func_ty: FuncType | None) -> str:
+        """Evaluate arguments in source order.
+
+        Args:
+            args: Arguments in written order.
+            func_ty: Signature when available.
+
+        Returns:
+            Comma-separated C arguments.
+        """
+        boundary = self._order_boundary(args)
+        params = func_ty.params if func_ty and len(func_ty.params) == len(args) else None
+        return ", ".join(self._emit_operand(arg, params[i] if params else None, i < boundary)
+                         for i, arg in enumerate(args))
+
+    def _emit_field_inits(
+            self, args: Sequence[Expr], fields: Sequence[tuple[str, Type]]
+    ) -> list[tuple[str, str]]:
+        """Acquire fields in order and protect pending transfers during propagation.
+
+        Args:
+            args: Initializers in written order.
+            fields: Corresponding names and destination types.
+
+        Returns:
+            Field initializers whose ownership passes to the completed aggregate.
+        """
+        boundary = self._order_boundary(args)
+        pending = []
+        inits = []
+        for i, (arg, (name, ty)) in enumerate(zip(args, fields)):
+            value = self._emit_owned_expr_with_expected_type(arg, ty)
+            if i < boundary and not isinstance(arg, _LITERALS):
+                value = self._save_operand(value, ty)
+                if self.state.analysis.has_arc_data(ty):
+                    self.state._current_scope.add_owned(value, ty)
+                    pending.append(value)
+            inits.append((name, value))
+        for temp in pending:
+            self.state._current_scope.remove_owned(temp)
+        return inits
+
     def _emit_struct_constructor(self, expr: CallExpr, struct_type: StructType) -> str:
         """Emit struct constructor as C designated initializer.
 
@@ -1267,10 +1396,7 @@ class Lowering:
                 f"expected {len(info.fields)}, got {len(expr.args)}", node=expr)
 
         # Prepare field initializers as (name, value) tuples
-        field_inits = []
-        for field, arg in zip(info.fields, expr.args):
-            c_arg = self._emit_owned_expr_with_expected_type(arg, field.type)
-            field_inits.append((field.name, c_arg))
+        field_inits = self._emit_field_inits(expr.args, [(field.name, field.type) for field in info.fields])
 
         # Delegate C-specific formatting to emitter
         return self.state.emitter.values.emit_struct_constructor_for_type(struct_type, field_inits)
@@ -1316,10 +1442,8 @@ class Lowering:
             self.state.ice(f"[ICE-1303] arity mismatch in variant constructor {variant_name}", node=expr)
 
         # Prepare payload initializers as (name, value) tuples
-        payload_inits = []
-        for idx, (field, arg) in enumerate(zip(variant_decl.fields, expr.args)):
-            c_arg = self._emit_owned_expr_with_expected_type(arg, variant_info.field_types[idx])
-            payload_inits.append((field.name, c_arg))
+        payload_inits = self._emit_field_inits(
+            expr.args, [(field.name, ty) for field, ty in zip(variant_decl.fields, variant_info.field_types)])
 
         # Delegate C-specific formatting to emitter
         return self.state.emitter.values.emit_variant_constructor_for_type(enum_type, variant_name, payload_inits)
@@ -1346,12 +1470,11 @@ class Lowering:
         c_ptr_ty = self.state.emitter.types.emit_pointer_type(base_ty)
         tmp = self.state.emitter.names.fresh_tmp("new")
 
-        # Allocate memory
-        self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
-
+        # Lower initializer preludes before allocating so a propagating exit cannot leak the object.
         # If no args and not an enum variant, zero-initialize
         # (Enum variants need proper tag initialization even with no payload)
         if not expr.args and not isinstance(base_ty, EnumType):
+            self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
             self.state.emitter.statements.emit_zero_init(tmp, c_base)
             return tmp
 
@@ -1361,10 +1484,8 @@ class Lowering:
             if info is None:
                 self.state.ice(f"[ICE-1210] missing StructInfo for {base_ty.module}.{base_ty.name}", node=expr)
             # Designated init by field order (positional args)
-            inits: list[tuple[str, str]] = []
-            for field, arg in zip(info.fields, expr.args):
-                c_arg = self._emit_owned_expr_with_expected_type(arg, field.type)
-                inits.append((field.name, c_arg))
+            inits = self._emit_field_inits(expr.args, [(field.name, field.type) for field in info.fields])
+            self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
             self.state.emitter.statements.emit_struct_init_from_fields(tmp, base_ty, inits)
 
         elif isinstance(base_ty, EnumType):
@@ -1387,6 +1508,7 @@ class Lowering:
 
             # Empty payload variant
             if len(vinfo.field_types) == 0:
+                self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
                 self.state.emitter.statements.emit_enum_variant_init(tmp, base_ty, variant_name, [])
             else:
                 # Get field names from AST
@@ -1398,15 +1520,15 @@ class Lowering:
                     self.state.ice(
                         f"[ICE-1224] arity mismatch in new {variant_name}: expected {len(variant_decl.fields)}, got {len(expr.args)}",
                         node=expr)
-                payload_inits: list[tuple[str, str]] = []
-                for idx, (field, arg) in enumerate(zip(variant_decl.fields, expr.args)):
-                    c_arg = self._emit_owned_expr_with_expected_type(arg, vinfo.field_types[idx])
-                    payload_inits.append((field.name, c_arg))
+                payload_inits = self._emit_field_inits(
+                    expr.args, [(field.name, ty) for field, ty in zip(variant_decl.fields, vinfo.field_types)])
+                self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
                 self.state.emitter.statements.emit_enum_variant_init(tmp, base_ty, variant_name, payload_inits)
 
         elif isinstance(base_ty, BuiltinType):
             if len(expr.args) == 1:
-                c_arg = self._emit_expr(expr.args[0])
+                c_arg = self._emit_owned_expr_with_expected_type(expr.args[0], base_ty)
+                self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
                 self.state.emitter.statements.emit_checked_pointer_assignment(tmp, c_base, c_arg)
             else:
                 self.state.ice(
@@ -1416,6 +1538,7 @@ class Lowering:
         else:
             if len(expr.args) == 1:
                 c_arg = self._emit_owned_expr_with_expected_type(expr.args[0], base_ty)
+                self.state.emitter.cleanup.emit_alloc_obj(c_ptr_ty, c_base, tmp)
                 self.state.emitter.statements.emit_checked_pointer_assignment(tmp, c_base, c_arg)
             else:
                 # multiple args not supported for other types
@@ -1602,38 +1725,14 @@ class Lowering:
                             c_func_name = self.state.emitter.names.mangle_function_name(sym.module.name, expr.callee.name)
 
                         func_ty = sym.type if isinstance(sym.type, FuncType) else None
-                        if func_ty and len(func_ty.params) == len(expr.args):
-                            c_arg_parts = []
-                            for a, p in zip(expr.args, func_ty.params):
-                                c_a = self._emit_expr_with_expected_type(a, p)
-                                a_ty = self.state.analysis.expr_types.get(id(a))
-                                if a_ty and self.lifetime._should_materialize_arc_temp(a, a_ty):
-                                    c_a = self.lifetime._materialize_arc_temp(c_a, p)
-                                c_arg_parts.append(c_a)
-                            c_args = ", ".join(c_arg_parts)
-                        else:
-                            c_arg_parts = []
-                            for a in expr.args:
-                                c_a = self._emit_expr(a)
-                                a_ty = self.state.analysis.expr_types.get(id(a))
-                                if a_ty and self.lifetime._should_materialize_arc_temp(a, a_ty):
-                                    c_a = self.lifetime._materialize_arc_temp(c_a, a_ty)
-                                c_arg_parts.append(c_a)
-                            c_args = ", ".join(c_arg_parts)
+                        c_args = self._emit_call_args(expr.args, func_ty)
                         return self.state.emitter.values.emit_function_call(c_func_name, c_args)
 
                 self.state.ice("[ICE-1100] unresolved function call target after type checking", node=expr)
             else:
                 # Complex callee expression
                 c_callee = self._emit_expr(expr.callee)
-                c_arg_parts = []
-                for a in expr.args:
-                    c_a = self._emit_expr(a)
-                    a_ty = self.state.analysis.expr_types.get(id(a))
-                    if a_ty and self.lifetime._should_materialize_arc_temp(a, a_ty):
-                        c_a = self.lifetime._materialize_arc_temp(c_a, a_ty)
-                    c_arg_parts.append(c_a)
-                c_args = ", ".join(c_arg_parts)
+                c_args = self._emit_call_args(expr.args, None)
                 return self.state.emitter.values.emit_function_call(f"({c_callee})", c_args)
 
         elif isinstance(expr, IndexExpr):
@@ -1806,8 +1905,8 @@ class Lowering:
                 return self.state.emitter.values.emit_condition_pointer_null_check(c_other, expr_op)
             return self.state.emitter.values.emit_pointer_null_check(c_other, expr_op)
 
-        c_left = self._emit_expr(expr_left)
-        c_right = self._emit_expr(expr_right)
+        c_left = self._emit_operand(expr_left, None, self._order_boundary((expr_left, expr_right)) > 0)
+        c_right = self._emit_operand(expr_right, None, False)
 
         left_ty = self.state.analysis.expr_types.get(id(expr_left))
         right_ty = self.state.analysis.expr_types.get(id(expr_right))
@@ -1820,10 +1919,6 @@ class Lowering:
                 isinstance(left_ty, BuiltinType) and left_ty.name == "string"
                 and isinstance(right_ty, BuiltinType) and right_ty.name == "string"
         ):
-            if self.lifetime._should_materialize_arc_temp(expr_left, left_ty):
-                c_left = self.lifetime._materialize_arc_temp(c_left, left_ty)
-            if self.lifetime._should_materialize_arc_temp(expr_right, right_ty):
-                c_right = self.lifetime._materialize_arc_temp(c_right, right_ty)
             if expr_op in ("==", "!="):
                 c_cmp = self.state.emitter.values.emit_string_equals_call(c_left, c_right)
                 if expr_op == "!=":

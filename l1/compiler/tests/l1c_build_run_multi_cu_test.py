@@ -481,6 +481,10 @@ def main() -> int:
         check_explicit_entry(compiler, cc, env, root)
         check_wildcard_fallbacks(compiler, cc, env, root)
 
+        ordering = DRIVER_FIXTURES.parent / "evaluation_order"
+        executed = run(compiler_command(compiler, cc, "--run", ordering, "main"), cwd=root, env=env)
+        require_status(executed, 0, "source order for eager operands and propagation")
+
         defaults = DRIVER_FIXTURES.parent / "default_initialization"
         executed = run(compiler_command(compiler, cc, "--run", defaults, "valid_defaults"), cwd=root, env=env)
         require_status(executed, 0, "valid aggregate defaults and explicit pointer initializers")

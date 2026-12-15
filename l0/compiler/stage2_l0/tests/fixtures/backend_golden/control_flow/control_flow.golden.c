@@ -74,7 +74,8 @@ l0_int l0_main_main(void)
                 }
                 if (l0_cond_2)
                 {
-                    sum = (_rt_iadd(sum, l0_main_add(i, 1)));
+                    l0_int l0_arg_3 = sum;
+                    sum = (_rt_iadd(l0_arg_3, l0_main_add(i, 1)));
                 }
             }
         __lcont_2:;
@@ -84,7 +85,7 @@ l0_int l0_main_main(void)
     }
     while (1)
     {
-        l0_bool l0_cond_3 = 0;
+        l0_bool l0_cond_4 = 0;
         {
             {
                 if (sum > 0)
@@ -94,12 +95,12 @@ l0_int l0_main_main(void)
             }
             goto __cond_false_12;
         __cond_true_11:;
-            l0_cond_3 = 1;
+            l0_cond_4 = 1;
             goto __cond_end_13;
         __cond_false_12:;
         __cond_end_13:;
         }
-        if ((!(l0_cond_3)))
+        if ((!(l0_cond_4)))
         {
             goto __lbrk_9;
         }

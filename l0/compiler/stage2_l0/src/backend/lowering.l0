@@ -238,6 +238,159 @@ func be_emit_lvalue(self: Backend*, expr_id: ExprId) -> string {
 }
 
 /**
+ * Identify constants whose deferred evaluation cannot observe a later effect.
+ *
+ * @param self Backend providing the expression arena.
+ * @param id Operand to classify.
+ * @return True for an inert literal.
+ */
+func be_inert_literal(self: Backend*, id: ExprId) -> bool {
+    let kind = expr_arena_get(be_current_expr_arena(self), id).kind;
+    return ord(kind) == ord(EX_INT) || ord(kind) == ord(EX_BYTE) || ord(kind) == ord(EX_BOOL) ||
+        ord(kind) == ord(EX_STRING) || ord(kind) == ord(EX_NULL);
+}
+
+/**
+ * Check whether one evaluation can move past plain variable reads.
+ * Two checked operations still require sequencing because either can fail.
+ *
+ * @param self Backend providing the expression arena.
+ * @param id Operand to classify.
+ * @return True for reads and checked operations without calls or propagation.
+ */
+func be_commutes_with_reads(self: Backend*, id: ExprId) -> bool {
+    let expr = expr_arena_get(be_current_expr_arena(self), id);
+    if (ord(expr.kind) == ord(EX_PAREN) || ord(expr.kind) == ord(EX_CAST) ||
+        ord(expr.kind) == ord(EX_FIELD) || ord(expr.kind) == ord(EX_UNARY)) {
+        return be_commutes_with_reads(self, expr.expr_a);
+    }
+    if (ord(expr.kind) == ord(EX_BINARY)) {
+        return be_commutes_with_reads(self, expr.expr_a) && be_commutes_with_reads(self, expr.expr_b);
+    }
+    return ord(expr.kind) == ord(EX_VAR_REF) || be_inert_literal(self, id);
+}
+
+/**
+ * Find the last argument that must be ordered with earlier evaluations.
+ *
+ * @param self Backend providing the expression arena.
+ * @param ids Arguments in written order.
+ * @return Last nonliteral index, or -1 when the arguments commute.
+ */
+func be_order_boundary(self: Backend*, ids: VectorBase*?) -> int {
+    if (ids == null || vec_size(ids as VectorBase*) < 2) return -1;
+    let last = -1;
+    let candidate = -1;
+    let multiple = false;
+    for (let i = 0; i < vec_size(ids as VectorBase*); i = i + 1) {
+        let id = id_vec_get(ids as VectorBase*, i);
+        if (!be_inert_literal(self, id)) {
+            last = i;
+            if (ord(expr_arena_get(be_current_expr_arena(self), id).kind) != ord(EX_VAR_REF)) {
+                multiple = candidate >= 0;
+                candidate = id;
+            }
+        }
+    }
+    if (candidate < 0 || (!multiple && be_commutes_with_reads(self, candidate))) return -1;
+    return last;
+}
+
+/**
+ * Decide whether the left operand must finish before lowering the right.
+ *
+ * @param self Backend providing the expression arena.
+ * @param expr Eager binary expression.
+ * @return True if reordering could affect a read, effect or failure.
+ */
+func be_capture_left(self: Backend*, expr: ExprNode*) -> bool {
+    if (be_inert_literal(self, expr.expr_a) || be_inert_literal(self, expr.expr_b)) return false;
+    let arena = be_current_expr_arena(self);
+    if (ord(expr_arena_get(arena, expr.expr_a).kind) == ord(EX_VAR_REF)) {
+        return !be_commutes_with_reads(self, expr.expr_b);
+    }
+    if (ord(expr_arena_get(arena, expr.expr_b).kind) == ord(EX_VAR_REF)) {
+        return !be_commutes_with_reads(self, expr.expr_a);
+    }
+    return true;
+}
+
+/**
+ * Finish one converted operand and keep a borrowed ARC snapshot alive across later effects.
+ *
+ * @param self Backend state to update.
+ * @param arg_id Source operand.
+ * @param c_arg Lowered expression.
+ * @param lowered_ty Post-conversion type.
+ * @param capture Whether to save the value before the next operand.
+ * @return Stable temporary or original expression.
+ */
+func be_finalize_operand(self: Backend*, arg_id: ExprId, c_arg: string, lowered_ty: Type*, capture: bool) -> string {
+    if (be_should_materialize_arc_temp(self, arg_id, lowered_ty)) {
+        return be_materialize_arc_temp(self, c_arg, lowered_ty);
+    }
+    if (!capture) return c_arg;
+    if (analysis_has_arc_data(self.result, lowered_ty)) {
+        let copy = be_emit_copy_expr_with_retains(self, c_arg, lowered_ty);
+        sc_add_owned(self.current_scope as ScopeContext*, copy, lowered_ty);
+        return copy;
+    }
+    let tmp = cem_fresh_tmp(self.emitter, "arg");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(lowered_ty), tmp, c_arg);
+    return tmp;
+}
+
+/**
+ * Protect an acquired field until its aggregate can take ownership.
+ *
+ * @param self Backend state to update.
+ * @param c_arg Converted owned initializer.
+ * @param ty Destination type.
+ * @param capture Whether to finish this initializer before later operands.
+ * @param pending Temporary owners to clean up if a later operand propagates.
+ * @return Stable field value or original expression.
+ */
+func be_finalize_initializer(self: Backend*, c_arg: string, ty: Type*, capture: bool, pending: StringVector*) -> string {
+    if (!capture) return c_arg;
+    let tmp = cem_fresh_tmp(self.emitter, "arg");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(ty), tmp, c_arg);
+    if (analysis_has_arc_data(self.result, ty)) {
+        sc_add_owned(self.current_scope as ScopeContext*, tmp, ty);
+        sv_push(pending, tmp);
+    }
+    return tmp;
+}
+
+/**
+ * Transfer pending owners to the completed value, preserving unrelated ARC temporaries.
+ *
+ * @param self Backend state to update.
+ * @param pending Temporary names to deregister and free.
+ */
+func be_finish_transfers(self: Backend*, pending: StringVector*) {
+    for (let i = 0; i < vec_size(pending); i = i + 1) {
+        sc_remove_owned(self.current_scope as ScopeContext*, sv_get(pending, i));
+    }
+    sv_free(pending);
+}
+
+/**
+ * Lower one natural operand with optional capture before a later effect.
+ *
+ * @param self Backend state to update.
+ * @param id Source expression.
+ * @param capture Whether to materialize the value.
+ * @return Lowered value.
+ */
+func be_emit_operand(self: Backend*, id: ExprId, capture: bool) -> string {
+    let value = be_emit_expr(self, id);
+    with (let ty = be_expr_type(self, id) => type_free_opt(ty)) {
+        if (ty == null) return value;
+        return be_finalize_operand(self, id, value, ty as Type*, capture);
+    }
+}
+
+/**
  * Emit one binary operation.
  *
  * @param self Backend state to inspect.
@@ -274,8 +427,8 @@ func be_emit_binary_op(self: Backend*, expr_id: ExprId) -> string {
         }
     }
 
-    let c_left = be_emit_expr(self, expr.expr_a);
-    let c_right = be_emit_expr(self, expr.expr_b);
+    let c_left = be_emit_operand(self, expr.expr_a, be_capture_left(self, expr));
+    let c_right = be_emit_operand(self, expr.expr_b, false);
     if (expr.text_value == "/") {
         return cem_emit_checked_int_div(c_left, c_right);
     }
@@ -292,12 +445,6 @@ func be_emit_binary_op(self: Backend*, expr_id: ExprId) -> string {
         with (let right_ty = be_expr_type(self, expr.expr_b) => type_free_opt(right_ty)) {
             if (left_ty != null && right_ty != null &&
                 type_is_builtin(left_ty as Type*, "string") && type_is_builtin(right_ty as Type*, "string")) {
-                if (be_should_materialize_arc_temp(self, expr.expr_a, left_ty as Type*)) {
-                    c_left = be_materialize_arc_temp(self, c_left, left_ty as Type*);
-                }
-                if (be_should_materialize_arc_temp(self, expr.expr_b, right_ty as Type*)) {
-                    c_right = be_materialize_arc_temp(self, c_right, right_ty as Type*);
-                }
                 if (expr.text_value == "==" || expr.text_value == "!=") {
                     let c_cmp = cem_emit_string_equals_call(c_left, c_right);
                     if (expr.text_value == "!=") {
@@ -364,19 +511,13 @@ func be_emit_condition_expr(self: Backend*, expr_id: ExprId) -> string {
         }
     }
 
-    let c_left = be_emit_expr(self, expr.expr_a);
-    let c_right = be_emit_expr(self, expr.expr_b);
+    let c_left = be_emit_operand(self, expr.expr_a, be_capture_left(self, expr));
+    let c_right = be_emit_operand(self, expr.expr_b, false);
     with (let left_ty = be_expr_type(self, expr.expr_a) => type_free_opt(left_ty)) {
         with (let right_ty = be_expr_type(self, expr.expr_b) => type_free_opt(right_ty)) {
             if ((expr.text_value == "==" || expr.text_value == "!=") &&
                 left_ty != null && right_ty != null &&
                 type_is_builtin(left_ty as Type*, "string") && type_is_builtin(right_ty as Type*, "string")) {
-                if (be_should_materialize_arc_temp(self, expr.expr_a, left_ty as Type*)) {
-                    c_left = be_materialize_arc_temp(self, c_left, left_ty as Type*);
-                }
-                if (be_should_materialize_arc_temp(self, expr.expr_b, right_ty as Type*)) {
-                    c_right = be_materialize_arc_temp(self, c_right, right_ty as Type*);
-                }
                 let c_cmp = cem_emit_string_equals_call(c_left, c_right);
                 if (expr.text_value == "!=") {
                     return cem_emit_unary_op("!", c_cmp);
@@ -387,12 +528,6 @@ func be_emit_condition_expr(self: Backend*, expr_id: ExprId) -> string {
                  expr.text_value == ">" || expr.text_value == ">=") &&
                 left_ty != null && right_ty != null &&
                 type_is_builtin(left_ty as Type*, "string") && type_is_builtin(right_ty as Type*, "string")) {
-                if (be_should_materialize_arc_temp(self, expr.expr_a, left_ty as Type*)) {
-                    c_left = be_materialize_arc_temp(self, c_left, left_ty as Type*);
-                }
-                if (be_should_materialize_arc_temp(self, expr.expr_b, right_ty as Type*)) {
-                    c_right = be_materialize_arc_temp(self, c_right, right_ty as Type*);
-                }
                 return cem_emit_condition_string_compare_call(expr.text_value, c_left, c_right);
             }
         }
@@ -423,13 +558,17 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
         if (info == null) {
             return be_ice_string("[ICE-1040] missing StructInfo for constructor");
         }
-        with (let field_inits = sv_create(8) => sv_free(field_inits)) {
+        with (let field_inits = sv_create(8) => sv_free(field_inits),
+              let pending = sv_create(2) => be_finish_transfers(self, pending)) {
+            let boundary = be_order_boundary(self, expr.ids);
             let struct_info = info as StructInfo*;
             for (let i = 0; i < vec_size(struct_info.fields); i = i + 1) {
                 let field = ptr_vec_get(struct_info.fields, i) as StructFieldInfo*;
                 sv_push(field_inits, field.name);
-                sv_push(field_inits,
-                    be_emit_owned_expr_with_expected_type(self, id_vec_get(expr.ids as VectorBase*, i), field.field_type));
+                let id = id_vec_get(expr.ids as VectorBase*, i);
+                let value = be_emit_owned_expr_with_expected_type(self, id, field.field_type);
+                sv_push(field_inits, be_finalize_initializer(self, value, field.field_type,
+                    i < boundary && !be_inert_literal(self, id), pending));
             }
             return cem_emit_struct_constructor_for_type(result_ty, field_inits);
         }
@@ -449,20 +588,53 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
         if (variant_decl == null) {
             return be_ice_string("[ICE-1052] missing EnumVariant decl for constructor");
         }
-        with (let payload_inits = sv_create(8) => sv_free(payload_inits)) {
+        with (let payload_inits = sv_create(8) => sv_free(payload_inits),
+              let pending = sv_create(2) => be_finish_transfers(self, pending)) {
+            let boundary = be_order_boundary(self, expr.ids);
             let info2 = variant_info as EnumVariantInfo*;
             for (let i = 0; i < vec_size(info2.field_types); i = i + 1) {
                 let field_decl = ptr_vec_get((variant_decl as EnumVariant*).fields, i) as FieldDecl*;
+                let field_ty = ptr_vec_get(info2.field_types, i) as Type*;
                 sv_push(payload_inits, field_decl.name);
-                sv_push(payload_inits,
-                    be_emit_owned_expr_with_expected_type(self, id_vec_get(expr.ids as VectorBase*, i),
-                        ptr_vec_get(info2.field_types, i) as Type*));
+                let id = id_vec_get(expr.ids as VectorBase*, i);
+                let value = be_emit_owned_expr_with_expected_type(self, id, field_ty);
+                sv_push(payload_inits, be_finalize_initializer(self, value, field_ty,
+                    i < boundary && !be_inert_literal(self, id), pending));
             }
             return cem_emit_variant_constructor_for_type(result_ty, variant_name, payload_inits);
         }
     }
 
     return be_ice_string("[ICE-1100] unsupported constructor symbol");
+}
+
+/**
+ * Lower arguments in written order before constructing a C call.
+ *
+ * @param self Backend state to update.
+ * @param ids Source arguments.
+ * @param func_ty Resolved signature when available.
+ * @return Comma-separated C arguments.
+ */
+func be_emit_call_args(self: Backend*, ids: VectorBase*?, func_ty: Type*?) -> string {
+    if (ids == null) return "";
+    let args = ids as VectorBase*;
+    let boundary = be_order_boundary(self, args);
+    with (let sb = sb_create() => sb_free(sb)) {
+        for (let i = 0; i < vec_size(args); i = i + 1) {
+            if (i > 0) sb_append(sb, ", ");
+            let id = id_vec_get(args, i);
+            let capture = i < boundary && !be_inert_literal(self, id);
+            if (func_ty != null && vec_size((func_ty as Type*).params as VectorBase*) == vec_size(args)) {
+                let param = ptr_vec_get((func_ty as Type*).params as VectorBase*, i) as Type*;
+                let value = be_emit_expr_with_expected_type(self, id, param);
+                sb_append(sb, be_finalize_operand(self, id, value, param, capture));
+            } else {
+                sb_append(sb, be_emit_operand(self, id, capture));
+            }
+        }
+        return sb_to_string(sb);
+    }
 }
 
 /**
@@ -522,61 +694,13 @@ func be_emit_call(self: Backend*, expr_id: ExprId) -> string {
 
                 let func_ty = sig_lookup_func_type(self.result.signatures as SignatureTables*, (sym as Symbol*).module_name,
                     (sym as Symbol*).name);
-                with (let sb = sb_create() => sb_free(sb)) {
-                    let arg_count = 0;
-                    if (expr.ids != null) {
-                        arg_count = vec_size(expr.ids as VectorBase*);
-                    }
-                    for (let i = 0; i < arg_count; i = i + 1) {
-                        if (i > 0) {
-                            sb_append(sb, ", ");
-                        }
-                        let arg_id = id_vec_get(expr.ids as VectorBase*, i);
-                        if (func_ty != null && vec_size((func_ty as Type*).params as VectorBase*) == arg_count) {
-                            let param_ty = ptr_vec_get((func_ty as Type*).params as VectorBase*, i) as Type*;
-                            let c_arg = be_emit_expr_with_expected_type(self, arg_id, param_ty);
-                            with (let arg_ty = be_expr_type(self, arg_id) => type_free_opt(arg_ty)) {
-                                if (arg_ty != null && be_should_materialize_arc_temp(self, arg_id, arg_ty as Type*)) {
-                                    c_arg = be_materialize_arc_temp(self, c_arg, param_ty);
-                                }
-                                sb_append(sb, c_arg);
-                            }
-                        } else {
-                            let c_arg2 = be_emit_expr(self, arg_id);
-                            with (let arg_ty2 = be_expr_type(self, arg_id) => type_free_opt(arg_ty2)) {
-                                if (arg_ty2 != null && be_should_materialize_arc_temp(self, arg_id, arg_ty2 as Type*)) {
-                                    c_arg2 = be_materialize_arc_temp(self, c_arg2, arg_ty2 as Type*);
-                                }
-                                sb_append(sb, c_arg2);
-                            }
-                        }
-                    }
-                    return cem_emit_function_call(c_func_name, sb_to_string(sb));
-                }
+                return cem_emit_function_call(c_func_name, be_emit_call_args(self, expr.ids, func_ty));
             }
         }
     }
 
-    with (let sb2 = sb_create() => sb_free(sb2)) {
-        let arg_count2 = 0;
-        if (expr.ids != null) {
-            arg_count2 = vec_size(expr.ids as VectorBase*);
-        }
-        for (let i = 0; i < arg_count2; i = i + 1) {
-            if (i > 0) {
-                sb_append(sb2, ", ");
-            }
-            let arg_id2 = id_vec_get(expr.ids as VectorBase*, i);
-            let c_arg3 = be_emit_expr(self, arg_id2);
-            with (let arg_ty3 = be_expr_type(self, arg_id2) => type_free_opt(arg_ty3)) {
-                if (arg_ty3 != null && be_should_materialize_arc_temp(self, arg_id2, arg_ty3 as Type*)) {
-                    c_arg3 = be_materialize_arc_temp(self, c_arg3, arg_ty3 as Type*);
-                }
-                sb_append(sb2, c_arg3);
-            }
-        }
-        return cem_emit_function_call(cem_emit_paren_expr(be_emit_expr(self, expr.expr_a)), sb_to_string(sb2));
-    }
+    let c_callee = be_emit_expr(self, expr.expr_a);
+    return cem_emit_function_call(cem_emit_paren_expr(c_callee), be_emit_call_args(self, expr.ids, null));
 }
 
 /**
@@ -597,7 +721,6 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
         let c_base = cem_emit_type(base_ty);
         let c_ptr_ty = cem_emit_pointer_type(base_ty);
         let tmp = cem_fresh_tmp(self.emitter, "new");
-        cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
 
         let arg_count = 0;
         if (expr.ids != null) {
@@ -605,6 +728,7 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
         }
 
         if (arg_count == 0 && ord(base_ty.kind) != ord(TY_ENUM)) {
+            cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
             cem_emit_zero_init(self.emitter, tmp, c_base);
             return tmp;
         }
@@ -614,13 +738,18 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
             if (info == null) {
                 return be_ice_string("[ICE-1210] missing StructInfo for " + base_ty.module_name + "." + base_ty.name);
             }
-            with (let field_inits = sv_create(8) => sv_free(field_inits)) {
+            with (let field_inits = sv_create(8) => sv_free(field_inits),
+                  let pending = sv_create(2) => be_finish_transfers(self, pending)) {
+                let boundary = be_order_boundary(self, expr.ids);
                 for (let i = 0; i < arg_count; i = i + 1) {
                     let field = ptr_vec_get((info as StructInfo*).fields, i) as StructFieldInfo*;
                     sv_push(field_inits, field.name);
-                    sv_push(field_inits,
-                        be_emit_owned_expr_with_expected_type(self, id_vec_get(expr.ids as VectorBase*, i), field.field_type));
+                    let id = id_vec_get(expr.ids as VectorBase*, i);
+                    let value = be_emit_owned_expr_with_expected_type(self, id, field.field_type);
+                    sv_push(field_inits, be_finalize_initializer(self, value, field.field_type,
+                        i < boundary && !be_inert_literal(self, id), pending));
                 }
+                cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
                 cem_emit_struct_init_from_fields(self.emitter, tmp, base_ty, field_inits);
                 return tmp;
             }
@@ -640,14 +769,19 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
             if (variant_decl == null || variant_info == null) {
                 return be_ice_string("[ICE-1220] new enum allocation missing variant symbol");
             }
-            with (let payload_inits = sv_create(8) => sv_free(payload_inits)) {
+            with (let payload_inits = sv_create(8) => sv_free(payload_inits),
+                  let pending = sv_create(2) => be_finish_transfers(self, pending)) {
+                let boundary = be_order_boundary(self, expr.ids);
                 for (let i = 0; i < arg_count; i = i + 1) {
                     let field_decl = ptr_vec_get((variant_decl as EnumVariant*).fields, i) as FieldDecl*;
                     let field_ty = ptr_vec_get((variant_info as EnumVariantInfo*).field_types, i) as Type*;
                     sv_push(payload_inits, field_decl.name);
-                    sv_push(payload_inits,
-                        be_emit_owned_expr_with_expected_type(self, id_vec_get(expr.ids as VectorBase*, i), field_ty));
+                    let id = id_vec_get(expr.ids as VectorBase*, i);
+                    let value = be_emit_owned_expr_with_expected_type(self, id, field_ty);
+                    sv_push(payload_inits, be_finalize_initializer(self, value, field_ty,
+                        i < boundary && !be_inert_literal(self, id), pending));
                 }
+                cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
                 cem_emit_enum_variant_init(self.emitter, tmp, base_ty, variant_name, payload_inits);
                 return tmp;
             }
@@ -656,6 +790,7 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
         if (arg_count == 1) {
             let init_id = id_vec_get(expr.ids as VectorBase*, 0);
             let init = be_emit_owned_expr_with_expected_type(self, init_id, base_ty);
+            cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
             cem_emit_checked_pointer_assignment(self.emitter, tmp, c_base, init);
             return tmp;
         }

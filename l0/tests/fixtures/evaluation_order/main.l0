@@ -1,0 +1,221 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module main;
+
+struct Pair { a: int; b: int; }
+enum Choice { Both(a: int, b: int); }
+struct Record { text: string; value: int; }
+struct Box { text: string; }
+
+/**
+ * Advance the shared counter once.
+ *
+ * @param n Live counter.
+ * @return Updated value.
+ */
+func tick(n: int*) -> int {
+    *n = *n + 1;
+    return *n;
+}
+
+/**
+ * Advance a counter and inject the result into an optional.
+ *
+ * @param n Live counter.
+ * @return Present value.
+ */
+func maybe(n: int*) -> int? {
+    return tick(n);
+}
+
+/**
+ * Fail after recording exactly one effect.
+ *
+ * @param n Live counter.
+ * @return Absence.
+ */
+func fail(n: int*) -> int? {
+    tick(n);
+    return null;
+}
+
+/**
+ * Encode the order of two evaluations.
+ *
+ * @param a Tens digit.
+ * @param b Units digit.
+ * @return Combined digits.
+ */
+func digits(a: int, b: int) -> int {
+    return 10 * a + b;
+}
+
+/**
+ * Observe a tagged payload in declaration order.
+ *
+ * @param pair Constructed value.
+ * @return Combined digits.
+ */
+func unpack(pair: Choice) -> int {
+    match (pair) {
+        Both(x, y) => { return digits(x, y); }
+    }
+}
+
+/**
+ * Force the second argument through a propagation prelude.
+ *
+ * @param n Live counter.
+ * @return Combined digits.
+ */
+func propagated(n: int*) -> int? {
+    return digits(tick(n), maybe(n)?);
+}
+
+/**
+ * Finish a checked operation before evaluating a propagating right operand.
+ *
+ * @param n Nonzero counter.
+ * @return Difference computed from the old and new values.
+ */
+func checked(n: int*) -> int? {
+    return (12 / *n) - maybe(n)?;
+}
+
+/**
+ * Record the first effect and transfer a heap string.
+ *
+ * @param n Live counter.
+ * @return Owned string.
+ */
+func first(n: int*) -> string {
+    tick(n);
+    return "ol" + "d";
+}
+
+/**
+ * Replace the sole owner of an earlier borrowed argument.
+ *
+ * @param box Mutable string owner.
+ * @return Replacement value.
+ */
+func replace_text(box: Box*) -> string {
+    box.text = "ne" + "w";
+    return box.text;
+}
+
+/**
+ * Inspect a borrowed value after its original owner changed.
+ *
+ * @param before Earlier snapshot.
+ * @param after Replacement string.
+ * @return Whether both arguments survived.
+ */
+func intact(before: string, after: string) -> bool {
+    return before == "old" && after == "new";
+}
+
+/**
+ * Mark an unexpected call following a failed argument.
+ *
+ * @param text Acquired argument.
+ * @param value Propagated value.
+ * @param n Live counter.
+ * @return Updated counter.
+ */
+func unexpected(text: string, value: int, n: int*) -> int {
+    return tick(n);
+}
+
+/**
+ * Record an argument that must be skipped on failure.
+ *
+ * @param n Live counter.
+ * @return Original pointer.
+ */
+func later(n: int*) -> int* {
+    tick(n);
+    return n;
+}
+
+/**
+ * Propagate before the third argument and run the enclosing cleanup.
+ *
+ * @param n Live counter.
+ * @param cleaned Cleanup counter.
+ * @return Absence.
+ */
+func failed_call(n: int*, cleaned: int*) -> int? {
+    with (let resource = new int(0) => drop resource, let marker = cleaned => tick(marker)) {
+        return unexpected(first(n), fail(n)?, later(n));
+    }
+}
+
+/**
+ * Abandon either a value or a heap constructor after acquiring its first field.
+ *
+ * @param n Live counter.
+ * @param heap Whether to use heap allocation.
+ * @return Absence.
+ */
+func failed_init(n: int*, heap: bool) -> int? {
+    if (heap) {
+        let p = new Record(first(n), fail(n)?);
+        drop p;
+        return 0;
+    }
+    let value = Record(first(n), fail(n)?);
+    return value.value;
+}
+
+/**
+ * Verify observable order and ownership on normal and propagating exits.
+ *
+ * @return Zero on success, otherwise the failing scenario.
+ */
+func main() -> int {
+    with (let n = new int(0) => drop n) {
+        if (digits(tick(n), tick(n)) != 12 || *n != 2) return 1;
+    }
+    with (let n = new int(0) => drop n) {
+        if ((propagated(n) as int) != 12 || *n != 2) return 2;
+        if ((checked(n) as int) != 3 || *n != 3) return 25;
+    }
+    with (let n = new int(0) => drop n, let cleaned = new int(0) => drop cleaned) {
+        if (failed_call(n, cleaned) != null || *n != 2 || *cleaned != 1) return 3;
+        *n = 0;
+        if (failed_init(n, false) != null || *n != 2) return 4;
+        *n = 0;
+        if (failed_init(n, true) != null || *n != 2) return 5;
+    }
+    with (let n = new int(0) => drop n) {
+        if (digits(*n, tick(n)) != 1 || digits(tick(n), *n) != 22) return 6;
+        let delta = tick(n) - tick(n);
+        if (delta != -1 || tick(n) >= tick(n) || *n != 6) return 7;
+        if (false && tick(n) > 0) return 8;
+        if (!(true || tick(n) > 0) || *n != 6) return 9;
+        *n = 0;
+        let pair = Pair(tick(n), tick(n));
+        if (digits(pair.a, pair.b) != 12) return 10;
+        let p = new Pair(tick(n), tick(n));
+        let code = digits(p.a, p.b);
+        drop p;
+        if (code != 34) return 11;
+        if (unpack(Both(tick(n), tick(n))) != 56) return 12;
+        let choice = new Both(tick(n), tick(n));
+        let payload = unpack(*choice);
+        drop choice;
+        if (payload != 78) return 13;
+        let record = Record(first(n), tick(n));
+        if (record.text != "old" || record.value != 10) return 14;
+    }
+    with (let box = new Box("ol" + "d") => drop box) {
+        if (!intact(box.text, replace_text(box))) return 15;
+        box.text = "ol" + "d";
+        if (box.text + replace_text(box) != "oldnew") return 16;
+    }
+    return 0;
+}

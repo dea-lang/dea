@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-11-27
+Version: 2026-12-15
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -348,6 +348,15 @@ Additional `cleanup`-block safety rule, enforced by the type checker:
 ## 6. Expressions
 
 L<sub>0</sub> expressions are side-effectful, but assignment is not an expression.
+
+**Evaluation order.** Evaluate eager binary operands and arguments to calls, struct constructors, enum variants and
+`new` once, from left to right as written. Finish each operand, including its conversions and checks, before starting
+the next. An earlier read keeps its value even if a later call changes its source. For example, if `tick(n)` increments
+a counter from zero and returns the new count, `tick(n) - tick(n)` yields `-1` and leaves the counter at two.
+
+The right operand of `&&` runs only when the left is true. The right operand of `||` runs only when the left is false.
+If `?` propagates absence, skip the remaining operands and the enclosing operation. Run the usual cleanup for acquired
+owners and active `with` resources, including pending fields of an unfinished value.
 
 Precedence (from lowest to highest):
 

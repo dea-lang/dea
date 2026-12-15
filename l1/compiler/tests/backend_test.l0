@@ -421,7 +421,9 @@ func test_backend_generate_types_and_top_level_lets() {
             "struct should be emitted before dependent enum");
         assert(contains_s(generated, "struct __deaM4demo4mainS5Point __deaM4demo4mainN6origin = { .x = 0, .y = 0 };"),
             "top-level alias-backed struct constructor let mismatch");
-        assert(contains_s(generated, "struct __deaM4demo4mainS5Point p = (struct __deaM4demo4mainS5Point){ .x = (__deaM4demo4mainN6origin).x, .y = (__deaM4demo4mainN6origin).y };"),
+        assert(contains_s(generated, " = (__deaM4demo4mainN6origin).x;") &&
+            contains_s(generated, "struct __deaM4demo4mainS5Point p = (struct __deaM4demo4mainS5Point){ .x = dea_arg_") &&
+            contains_s(generated, ", .y = (__deaM4demo4mainN6origin).y };"),
             "local alias-backed struct constructor lowering mismatch");
         assert(contains_s(generated, "struct __deaM4demo4mainE10MaybePoint __deaM4demo4mainN5empty = { .tag = __deaM4demo4mainE10MaybePoint_None };"),
             "top-level bare variant let mismatch");
@@ -1121,7 +1123,8 @@ func test_backend_generate_basic_control_flow() {
             "for-loop lowering mismatch");
         assert(contains_s(generated, "if (i < 2)"), "if lowering mismatch");
         assert(!contains_s(generated, "if ((i < 2))"), "if lowering should avoid redundant condition parens");
-        assert(contains_s(generated, "sum = (_rt_iadd(sum, __deaM4demo4mainN3addF2iii(i, 1)));"),
+        assert(contains_s(generated, " = sum;") && contains_s(generated, "sum = (_rt_iadd(dea_arg_") &&
+            contains_s(generated, ", __deaM4demo4mainN3addF2iii(i, 1)));"),
             "assignment and call lowering mismatch");
         assert(contains_s(generated, "while (1)"), "while lowering mismatch");
 
@@ -1594,10 +1597,11 @@ func test_backend_generate_named_args_use_source_order_temporaries() {
         sv_push(lines, "func value(v: int) -> int { return v; }");
         sv_push(lines, "func combine(a: int, b: int) -> int { return a - b; }");
         sv_push(lines, "func main() -> int {");
+        sv_push(lines, "    let ordered = combine(a: value(7), b: value(8));");
         sv_push(lines, "    let call = combine(b: value(3), a: value(10));");
         sv_push(lines, "    let pair = Pair(second: value(20), first: value(10));");
         sv_push(lines, "    let choice = Pick(right: value(2), left: value(1));");
-        sv_push(lines, "    return call + pair.first + ord(choice);");
+        sv_push(lines, "    return ordered + call + pair.first + ord(choice);");
         sv_push(lines, "}");
         sv_push(sources, bt_source(lines));
 
@@ -1607,6 +1611,9 @@ func test_backend_generate_named_args_use_source_order_temporaries() {
         let generated = bt_generate_entry(result, opts, cfg);
         assert(contains_s(generated, "dea_int dea_arg_"),
             "out-of-order named arguments should materialize source-order temporaries");
+        assert(contains_s(generated, " = __deaM4demo4mainN5valueF1ii(7);") &&
+            !contains_s(generated, "N7combineF2iii(__deaM4demo4mainN5valueF1ii("),
+            "in-order labels must also finish the first evaluation outside the C call");
         assert(contains_s(generated, "__deaM4demo4mainN7combineF2iii(dea_arg_") &&
                contains_s(generated, ", dea_arg_"),
             "out-of-order named function call should use reordered temporaries");
@@ -2666,9 +2673,11 @@ func test_backend_generate_checked_shifts() {
             "mixed uint/int shifts must validate the common long domain");
         assert(contains_s(generated, "return (_rt_ishr(((dea_int)(x)), ((dea_int)(n))));"),
             "narrow shifts must use the promoted int domain");
-        assert(contains_s(generated, "return (_rt_lshl(value(), ((dea_long)(count()))));") &&
+        let left = find_s(generated, " = value();");
+        let shift = find_s(generated, "return (_rt_lshl(dea_arg_");
+        assert(left >= 0 && shift > left && contains_s(generated, ", ((dea_long)(count()))));") &&
             bt_count_substring(generated, "value()") == 1 && bt_count_substring(generated, "count()") == 1,
-            "shift lowering must use each effectful operand exactly once");
+            "shift lowering must evaluate each operand once, in order, and widen the count");
         analysis_result_free(result);
     }
 }

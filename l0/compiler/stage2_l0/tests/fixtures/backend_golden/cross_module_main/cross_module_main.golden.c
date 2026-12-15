@@ -31,7 +31,8 @@ l0_int l0_dep2_g(void);
 /* -------------------------------- */
 l0_int l0_main_main(void)
 {
-    return (_rt_iadd(l0_dep1_f(), l0_dep2_g()));
+    l0_int l0_arg_1 = l0_dep1_f();
+    return (_rt_iadd(l0_arg_1, l0_dep2_g()));
 }
 
 /* -------------------------------- */

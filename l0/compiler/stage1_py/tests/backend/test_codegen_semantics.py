@@ -5,6 +5,17 @@ import re
 from pathlib import Path
 
 
+def test_codegen_eager_operands_precede_propagation(codegen_single):
+    """Require the first mutation to finish before a subsequent argument can exit."""
+    source = (Path(__file__).resolve().parents[4] / "tests/fixtures/evaluation_order/main.l0").read_text(
+        encoding="utf-8"
+    )
+    generated, diagnostics = codegen_single("main", source)
+    assert generated is not None, diagnostics
+    assert "l0_main_digits(l0_main_tick(n), l0_main_tick(n))" not in generated
+    assert re.search(r"= l0_main_tick\(n\);\s+l0_opt_int \w+ = l0_main_maybe\(n\);", generated)
+
+
 def test_backend_structural_type_equality():
     """Compare semantic null and function types at the backend helper boundary."""
     from l0_backend_state import BackendState

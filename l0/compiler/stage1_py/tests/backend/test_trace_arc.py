@@ -105,6 +105,12 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     return stdout, stderr
 
 
+def test_evaluation_order_pending_owners(analyze_single, compile_and_run, tmp_path):
+    """Balance captured borrows, abandoned fields and with resources across propagation."""
+    fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/evaluation_order/main.l0"
+    _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+
+
 def test_c_field_name_copy_and_drop(analyze_single, compile_and_run, tmp_path):
     fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/field_names/main.l0"
     _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)

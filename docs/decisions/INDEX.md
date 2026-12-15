@@ -32,3 +32,4 @@
 | [0028](0028-integer-shift-boundaries.md)                                          | Integer Shift Boundaries                                            | Accepted               |
 | [0029](0029-lifted-nullable-numeric-widening.md)                                  | Lifted Implicit Nullable Numeric Widening                           | Accepted               |
 | [0030](0030-valid-default-initialization.md)                                      | Valid Default Initialization                                        | Accepted               |
+| [0031](0031-expression-evaluation-order.md)                                       | Expression Evaluation Order                                         | Accepted               |
