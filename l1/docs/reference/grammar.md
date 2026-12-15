@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-11-27
+Version: 2026-12-15
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -576,8 +576,8 @@ Notes:
   complete variadic tail; individual trailing values cannot be combined with a spread pack.
 - Array literals require an expected fixed-size array type `T[N]` and have no standalone type. Valid contexts include
   annotated locals, assignments, function parameters, constructor fields, enum payload fields, return expressions, and
-  explicit array constructors. Short literals zero/default-pad trailing elements; overlong literals are rejected. Slice
-  targets such as `T[]` do not accept array literals directly.
+  explicit array constructors. Short literals require a valid zero default for omitted trailing elements. Overlong
+  literals are rejected. Slice targets such as `T[]` do not accept array literals directly.
 - Array constructors are restricted to array type calls such as `int[3]([1, 2])`, `int[N]([1, 2])`, or
   `byte[1024](0xFF)`. Fill arguments have the outer array's element type, so `int[10][20]([1, 2, 3])` broadcasts one
   contextually-built `int[20]` row.

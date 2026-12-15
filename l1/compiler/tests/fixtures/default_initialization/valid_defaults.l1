@@ -1,0 +1,57 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module valid_defaults;
+
+type Ptr = int*;
+type Callback = func() -> int?;
+type MaybeCallback = Callback?;
+let padded: int*?[2] = [null];
+
+struct Slot { value: Ptr; }
+enum Choice { Empty; Full(value: Ptr); }
+struct Box { item: Slot?; next: Ptr?; choice: Choice; label: string; }
+
+/**
+ * Supply an explicit non-null function with a nullable result.
+ *
+ * @return An absent value.
+ */
+func absent() -> int? { return null; }
+
+/**
+ * Check zero defaults, explicit non-null initialization and optional injection.
+ *
+ * @return Zero if all active fields have the expected values.
+ */
+func main() -> int {
+    let n = new int(42);
+    let slot = new Slot(n);
+    let observed: int*? = slot.value;
+    let ptr = new Ptr(n);
+    let box = new Box;
+    let explicit = new Box(null, null, Full(n), "De" + "a");
+    let stored = new Callback(absent);
+    let maybe = new MaybeCallback();
+    let callbacks: MaybeCallback[2] = [absent];
+    let entries: Ptr[2] = [n, n];
+    let filled = new Ptr[2](n);
+    let rows = Ptr[2][2]([n, n]);
+    let row: int[2] = [42];
+    let valid = padded[1] == null && *maybe == null && callbacks[1] == null &&
+        *stored == absent && *entries[1] == 42 && *(*filled)[1] == 42 && *rows[1][1] == 42 &&
+        row[1] == 0 && observed != null && **ptr == 42 && box.item == null &&
+        box.next == null && ord(box.choice) == 0 && box.label == "" && explicit.label == "Dea";
+    drop filled;
+    drop maybe;
+    drop stored;
+    drop explicit;
+    drop box;
+    drop ptr;
+    drop slot;
+    drop n;
+    if (!valid) return 1;
+    return 0;
+}

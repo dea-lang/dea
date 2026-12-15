@@ -1,6 +1,6 @@
 # L0 Ownership and Memory Management Reference
 
-Version: 2026-11-25
+Version: 2026-12-15
 
 This document describes how ownership works in L0 today, covering:
 
@@ -48,12 +48,21 @@ These systems are deliberately separate:
 
 ## 3. `new` / `drop` Semantics
 
+An allocation without an initializer (`new T` or `new T()`) requires a valid zero default for `T`. Aliases use their
+resolved type. A struct needs a default for every field. For an embedded enum, the zero tag selects the first variant,
+so only that variant's payload needs defaults. An enum with no variants has no default. Direct enum allocation still
+requires a variant.
+
+Non-null pointers have no default. For `struct Slot { value: int*; }`, use `new Slot(p)` with a live pointer.
+`new Slot()` fails during analysis with `TYP-0284`. An optional defaults to absence even when the payload has no
+default. Both `int*?` and `Slot?` can therefore be omitted in a zero-initialized object.
+
 How it lowers at runtime:
 
 - `new` lowers to `_rt_alloc_obj(bytes)`.
 - `drop` lowers to a sized begin/finish protocol. The begin helper validates exact-base `new` provenance, live state,
   pointee extent, and alignment before generated field cleanup; the finish helper releases the allocation.
-- `new Struct` and `new Struct()` allocate one heap object and zero-initialize it.
+- `new Struct` and `new Struct()` zero-initialize one heap object when all fields allow it.
 - `new Struct(args...)` allocates one heap object and initializes fields positionally; when arguments are present, the
   constructor requires full struct-field arity.
 - `new Variant(args...)` allocates the owning enum object initialized to that specific variant.

@@ -604,6 +604,11 @@ TYP_TRIGGERS = {
         struct S { a: int; b: int; }
         func foo() -> int { let p: S* = new S(1); return 0; }
     """),
+    "TYP-0284": dedent("""\
+        module main;
+        struct Slot { value: int*; }
+        func foo() { let p = new Slot(); drop p; }
+    """),
     "TYP-0285": dedent("""\
         module main;
         func foo() -> int { let p: int* = new int(1, 2); return 0; }

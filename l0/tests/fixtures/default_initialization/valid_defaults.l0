@@ -1,0 +1,34 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module valid_defaults;
+
+type Ptr = int*;
+struct Slot { value: Ptr; }
+enum Choice { Empty; Full(value: Ptr); }
+struct Box { item: Slot?; next: Ptr?; choice: Choice; label: string; }
+
+/**
+ * Check zero defaults, explicit non-null initialization and optional injection.
+ *
+ * @return Zero if all active fields have the expected values.
+ */
+func main() -> int {
+    let n = new int(42);
+    let slot = new Slot(n);
+    let observed: int*? = slot.value;
+    let ptr = new Ptr(n);
+    let box = new Box;
+    let explicit = new Box(null, null, Full(n), "De" + "a");
+    let valid = observed != null && **ptr == 42 && box.item == null &&
+        box.next == null && ord(box.choice) == 0 && box.label == "" && explicit.label == "Dea";
+    drop explicit;
+    drop box;
+    drop ptr;
+    drop slot;
+    drop n;
+    if (!valid) return 1;
+    return 0;
+}

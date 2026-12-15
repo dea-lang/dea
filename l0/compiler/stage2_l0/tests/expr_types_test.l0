@@ -764,6 +764,21 @@ func test_typing_new_ok() {
 }
 
 /**
+ * Check omitted initializers without masking the type of the failed allocation.
+ */
+func test_default_initialization() {
+    with (let sp = sp_create() => sp_free(sp)) {
+        sp_add_project_root(sp, "tests/fixtures/default_initialization");
+        with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+            let result = analysis_analyze_entry(sp, "invalid_defaults", cfg);
+            assert(count_diag_code(result, "TYP-0284") == 4, "expected one error per invalid allocation");
+            assert(analysis_diag_count(result) == 4, "unexpected secondary default diagnostics");
+            analysis_result_free(result);
+        }
+    }
+}
+
+/**
  * Tests `new` diagnostics for invalid construction cases.
  */
 func test_typing_new_err() {
@@ -935,6 +950,7 @@ func main() {
     test_typing_unreachable_warn_ok();
     test_typing_new_ok();
     test_typing_new_err();
+    test_default_initialization();
     test_typing_drop_err();
     test_typing_drop_flow_err();
     test_typing_loop_liveness_err();

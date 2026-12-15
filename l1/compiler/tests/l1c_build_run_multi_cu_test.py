@@ -481,6 +481,18 @@ def main() -> int:
         check_explicit_entry(compiler, cc, env, root)
         check_wildcard_fallbacks(compiler, cc, env, root)
 
+        defaults = DRIVER_FIXTURES.parent / "default_initialization"
+        executed = run(compiler_command(compiler, cc, "--run", defaults, "valid_defaults"), cwd=root, env=env)
+        require_status(executed, 0, "valid aggregate defaults and explicit pointer initializers")
+        for mode in ("--check", "--gen"):
+            rejected = run([compiler, mode, defaults / "invalid_defaults.l1"], cwd=root, env=env)
+            require_status(rejected, 1, "invalid default initialization")
+            if rejected.stdout or rejected.stderr.count("[TYP-0284]") != 10 or rejected.stderr.count("[TYP-0819]") != 8:
+                raise MultiCuFailure(f"{mode}: unexpected default diagnostics: {rejected.stderr}")
+            for path in ("Pair.left.value", "Holder.data.Active[1]", "Handler.call", "omitted element [1]"):
+                if path not in rejected.stderr:
+                    raise MultiCuFailure(f"{mode}: missing path {path}: {rejected.stderr}")
+
         contextual_null = run(
             compiler_command(compiler, cc, "--run", DRIVER_FIXTURES, "contextual_null_main"),
             cwd=root, env=env,

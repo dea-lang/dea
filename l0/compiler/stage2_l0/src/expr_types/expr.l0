@@ -548,6 +548,43 @@ func etc_infer_index(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNo
 }
 
 /**
+ * Find the first active subobject that cannot be zero-initialized.
+ * Optional payloads are inactive. Signature analysis owns layout and cycle errors.
+ *
+ * @param tables Resolved nominal layouts.
+ * @param ty Borrowed type of the storage being initialized.
+ * @param seen Nominal layouts already visited for this initializer.
+ * @return Path suffix and reason, or null for a valid default or unresolved layout.
+ */
+func etc_default_failure(tables: SignatureTables*, ty: Type*, seen: StringSet*) -> string? {
+    if (ord(ty.kind) == ord(TY_POINTER)) {
+        return " (non-null '" + type_format(ty) + "')";
+    }
+    if (ord(ty.kind) == ord(TY_STRUCT)) {
+        let info = sig_lookup_struct_info(tables, ty.module_name, ty.name)?;
+        if (!ss_add(seen, info.key)) return null;
+        for (let i = 0; i < vec_size(info.fields); i = i + 1) {
+            let field = ptr_vec_get(info.fields, i) as StructFieldInfo*;
+            let failure = etc_default_failure(tables, field.field_type, seen);
+            if (failure != null) return "." + field.name + (failure as string);
+        }
+    } else if (ord(ty.kind) == ord(TY_ENUM)) {
+        let info = sig_lookup_enum_info(tables, ty.module_name, ty.name)?;
+        if (!ss_add(seen, info.key)) return null;
+        if (vec_size(info.variants) == 0) return " (enum has no variants)";
+
+        // The zero tag selects the first variant in declaration order.
+        let first = ptr_vec_get(info.variants, 0) as EnumVariantInfo*;
+        for (let i = 0; i < vec_size(first.field_types); i = i + 1) {
+            let field_ty = ptr_vec_get(first.field_types, i) as Type*;
+            let failure = etc_default_failure(tables, field_ty, seen);
+            if (failure != null) return "." + first.name + "[" + int_to_string(i) + "]" + (failure as string);
+        }
+    }
+    return null;
+}
+
+/**
  * Infers the type for a expr.
  *
  * @param self Expression checker state.
@@ -769,6 +806,16 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                         target_ref, self.result.diags, seen2);
                     if (base_ty != null) {
                         let base = base_ty as Type*;
+                        if (arg_count == 0 && ord(base.kind) != ord(TY_ENUM)) {
+                            with (let visited = ss_create() => ss_free(visited)) {
+                                let failure = etc_default_failure(self.result.signatures as SignatureTables*, base, visited);
+                                if (failure != null) {
+                                    etc_diag_error(self, "TYP-0284",
+                                        "initializer required for " + type_format(base) + (failure as string),
+                                        unit.path, expr.span);
+                                }
+                            }
+                        }
                         if (ord(base.kind) == ord(TY_ENUM)) {
                             etc_diag_error(self, "TYP-0281",
                                 "cannot allocate enum type '" + type_format(base) + "' without a variant",

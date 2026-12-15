@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-11-26
+Version: 2026-12-15
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -45,15 +45,24 @@ These systems are separate:
 
 ## 3. `new` / `drop` Semantics
 
+Omitting the initializer in `new T` or `new T()` requires a valid zero default for the resolved type. Check every struct
+field, the element type of each fixed array and the first variant's payload for an embedded enum. The first variant has
+tag zero. An enum with no variants has no default. Direct enum allocation still requires a variant.
+
+Non-null object pointers and function pointers, including unsafe functions, require explicit initialization
+(`TYP-0284`). For example, `func() -> int?` requires a callable even though its result is optional. An outer optional
+such as `(func() -> int)?` or `int*?` defaults to absence without initializing its payload. The same rules apply to
+aliases and nested fields.
+
 Current lowering policy:
 
 - `new` lowers to runtime allocation helpers
 - `drop` lowers to a sized begin/finish protocol; begin validates exact-base `new` provenance, live state, pointee
   extent, and alignment before cleanup, and finish releases the allocation
-- `new Struct` and `new Struct()` allocate one zero-initialized object
+- `new Struct` and `new Struct()` zero-initialize one object when all fields allow it
 - `new Struct(args...)` allocates and initializes fields positionally
 - `new Variant(args...)` allocates the owning enum object for that active variant
-- `new T[N]` and `new T[N]()` allocate one zero-initialized array wrapper
+- `new T[N]` and `new T[N]()` zero-initialize one array wrapper when `T` has a valid default
 - `new T[N]([ ... ])` and `new T[N](value)` use the same array literal and fill construction rules as stack array
   values; the fill value has element type `T`, which may itself be an array
 - `drop` accepts both `T*` and `T*?`

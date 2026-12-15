@@ -14,6 +14,28 @@ from l0_ast import FuncDecl, LetStmt
 from l0_types import StructType, EnumType
 
 
+DEFAULTS = Path(__file__).resolve().parents[4] / "tests/fixtures/default_initialization"
+
+
+def test_invalid_defaults_stop_codegen(codegen_single):
+    """Reject the first non-null subobject of each omitted initializer."""
+    source = (DEFAULTS / "invalid_defaults.l0").read_text(encoding="utf-8")
+    generated, diagnostics = codegen_single("invalid_defaults", source)
+    assert generated is None
+    assert len(diagnostics) == 4, diagnostics
+    for diagnostic, path in zip(diagnostics, ("Slot.value", "Pair.left.value", "int*", "Holder.data.Active[1]")):
+        assert "[TYP-0284]" in diagnostic.message and path in diagnostic.message, diagnostic
+
+
+def test_valid_defaults_run(codegen_single, compile_and_run, tmp_path):
+    """Allow explicit pointers, absent optionals and inactive pointer payloads."""
+    source = (DEFAULTS / "valid_defaults.l0").read_text(encoding="utf-8")
+    generated, diagnostics = codegen_single("valid_defaults", source)
+    assert generated is not None, diagnostics
+    success, _, stderr = compile_and_run(generated, tmp_path, strict_c99=True)
+    assert success, stderr
+
+
 # ============================================================================
 # Struct constructor type checking
 # ============================================================================

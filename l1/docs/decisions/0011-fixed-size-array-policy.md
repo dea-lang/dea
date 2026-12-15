@@ -1,7 +1,7 @@
 # ADR-0011: Fixed-Size Array Policy
 
 - Decision date: 2026-05-10
-- Last edited: 2026-07-12
+- Last edited: 2026-12-15
 - Status: Accepted
 
 ## Context
@@ -17,8 +17,9 @@ expression:
 - Suffix order is source-significant across pointer, nullable, and array suffixes: `T*[N]` is an array of pointers;
   `T[N]*` is a pointer to an array.
 - Adjacent dimensions preserve C-like source order: `int[2][3]` is two rows of three `int` values.
-- Array literals `[a, b]` are contextual: accepted when the target type is a known fixed-size array; reject overlong
-  lists; zero-pad omitted trailing elements.
+- Array literals `[a, b]` require a known fixed-size array target. Reject overlong lists. Zero-pad an omitted tail only
+  when the element type has a valid default under [docs/decisions/0030-valid-default-initialization.md][defaults-adr].
+  Apply the same rule to nested rows after choosing between an outer literal and a row fill.
 - Array fill constructor: `T[N](value)` fills all elements with `value`.
 - Array indexing is **safe**: generated code evaluates base and index once, checks `index < 0 || index >= N`, and calls
   `_rt_panic_oob(index, N)` on failure.
@@ -38,6 +39,8 @@ expression:
 
 - `T[N]` arrays participate in ARC: slot-replacement semantics apply when `T` transitively contains ARC-managed data;
   `ptr[index] = value` follows the same ownership discipline as ordinary assignment.
+- Arrays of non-null pointers require complete literals or explicit fills. An array of optional pointers can use a short
+  literal because omitted elements default to absence.
 - Array literals and fill constructors are contextual-only: they require a known destination type and do not have a
   standalone type.
 
@@ -46,6 +49,7 @@ expression:
 - [l1/work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md][arrays]
 - [l1/work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md][const-contexts]
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
+- [work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md][defaults]
 
 ## Current Docs
 
@@ -55,6 +59,8 @@ expression:
 [adr-unsafe]: 0010-unsafe-marker-and-raw-pointer-indexing.md
 [arrays]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
 [const-contexts]: ../../work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md
+[defaults]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md
+[defaults-adr]: ../../../docs/decisions/0030-valid-default-initialization.md
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md

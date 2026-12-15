@@ -1,0 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module invalid_defaults;
+
+type Ptr = int*;
+struct Slot { value: Ptr; }
+struct Pair { left: Slot; right: Slot; }
+enum Payload { Active(index: int, link: Ptr); Inactive; }
+struct Holder { data: Payload; }
+
+/**
+ * Exercise omitted initializers through aliases and active aggregate fields.
+ */
+func rejected() {
+    let slot = new Slot();
+    let item: int* = slot.value;
+    let observed: int*? = item;
+    drop slot;
+    let nested = new Pair;
+    let direct = new Ptr();
+    let tagged = new Holder();
+}

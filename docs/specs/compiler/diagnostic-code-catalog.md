@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-11-27
+Version: 2026-12-15
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -51,7 +51,7 @@ and reuse supplement for applying this registry within L0.
 - `Meaning` records the current canonical issue represented by the code.
 
 - `Level` uses `All` for shared entries, `L0 only`, `L1 only`, `L2 only`, and `L1/L2` for level-specific compiler-code
-  entries, and `L1+` for codes intentionally introduced for L1 and higher levels.
+  entries, `L0/L1` for codes shared by L0 and L1, and `L1+` for codes intentionally introduced for L1 and higher levels.
 
 - `ICE-xxxx` codes are currently not part of that central register and are therefore not included in this catalog.
 
@@ -581,6 +581,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0281` | All     | Cannot allocate enum type without a variant                                                            |
 | `TYP-0282` | All     | Missing struct layout information                                                                      |
 | `TYP-0283` | All     | Heap-allocated struct argument count mismatch                                                          |
+| `TYP-0284` | L0/L1   | Allocation requires an explicit initializer because the allocated type has no valid default            |
 | `TYP-0285` | All     | `new` scalar initializer arity mismatch                                                                |
 | `TYP-0286` | All     | Invalid scalar initializer for `new`                                                                   |
 | `TYP-0290` | All     | Type expression is only valid as argument to type-accepting intrinsics such as 'sizeof'                |
@@ -630,6 +631,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0816` | L1+     | Array length constant is not an `int`                                                                  |
 | `TYP-0817` | L1+     | Array length constant is not positive                                                                  |
 | `TYP-0818` | L1      | Slice backing does not provably outlive destination binding or storage                                 |
+| `TYP-0819` | L1      | Omitted array elements require a valid default for the element type                                    |
 | `TYP-9209` | All     | Internal error: variant does not produce enum type                                                     |
 | `TYP-9288` | All     | Internal error: 'new' outside function context                                                         |
 | `TYP-9289` | All     | Internal error: missing module environment for the current function                                    |

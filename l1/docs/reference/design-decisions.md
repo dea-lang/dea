@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-10
+Version: 2026-12-15
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -209,11 +209,14 @@ to an array, `T?*` is a pointer to optional storage, and `T*?` is an optional po
 C-like source order, so `int[2][3]` is two rows of three `int` values.
 
 Array literals (`[a, b]`) are contextual only and have no standalone type. They are accepted only when the expected type
-is a fixed-size array `T[N]`, reject overlong element lists, and zero/default-pad omitted trailing elements. Expected
-fixed-size array contexts include annotated locals, assignments, function parameters, struct constructor fields, enum
-payload fields, `new` initializer fields, return expressions, and explicit array constructors. A slice target `T[]` is
-not an array-literal context; users must first create a fixed array value, then use an approved fixed-array-to-slice
-conversion context.
+is a fixed-size array `T[N]`. Overlong lists are rejected. Short lists receive zero padding only if `T` has a valid
+default. For example, `let xs: int*[2] = [p];` fails with `TYP-0819` because the missing element requires a non-null
+pointer. Supply both pointers, use a fill constructor, or use optional elements if absence is meaningful. This check
+applies recursively at each omitted row or element after the compiler resolves the literal's shape. Expected fixed-size
+array contexts include annotated locals, assignments, function parameters, struct constructor fields, enum payload
+fields, `new` initializer fields, return expressions, and explicit array constructors. A slice target `T[]` is not an
+array-literal context; users must first create a fixed array value, then use an approved fixed-array-to-slice conversion
+context.
 
 Array constructor expressions are restricted to array type calls with one argument, either `T[N]([ ... ])` or
 `T[N](value)` for fill. The fill value has the element type `T`, and `T` may itself be an array type:

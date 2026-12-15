@@ -343,6 +343,15 @@ def main() -> int:
             run([l0c, "--run", "--project-root", native_path(type_names), entry])
         widening = REPO_ROOT / "tests" / "fixtures" / "nullable_widening" / "widening.l0"
         run([l0c, "--run", native_path(widening)])
+        defaults = REPO_ROOT / "tests/fixtures/default_initialization"
+        run([l0c, "--run", native_path(defaults / "valid_defaults.l0")])
+        for mode in ("--check", "--gen"):
+            result = run([l0c, mode, native_path(defaults / "invalid_defaults.l0")], expected_returncode=1)
+            if result.stdout or result.stderr.count("error:") != 4 or result.stderr.count("[TYP-0284]") != 4:
+                raise ToolTestFailure(f"{mode}: unexpected default diagnostics: {result.stderr}")
+            for path in ("Slot.value", "Pair.left.value", "Holder.data.Active[1]"):
+                if path not in result.stderr:
+                    raise ToolTestFailure(f"{mode}: missing field path {path}: {result.stderr}")
         contextual_null = REPO_ROOT / "tests" / "fixtures" / "contextual_null"
         run([l0c, "--run", native_path(contextual_null / "contextual_null.l0")])
         invalid = run([l0c, "--check", native_path(contextual_null / "invalid.l0")], expected_returncode=1)

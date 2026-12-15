@@ -711,6 +711,46 @@ class ExpressionInference:
 
         return inner_ty.inner
 
+    def _default_failure(self, ty: Type, seen: set[tuple[str, str]]) -> str | None:
+        """Find the first active subobject that cannot be zero-initialized.
+
+        Args:
+            ty: Resolved type of the storage being initialized.
+            seen: Nominal layouts visited for this initializer. Signatures diagnose cycles.
+
+        Returns:
+            A path suffix and reason, or None for a valid default or unresolved layout.
+        """
+        if isinstance(ty, PointerType):
+            return f" (non-null '{format_type(ty)}')"
+        if not isinstance(ty, (StructType, EnumType)):
+            # An absent optional has no active payload.
+            return None
+
+        key = (ty.module, ty.name)
+        if key in seen:
+            return None
+        seen.add(key)
+        if isinstance(ty, StructType):
+            info = self.state.struct_infos.get(key)
+            if info is not None:
+                for field in info.fields:
+                    failure = self._default_failure(field.type, seen)
+                    if failure is not None:
+                        return f".{field.name}{failure}"
+        else:
+            enum = self.state.enum_infos.get(key)
+            if enum is not None:
+                # The zero tag selects the first variant in declaration order.
+                if not enum.variants:
+                    return " (enum has no variants)"
+                first = next(iter(enum.variants.values()))
+                for index, field_type in enumerate(first.field_types):
+                    failure = self._default_failure(field_type, seen)
+                    if failure is not None:
+                        return f".{first.name}[{index}]{failure}"
+        return None
+
     def _infer_new(self, expr: NewExpr) -> Type | None:
         """Infer type for a 'new' heap allocation expression."""
         if self.state._current_module is None:
@@ -744,6 +784,11 @@ class ExpressionInference:
 
         if isinstance(base_ty, EnumType):
             return self.state._error(expr, f"[TYP-0281] cannot allocate enum type '{format_type(base_ty)}' without a variant")
+
+        if not expr.args:
+            failure = self._default_failure(base_ty, set())
+            if failure is not None:
+                self.state._error(expr, f"[TYP-0284] initializer required for {format_type(base_ty)}{failure}")
 
         if isinstance(base_ty, StructType):
             info = self.state.struct_infos.get((base_ty.module, base_ty.name))

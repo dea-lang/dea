@@ -978,6 +978,47 @@ func etc_infer_index(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNo
 }
 
 /**
+ * Find the first active subobject that cannot be zero-initialized.
+ * Optional payloads are inactive. Signature analysis owns layout and cycle errors.
+ *
+ * @param tables Resolved nominal layouts.
+ * @param ty Borrowed type of the storage being initialized.
+ * @param seen Nominal layouts already visited for this initializer.
+ * @return Path suffix and reason, or null for a valid default or unresolved layout.
+ */
+func etc_default_failure(tables: SignatureTables*, ty: Type*, seen: StringSet*) -> string? {
+    if (ord(ty.kind) == ord(TY_POINTER) || ord(ty.kind) == ord(TY_FUNC)) {
+        return " (non-null '" + type_format(ty) + "')";
+    }
+    if (ord(ty.kind) == ord(TY_ARRAY)) {
+        let element = etc_default_failure(tables, ty.inner as Type*, seen)?;
+        return "[0]" + element;
+    }
+    if (ord(ty.kind) == ord(TY_STRUCT)) {
+        let info = sig_lookup_struct_info(tables, ty.module_name, ty.name)?;
+        if (!ss_add(seen, info.key)) return null;
+        for (let i = 0; i < vec_size(info.fields); i = i + 1) {
+            let field = ptr_vec_get(info.fields, i) as StructFieldInfo*;
+            let failure = etc_default_failure(tables, field.field_type, seen);
+            if (failure != null) return "." + field.name + (failure as string);
+        }
+    } else if (ord(ty.kind) == ord(TY_ENUM)) {
+        let info = sig_lookup_enum_info(tables, ty.module_name, ty.name)?;
+        if (!ss_add(seen, info.key)) return null;
+        if (vec_size(info.variants) == 0) return " (enum has no variants)";
+
+        // The zero tag selects the first variant in declaration order.
+        let first = ptr_vec_get(info.variants, 0) as EnumVariantInfo*;
+        for (let i = 0; i < vec_size(first.field_types); i = i + 1) {
+            let field_ty = ptr_vec_get(first.field_types, i) as Type*;
+            let failure = etc_default_failure(tables, field_ty, seen);
+            if (failure != null) return "." + first.name + "[" + int_to_string(i) + "]" + (failure as string);
+        }
+    }
+    return null;
+}
+
+/**
  * Check an array literal against a contextual array target.
  *
  * @param self Expression checker state.
@@ -1088,6 +1129,18 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
             type_free(actual as Type*);
         }
     }
+    // A speculative outer shape may still become a row fill. Check padding
+    // only on the chosen shape and keep its known type for error recovery.
+    if (report && vec_size(ids) < dst.array_len) {
+        with (let visited = ss_create() => ss_free(visited)) {
+            let failure = etc_default_failure(self.result.signatures as SignatureTables*, elem_ty, visited);
+            if (failure != null) {
+                etc_diag_error(self, "TYP-0819",
+                    "initializer required for omitted element [" + int_to_string(vec_size(ids)) +
+                    "]" + (failure as string) + " in " + type_format(dst), filename, span);
+            }
+        }
+    }
     if (record) {
         etc_set_expr_type(self, expr_id, dst);
     }
@@ -1133,7 +1186,11 @@ func etc_check_array_constructor_arg(self: ExpressionTypeChecker*, target: Type*
     let literal_id = etc_unwrap_paren_expr_id(self, arg_id);
     let arg_expr = expr_arena_get(unit.parse_result.expr_arena, literal_id);
     if (ord(arg_expr.kind) == ord(EX_ARRAY_LITERAL)) {
+        // Nested expressions such as 'new Slot()' are checked again on the selected shape.
+        let saved = self.suppress_diagnostics;
+        self.suppress_diagnostics = true;
         let outer = etc_check_array_literal_expr_mode(self, target, literal_id, filename, arg_expr.span, false, false);
+        self.suppress_diagnostics = saved;
         if (ord(outer) == ord(ASSIGN_ACCEPT)) {
             etc_check_array_literal_expr_mode(self, target, literal_id, filename, arg_expr.span, true, true);
             return true;
@@ -1477,6 +1534,17 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     if (base_ty != null) {
                         let base = base_ty as Type*;
                         let is_opaque_nominal = etc_is_imported_opaque_nominal(self, base);
+                        if (arg_count == 0 && ord(base.kind) != ord(TY_ENUM) && !is_opaque_nominal) {
+                            with (let visited = ss_create() => ss_free(visited)) {
+                                let failure = etc_default_failure(self.result.signatures as SignatureTables*, base, visited);
+                                if (failure != null) {
+                                    let target = type_format(base);
+                                    if (ord(base.kind) == ord(TY_ARRAY)) target = target + " element ";
+                                    etc_diag_error(self, "TYP-0284",
+                                        "initializer required for " + target + (failure as string), unit.path, expr.span);
+                                }
+                            }
+                        }
                         if (ord(base.kind) == ord(TY_ARRAY)) {
                             if (arg_count > 1) {
                                 etc_diag_error(self, "TYP-0805", "array constructor or allocation has invalid arity",
