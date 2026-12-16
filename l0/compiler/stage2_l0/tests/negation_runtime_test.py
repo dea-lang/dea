@@ -37,10 +37,10 @@ HARNESS = r"""
 #include <stdio.h>
 #include <stdlib.h>
 l0_int l0_negation_negate(l0_int);
-l0_int l0_negation_negate_byte(l0_byte);
+l0_int l0_negation_11negate_byte(l0_byte);
 l0_int l0_negation_single(void);
 l0_int l0_negation_count(void);
-l0_int l0_negation_minimum_literal(void);
+l0_int l0_negation_15minimum_literal(void);
 l0_bool l0_negation_invert(l0_bool);
 
 /**
@@ -57,14 +57,14 @@ int main(int argc, char **argv) {
         return 0;
     }
     for (int value = 0; value <= 255; ++value) {
-        if (l0_negation_negate_byte((l0_byte)value) != -value) {
+        if (l0_negation_11negate_byte((l0_byte)value) != -value) {
             return 1;
         }
     }
     if (l0_negation_single() != -7 || l0_negation_count() != 1) {
         return 2;
     }
-    if (l0_negation_minimum_literal() != INT32_MIN) {
+    if (l0_negation_15minimum_literal() != INT32_MIN) {
         return 3;
     }
     if (!l0_negation_invert(0) || l0_negation_invert(1)) {

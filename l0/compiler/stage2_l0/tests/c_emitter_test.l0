@@ -158,7 +158,14 @@ func test_emitter_name_mangling() {
     assert(cem_mangle_struct_name("net_.io", "__") == "l0_4net__io_2__", "trailing underscore mismatch");
     assert(cem_mangle_struct_name("net._io", "__") == "l0_net_3_io_2__", "leading underscore mismatch");
     assert(cem_mangle_function_name("demo.main", "main") == "l0_demo_main_main", "function name mismatch");
-    assert(cem_mangle_let_name("demo.main", "static") == "l0_demo_main_l0_kw_static", "let name mismatch");
+    assert(cem_mangle_function_name("net", "http_parse") == "l0_net_10http_parse", "function component length");
+    assert(cem_mangle_function_name("net.http", "parse") == "l0_net_http_parse", "dotted function module");
+    assert(cem_mangle_function_name("net_http", "parse") == "l0_8net_http_parse", "underscored function module");
+    assert(cem_mangle_function_name("net._io", "__") == "l0_net_3_io_2__", "leading and repeated underscores");
+    assert(cem_mangle_let_name("net_", "HTTP_Count") == "l0_4net__10HTTP_Count", "global case and lengths");
+    assert(cem_mangle_let_name("net_", "http_count") == "l0_4net__10http_count", "lowercase global");
+    assert(cem_mangle_let_name("net", "switch") == "l0_net_switch", "qualified keyword");
+    assert(cem_mangle_let_name("net", "l0_kw_switch") == "l0_net_12l0_kw_switch", "escape-like global");
     assert(cem_mangle_identifier("return") == "return__v", "identifier keyword mangling mismatch");
     assert(cem_mangle_identifier("tmp__v") == "tmp__v__v", "identifier suffix mangling mismatch");
     assert(cem_fresh_tmp(emitter, "tmp") == "l0_tmp_1", "fresh temp name mismatch");

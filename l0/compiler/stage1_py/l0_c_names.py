@@ -32,15 +32,15 @@ _C_MEMBER_MACROS = frozenset({
 })
 
 
-def _mangle_type_name(module_name: str, local_name: str) -> str:
-    """Encode the ASCII components of a qualified nominal type name.
+def _mangle_qualified_name(module_name: str, local_name: str) -> str:
+    """Encode the ASCII components of a qualified type or value name.
 
     Args:
         module_name: Dotted defining module.
-        local_name: Struct or enum identifier.
+        local_name: Source identifier of a struct, enum, function or top-level let.
 
     Returns:
-        A C tag with a decimal length before each component containing an underscore.
+        A C identifier with a decimal length before each component containing an underscore.
     """
     components = [*module_name.split("."), local_name]
     return "l0_" + "_".join(f"{len(part)}{part}" if "_" in part else part for part in components)
@@ -74,7 +74,7 @@ class CNames:
         Returns:
             Mangled C struct name (e.g., "l0_module_Point").
         """
-        return _mangle_type_name(module_name, struct_name)
+        return _mangle_qualified_name(module_name, struct_name)
 
     def mangle_enum_name(self, module_name: str, enum_name: str) -> str:
         """Mangle an enum name.
@@ -86,7 +86,7 @@ class CNames:
         Returns:
             Mangled C enum name.
         """
-        return _mangle_type_name(module_name, enum_name)
+        return _mangle_qualified_name(module_name, enum_name)
 
     def mangle_function_name(self, module_name: str, func_name: str) -> str:
         """Mangle a function name.
@@ -98,8 +98,7 @@ class CNames:
         Returns:
             Mangled C function name.
         """
-        mangled_module = module_name.replace(".", "_")
-        return f"l0_{mangled_module}_{func_name}"
+        return _mangle_qualified_name(module_name, func_name)
 
     def mangle_let_name(self, module_name: str, let_name: str) -> str:
         """Mangle a top-level let name to C identifier.
@@ -111,11 +110,7 @@ class CNames:
         Returns:
             Mangled C identifier.
         """
-        safe_module = module_name.replace(".", "_")
-        safe_name = let_name
-        if safe_name in self.C_KEYWORDS:
-            safe_name = f"l0_kw_{safe_name}"
-        return f"l0_{safe_module}_{safe_name}"
+        return _mangle_qualified_name(module_name, let_name)
 
     def mangle_member(self, name: str) -> str:
         """Return the C member spelling for a source field or variant.

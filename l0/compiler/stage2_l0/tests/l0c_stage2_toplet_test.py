@@ -381,12 +381,12 @@ def test_toplet_static_intrinsics(artifact_dir: Path) -> None:
 
     c_code = run_gen("toplet_static_intrinsics_gen", source, artifact_dir)
     assert_true(
-        "static l0_int l0_main_none_tag = ((l0_int)(l0_main_Choice_None));" in c_code,
+        "static l0_int l0_main_8none_tag = ((l0_int)(l0_main_Choice_None));" in c_code,
         "bare variant ord should use its direct tag constant",
         artifact_dir,
     )
     assert_true(
-        "static l0_int l0_main_some_tag = ((l0_int)(l0_main_Choice_Some));" in c_code,
+        "static l0_int l0_main_8some_tag = ((l0_int)(l0_main_Choice_Some));" in c_code,
         "payload variant ord should use its direct tag constant",
         artifact_dir,
     )

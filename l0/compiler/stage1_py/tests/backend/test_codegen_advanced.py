@@ -122,7 +122,7 @@ def test_codegen_multi_module_shared_types(write_l0_file, temp_project):
     assert "struct l0_types_Point" in c_code
 
     # Functions from all modules should be present
-    assert "l0_ops_distance_squared" in c_code
+    assert "l0_ops_16distance_squared" in c_code
     assert "int main(" in c_code
 
 
@@ -936,8 +936,8 @@ def test_codegen_handles_void_function(codegen_single):
     if c_code is None:
         pytest.skip(f"Errors: " + ", ".join(d.format() for d in diag))
 
-    assert "void l0_main_do_nothing(void)" in c_code
-    assert "l0_main_do_nothing();" in c_code
+    assert "void l0_main_10do_nothing(void)" in c_code
+    assert "l0_main_10do_nothing();" in c_code
 
 
 def test_codegen_zero_parameter_function(codegen_single):
@@ -955,7 +955,7 @@ def test_codegen_zero_parameter_function(codegen_single):
     assert c_code is not None
 
     # Should use (void) not ()
-    assert "l0_int l0_main_get_constant(void)" in c_code
+    assert "l0_int l0_main_12get_constant(void)" in c_code
 
 
 def test_codegen_single_statement_blocks(codegen_single):

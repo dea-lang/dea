@@ -1,0 +1,26 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module forward;
+
+import net;
+import net.http;
+import net_http;
+
+/**
+ * Exercise qualified values and cleanup after assigning two heap strings.
+ *
+ * @return Zero when each name selects the intended declaration.
+ */
+func main() -> int {
+    if (net::http_parse() * 10 + net.http::parse() != 12 || net_http::parse() != 9) return 1;
+    if (net::http_count != 3 || net.http::count != 4) return 2;
+    if (net::http_limit() != 5 || net.http::limit != 6) return 3;
+    if (net::switch != 7 || net::l0_kw_switch != 8) return 4;
+    net::http_text = net::http_text + "!";
+    net.http::text = net.http::text + "?";
+    if (net::http_text != "left!" || net.http::text != "right?") return 5;
+    return 0;
+}

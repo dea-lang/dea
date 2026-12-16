@@ -341,6 +341,11 @@ def main() -> int:
         type_names = REPO_ROOT / "tests" / "fixtures" / "qualified_type_names"
         for entry in ("forward", "reverse"):
             run([l0c, "--run", "--project-root", native_path(type_names), entry])
+        value_names = REPO_ROOT / "tests" / "fixtures" / "qualified_value_names"
+        for entry in ("forward", "reverse_order"):
+            result = run([l0c, "--run", "--trace-arc", "--trace-memory", "--project-root", native_path(value_names), entry])
+            if result.stderr.count("op=alloc_string ") != 2 or result.stderr.count("op=free_string ") != 2:
+                raise ToolTestFailure(f"{entry}: expected both qualified string globals to be released\n{result.stderr}")
         widening = REPO_ROOT / "tests" / "fixtures" / "nullable_widening" / "widening.l0"
         run([l0c, "--run", native_path(widening)])
         run([l0c, "--run", native_path(REPO_ROOT / "tests/fixtures/evaluation_order/main.l0")])

@@ -310,18 +310,18 @@ func test_backend_generate_types_and_top_level_lets() {
             "local alias-backed struct constructor lowering mismatch");
         assert(contains_s(generated, "static struct l0_demo_main_MaybePoint l0_demo_main_empty = { .tag = l0_demo_main_MaybePoint_None };"),
             "top-level bare variant let mismatch");
-        assert(contains_s(generated, "static l0_int l0_demo_main_point_size = ((l0_int)sizeof(struct l0_demo_main_Point));"),
+        assert(contains_s(generated, "static l0_int l0_demo_main_10point_size = ((l0_int)sizeof(struct l0_demo_main_Point));"),
             "top-level sizeof initializer mismatch");
         assert(contains_s(generated,
-            "static l0_int l0_demo_main_empty_tag = ((l0_int)(l0_demo_main_MaybePoint_None));"),
+            "static l0_int l0_demo_main_9empty_tag = ((l0_int)(l0_demo_main_MaybePoint_None));"),
             "top-level ord initializer mismatch");
         assert(contains_s(generated,
-            "static l0_int l0_demo_main_some_tag = ((l0_int)(l0_demo_main_MaybePoint_Some));"),
+            "static l0_int l0_demo_main_8some_tag = ((l0_int)(l0_demo_main_MaybePoint_Some));"),
             "top-level payload ord initializer mismatch");
         assert(contains_s(generated, "static l0_byte l0_demo_main_small = 1;"),
             "top-level contextual byte initializer mismatch");
         assert(contains_s(generated,
-            "static l0_opt_byte l0_demo_main_optional_small = {.has_value = 1, .value = 2};"),
+            "static l0_opt_byte l0_demo_main_14optional_small = {.has_value = 1, .value = 2};"),
             "top-level contextual nullable byte initializer mismatch");
         assert(contains_s(generated, "(p).x"), "field access lowering mismatch");
 
@@ -403,9 +403,9 @@ func test_backend_generate_checked_negation() {
         let generated = backend_generate(result, opts, cfg);
         assert(contains_s(generated, "return (_rt_isub(0, value));"),
             "runtime negation must use checked int subtraction");
-        assert(contains_s(generated, "return (_rt_isub(0, l0_negation_next_value()));"),
+        assert(contains_s(generated, "return (_rt_isub(0, l0_negation_10next_value()));"),
             "runtime negation must evaluate calls once");
-        assert(contains_s(generated, "l0_int l0_negation_negate_byte(l0_byte value)"),
+        assert(contains_s(generated, "l0_int l0_negation_11negate_byte(l0_byte value)"),
             "byte negation must keep its int result");
         assert(contains_s(generated, "return (!value);"), "logical negation must remain unchanged");
         assert(contains_s(generated, "static l0_int l0_negation_minimum = INT32_MIN;"),
@@ -592,9 +592,9 @@ func test_backend_generate_with_cleanup_block_header_try_predeclares_nullable_le
             "left should not be redeclared after predeclaration");
         assert(!contains_s(generated, "struct l0_demo_main_Expr* right = l0_try_"),
             "right should not be redeclared after predeclaration");
-        assert(contains_s(generated, "l0_demo_main_free_expr(left);"),
+        assert(contains_s(generated, "l0_demo_main_9free_expr(left);"),
             "cleanup block should still reference the predeclared left variable");
-        assert(contains_s(generated, "l0_demo_main_free_expr(right);"),
+        assert(contains_s(generated, "l0_demo_main_9free_expr(right);"),
             "cleanup block should still reference the predeclared right variable");
 
         analysis_result_free(result);
@@ -1002,8 +1002,8 @@ func test_backend_generate_parenthesized_wrap_from_place_owner_boundaries() {
         assert(!analysis_has_errors(result), "analysis should succeed for parenthesized nullable-wrap fixture");
 
         let generated = backend_generate(result, opts, cfg);
-        let borrowed_start = find_last_s(generated, "l0_bool l0_demo_main_borrowed_wrap(");
-        let owner_start = find_last_s(generated, "l0_opt_string l0_demo_main_owner_wrap(");
+        let borrowed_start = find_last_s(generated, "l0_bool l0_demo_main_13borrowed_wrap(");
+        let owner_start = find_last_s(generated, "l0_opt_string l0_demo_main_10owner_wrap(");
         let main_start = find_last_s(generated, "l0_int l0_demo_main_main(");
         assert(borrowed_start >= 0 && borrowed_start < owner_start && owner_start < main_start,
             "nullable-wrap function definition ordering mismatch");

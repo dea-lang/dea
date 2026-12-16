@@ -225,9 +225,10 @@ class TestCodeGen:
         assert "l0_mangling_helper" in c_code
         assert "l0_mangling_main" in c_code
 
-        # Verify extern functions are NOT mangled
-        assert "printl_i" in c_code
-        assert "l0_mangling_printl_i" not in c_code
+        # Imported L0 functions use their defining module. Runtime externs retain their C names.
+        assert "l0_std_io_8printl_i(" in c_code
+        assert "rt_print_int(x);" in c_code
+        assert "l0_sys_rt_12rt_print_int" not in c_code
 
         # Verify C main wrapper exists
         assert "int main(" in c_code
@@ -810,10 +811,10 @@ class TestCodeGenFromFiles:
         c_code = backend.generate()
 
         # Verify mangled function names
-        assert "l0_test_statements_test_let" in c_code
-        assert "l0_test_statements_test_assign" in c_code
-        assert "l0_test_statements_test_if" in c_code
-        assert "l0_test_statements_test_while" in c_code
+        assert "l0_15test_statements_8test_let(" in c_code
+        assert "l0_15test_statements_11test_assign(" in c_code
+        assert "l0_15test_statements_7test_if(" in c_code
+        assert "l0_15test_statements_10test_while(" in c_code
 
         # Verify statement types present
         assert "if (" in c_code

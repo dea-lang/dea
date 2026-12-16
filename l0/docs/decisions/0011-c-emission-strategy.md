@@ -1,7 +1,7 @@
 # ADR-0011: C Emission Strategy
 
 - Decision date: 2026-01-21
-- Last edited: 2026-11-26
+- Last edited: 2026-12-16
 - Status: Accepted
 
 ## Context
@@ -26,10 +26,11 @@ The following principles govern C emission:
    `-Wpedantic` or clang's `-Wparentheses-equality`. No nonstandard attributes, no `__builtin_*`, no GCC-only syntax.
    Same-type casts are avoided to prevent `-Wpedantic` warnings from `clang -Wpedantic`.
 
-3. **Qualified struct and enum names**. Both stages join module components and the local type name with underscores
-   after `l0_`. A component containing an underscore carries its decimal ASCII byte length immediately before its
-   spelling. Other components appear verbatim. Type definitions, references and derived names share this encoding.
-   Guards for nominal types and their optional wrappers preserve case.
+3. **Qualified type and value names**. Both stages join the defining module's components and the local identifier with
+   underscores after `l0_`. A component containing an underscore carries its decimal ASCII byte length immediately
+   before its spelling. Other components appear verbatim. This applies to struct and enum tags, L0 functions and
+   top-level lets. Declarations and uses share the same spelling regardless of import order. Guards for nominal types
+   and their optional wrappers preserve case.
 
 ## Rationale
 
@@ -40,15 +41,21 @@ The following principles govern C emission:
 - Warning-free output also means users' own compiler warning flags do not produce noise from compiler-generated code.
 - Selective lengths distinguish module boundaries from literal underscores while keeping each source identifier
   searchable in generated C. A digit at a component boundary always introduces a length in the L0 identifier grammar.
+- Functions and globals share one C namespace. Encoding the local identifier as well as each module component keeps
+  `net::http_parse` distinct from `net.http::parse`. The `l0_` prefix makes a C keyword safe inside a qualified name.
+  Escaping a global named `switch` as `l0_kw_switch` would lose its distinction from that literal source identifier.
 
 ## Consequences
 
 - Any new emission pattern must go through `CEmitter` helper methods, not directly into the backend's output buffer.
 - Before adding a C construct, verify it is accepted by TinyCC, GCC, clang, and in MSVC mode where applicable.
-- Foreign C that spells affected generated tags directly needs their new names. The public runtime record names have
-  underscore-free components and retain their spelling.
+- Regenerate affected C and rebuild objects that depend on the old spelling. Foreign C naming generated tags or
+  functions directly must use the encoded names. The C entry point, extern symbols, public runtime symbols and runtime
+  record tags keep their spellings. Local identifier escaping is unchanged.
 
 ## Related Plans
+
+- [l0/work/plans/bug-fixes/closed/2026-12-15-qualified-value-symbol-mangling-noref.md](../../work/plans/bug-fixes/closed/2026-12-15-qualified-value-symbol-mangling-noref.md)
 
 - [l0/work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md](../../work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md)
 

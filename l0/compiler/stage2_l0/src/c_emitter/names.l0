@@ -112,33 +112,13 @@ func cem_mangle_member(name: string) -> string {
 }
 
 /**
- * Replace dots with underscores for C symbol names.
- *
- * @param module_name Module name to sanitize.
- * @return C-safe module spelling.
- */
-func cem_mangle_module(module_name: string) -> string {
-    with (let cb = cb_create() => cb_free(cb)) {
-        for (let i = 0; i < len_s(module_name); i = i + 1) {
-            let c = char_at_s(module_name, i);
-            if (c == '.') {
-                cb_append(cb, '_');
-            } else {
-                cb_append(cb, c);
-            }
-        }
-        return cb_to_string(cb);
-    }
-}
-
-/**
- * Encode a nominal C tag, prefixing underscore-bearing components with their byte length.
+ * Encode a qualified type or value name, prefixing underscore-bearing components with their byte length.
  *
  * @param module_name Dotted defining module.
- * @param local_name Struct or enum identifier.
- * @return C tag preserving every qualified name component.
+ * @param local_name Source identifier of a struct, enum, function or top-level let.
+ * @return C identifier preserving every qualified name component.
  */
-func cem_mangle_type_name(module_name: string, local_name: string) -> string {
+func cem_mangle_qualified_name(module_name: string, local_name: string) -> string {
     let path = module_name + "." + local_name;
     let size = len_s(path);
     with (let cb = cb_create() => cb_free(cb)) {
@@ -168,7 +148,7 @@ func cem_mangle_type_name(module_name: string, local_name: string) -> string {
  * @return Mangled C struct name.
  */
 func cem_mangle_struct_name(module_name: string, struct_name: string) -> string {
-    return cem_mangle_type_name(module_name, struct_name);
+    return cem_mangle_qualified_name(module_name, struct_name);
 }
 
 /**
@@ -179,7 +159,7 @@ func cem_mangle_struct_name(module_name: string, struct_name: string) -> string 
  * @return Mangled C enum name.
  */
 func cem_mangle_enum_name(module_name: string, enum_name: string) -> string {
-    return cem_mangle_type_name(module_name, enum_name);
+    return cem_mangle_qualified_name(module_name, enum_name);
 }
 
 /**
@@ -190,7 +170,7 @@ func cem_mangle_enum_name(module_name: string, enum_name: string) -> string {
  * @return Mangled C function name.
  */
 func cem_mangle_function_name(module_name: string, func_name: string) -> string {
-    return "l0_" + cem_mangle_module(module_name) + "_" + func_name;
+    return cem_mangle_qualified_name(module_name, func_name);
 }
 
 /**
@@ -201,11 +181,7 @@ func cem_mangle_function_name(module_name: string, func_name: string) -> string 
  * @return Mangled C identifier.
  */
 func cem_mangle_let_name(module_name: string, let_name: string) -> string {
-    let safe = let_name;
-    if (cem_is_c_keyword(let_name)) {
-        safe = "l0_kw_" + let_name;
-    }
-    return "l0_" + cem_mangle_module(module_name) + "_" + safe;
+    return cem_mangle_qualified_name(module_name, let_name);
 }
 
 /**

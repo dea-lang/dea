@@ -580,7 +580,7 @@ def test_assignment_with_binary_op_no_side_effects(codegen_single):
     assert c_code is not None, f"Codegen failed: {diags}"
 
     # Should generate valid code without unnecessary temps
-    assert "l0_main_test_simple" in c_code
+    assert "l0_main_11test_simple" in c_code
 
 
 def test_chained_field_access_with_side_effects(codegen_single):

@@ -379,12 +379,12 @@ def test_codegen_optional_string_cleanup_guards_and_order(codegen_single):
     enum_retain = c_code.rfind("rt_string_retain((l0_copy_", fallthrough_func, enum_init)
     assert enum_init != -1 and enum_retain != -1
 
-    early_return_guard = c_code.find("if ((v).has_value) {", c_code.find("l0_main_early_return"))
-    early_return_release = c_code.find("rt_string_release((v).value);", c_code.find("l0_main_early_return"))
+    early_return_guard = c_code.find("if ((v).has_value) {", c_code.find("l0_main_12early_return"))
+    early_return_release = c_code.find("rt_string_release((v).value);", c_code.find("l0_main_12early_return"))
     assert early_return_guard != -1 and early_return_release != -1
     assert early_return_guard < early_return_release
 
-    with_cleanup_func = c_code.find("l0_main_with_cleanup")
+    with_cleanup_func = c_code.find("l0_main_12with_cleanup")
     assert with_cleanup_func != -1
 
     cleanup_log = c_code.find("log(2);", with_cleanup_func)
@@ -574,7 +574,7 @@ def test_codegen_return_from_field_place_expr_retains(codegen_single, compile_an
     if c_code is None:
         return
 
-    get_s_start = c_code.rfind("l0_string l0_main_get_s(")
+    get_s_start = c_code.rfind("l0_string l0_main_5get_s(")
     main_start = c_code.find("l0_int l0_main_main(", get_s_start)
     assert get_s_start != -1 and main_start != -1
     assert "rt_string_retain(" in c_code[get_s_start:main_start]
@@ -607,7 +607,7 @@ def test_codegen_line_directives_and_mangling(codegen_single):
 
     assert "#line" in c_code
     assert ".l0\"" in c_code
-    assert "l0_main_l0_kw_static" in c_code
+    assert "static l0_int l0_main_static = 1;" in c_code
     assert "inline__v" in c_code
     assert "l0_val__v" in c_code
     assert "_tmp__v" in c_code
@@ -1082,11 +1082,11 @@ def test_codegen_parenthesized_unwrap_from_place_stays_borrowed(codegen_single):
     )
     assert c_code is not None, diagnostics
 
-    local_start = c_code.rfind("l0_bool l0_main_local_matches(")
-    repeated_start = c_code.rfind("l0_bool l0_main_repeated_call(")
-    field_start = c_code.rfind("l0_bool l0_main_field_matches(")
-    rvalue_start = c_code.rfind("l0_bool l0_main_rvalue_call(")
-    owner_start = c_code.rfind("l0_string l0_main_owner_copy(")
+    local_start = c_code.rfind("l0_bool l0_main_13local_matches(")
+    repeated_start = c_code.rfind("l0_bool l0_main_13repeated_call(")
+    field_start = c_code.rfind("l0_bool l0_main_13field_matches(")
+    rvalue_start = c_code.rfind("l0_bool l0_main_11rvalue_call(")
+    owner_start = c_code.rfind("l0_string l0_main_10owner_copy(")
     main_start = c_code.rfind("l0_int l0_main_main(")
     assert -1 not in (
         local_start,
@@ -1308,7 +1308,7 @@ def test_codegen_concat3_nested_arg_temp_materialized(codegen_single, compile_an
     if c_code is None:
         return
 
-    concat3_start = c_code.rfind("l0_string l0_main_concat3_s(")
+    concat3_start = c_code.rfind("l0_string l0_main_9concat3_s(")
     main_start = c_code.find("l0_int l0_main_main(", concat3_start)
     assert concat3_start != -1 and main_start != -1
     concat3_body = c_code[concat3_start:main_start]
@@ -1445,7 +1445,7 @@ def test_codegen_loop_continue_cleans_only_acquired_arc_locals(codegen_single):
     assert "rt_string_release(b);" not in mid_continue_cleanup.group(0)
 
     late_continue_cleanup = re.search(
-        r"if \(l0_std_string_len_s\(b\) > 0\)\s*\{.*?rt_string_release\(b\);"
+        r"if \(l0_std_string_5len_s\(b\) > 0\)\s*\{.*?rt_string_release\(b\);"
         r".*?rt_string_release\(a\);.*?goto __lcont_\d+;",
         main_body,
         re.DOTALL,
@@ -1517,7 +1517,7 @@ def test_codegen_loop_break_cleans_only_acquired_arc_locals(codegen_single):
     assert "rt_string_release(b);" not in mid_break.group(0)
 
     late_break = re.search(
-        r"if \(l0_std_string_len_s\(b\) > 0\)\s*\{.*?rt_string_release\(b\);"
+        r"if \(l0_std_string_5len_s\(b\) > 0\)\s*\{.*?rt_string_release\(b\);"
         r".*?rt_string_release\(a\);.*?goto __lbrk_\d+;",
         main_body,
         re.DOTALL,
@@ -1556,7 +1556,7 @@ def test_codegen_identity_cast_place_copy_retains(codegen_single):
         """,
     )
     assert c_code is not None, [d.message for d in diags]
-    assert "l0_std_vector_sv_push(items, first);" in c_code
+    assert "l0_std_vector_7sv_push(items, first);" in c_code
     assert "l0_string l0_arc_" not in c_code
     assert "rt_string_release(l0_arc_" not in c_code
 
@@ -1624,7 +1624,7 @@ def test_codegen_loop_return_cleans_only_acquired_arc_locals(codegen_single):
     assert "rt_string_release(b);" not in mid_return.group(0)
 
     late_return = re.search(
-        r"if \(l0_std_string_len_s\(b\) > 0\)\s*\{.*?l0_int l0_ret_\d+ = 12;"
+        r"if \(l0_std_string_5len_s\(b\) > 0\)\s*\{.*?l0_int l0_ret_\d+ = 12;"
         r".*?rt_string_release\(b\);.*?rt_string_release\(a\);.*?return l0_ret_\d+;",
         main_body,
         re.DOTALL,
@@ -1657,7 +1657,7 @@ def test_codegen_return_borrowed_param_retains(codegen_single, compile_and_run, 
     if c_code is None:
         return
 
-    id_s_start = c_code.rfind("l0_string l0_main_id_s(")
+    id_s_start = c_code.rfind("l0_string l0_main_4id_s(")
     main_start = c_code.find("l0_int l0_main_main(", id_s_start)
     assert id_s_start != -1 and main_start != -1
     id_s_body = c_code[id_s_start:main_start]
@@ -1693,7 +1693,7 @@ def test_codegen_return_borrowed_param_with_cleanup(codegen_single, compile_and_
     if c_code is None:
         return
 
-    fn_start = c_code.rfind("l0_string l0_main_id_with_local(")
+    fn_start = c_code.rfind("l0_string l0_main_13id_with_local(")
     main_start = c_code.find("l0_int l0_main_main(", fn_start)
     assert fn_start != -1 and main_start != -1
     fn_body = c_code[fn_start:main_start]
@@ -1725,7 +1725,7 @@ def test_codegen_return_borrowed_param_no_move(codegen_single):
     if c_code is None:
         return
 
-    fn_start = c_code.rfind("l0_string l0_main_id_s(")
+    fn_start = c_code.rfind("l0_string l0_main_4id_s(")
     main_start = c_code.find("l0_int l0_main_main(", fn_start)
     assert fn_start != -1 and main_start != -1
     fn_body = c_code[fn_start:main_start]

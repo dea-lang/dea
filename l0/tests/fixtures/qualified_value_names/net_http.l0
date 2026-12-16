@@ -1,0 +1,15 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module net_http;
+
+/**
+ * Distinguish the underscored module from the dotted one.
+ *
+ * @return A third distinct value.
+ */
+func parse() -> int {
+    return 9;
+}

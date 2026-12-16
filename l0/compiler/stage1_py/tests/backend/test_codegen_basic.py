@@ -56,10 +56,10 @@ def test_codegen_simple_function(codegen_single):
         return
 
     # Should have declaration
-    assert "l0_int l0_main_get_zero(void);" in c_code
+    assert "l0_int l0_main_8get_zero(void);" in c_code
 
     # Should have definition
-    assert "l0_int l0_main_get_zero(void)" in c_code
+    assert "l0_int l0_main_8get_zero(void)" in c_code
     assert "return 0;" in c_code
 
 

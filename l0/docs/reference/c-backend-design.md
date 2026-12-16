@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-12-15
+Version: 2026-12-16
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -133,27 +133,36 @@ single-value allocation such as `new S((null))`, the allocated slot supplies tha
 
 ## Name Mangling and Symbol Rules
 
-Both L0 stages form a struct or enum's C tag by joining its module path components and local type name with `_` after
-the prefix `l0_`. Each component containing an underscore receives its decimal byte length (without leading zeros)
-immediately before its original spelling. All other components appear verbatim. L0 identifiers are ASCII and cannot
-start with a digit, so a leading digit tells the reader exactly how many bytes to consume after the decimal prefix.
+Both L0 stages use one encoding for struct and enum tags, L0 function names and top-level `let` names. Join the defining
+module's components and the local identifier with `_` after the prefix `l0_`. Prefix each component containing an
+underscore with its decimal byte length, without leading zeros. Copy all other components verbatim. L0 identifiers are
+ASCII and cannot start with a digit, so each length specifies exactly how many bytes to consume. The spelling preserves
+case and is independent of import order.
 
-| L0 type                         | Generated C tag                     |
+| L0 declaration                  | Generated C identifier              |
 | ------------------------------- | ----------------------------------- |
 | `aaa.bbb::V`                    | `l0_aaa_bbb_V`                      |
 | `aaa_bbb::V`                    | `l0_7aaa_bbb_V`                     |
 | `net.http_client::HTTP_Reply`   | `l0_net_11http_client_10HTTP_Reply` |
 | `std.linear_map::LinearMapBase` | `l0_std_10linear_map_LinearMapBase` |
+| `net::http_parse`               | `l0_net_10http_parse`               |
+| `net.http::parse`               | `l0_net_http_parse`                 |
+| `net_http::parse`               | `l0_8net_http_parse`                |
+| `net::switch`                   | `l0_net_switch`                     |
+| `net::l0_kw_switch`             | `l0_net_12l0_kw_switch`             |
+
+Functions and globals share C's ordinary identifier namespace. Prototypes, definitions, calls, global access, cleanup
+and entry forwarding all use the defining declaration's spelling. The prefix already protects a qualified name from C
+keywords, so a top-level `let` needs no extra keyword escape. Conflicting local identifiers still receive `__v`.
 
 Enum discriminants and optional wrapper names use the encoded type name. Definition guards preserve its case, so `V?`
-and `v?` can coexist. Builtin optionals share the runtime header's guards. Handwritten C that names a generated tag with
-an underscore-bearing source component must use the new spelling. The public runtime records retain the tags
-`l0_sys_rt_RtTimeParts` and `l0_sys_rt_RtFileInfo`.
+and `v?` can coexist. Builtin optionals share the runtime header's guards. The C entry point `main`, `extern func`
+symbols and public runtime names retain their spellings, including `l0_sys_rt_RtTimeParts` and `l0_sys_rt_RtFileInfo`.
 
-- Function names: `l0_{module_path_with_underscores}_{name}`
-- Top-level lets: `l0_{module}_{let_name}`
-- Local identifiers conflicting with C/runtime-reserved names are suffixed (`__v`).
-- `extern func` names are intentionally **not mangled** (FFI boundary).
+Regenerate C and rebuild affected objects when upgrading from the earlier convention that flattened module paths for
+functions and globals. Update handwritten C references to generated names with underscore-bearing components. Top-level
+lets are translation-unit local. Code that inspects generated C should also account for the removal of the `l0_kw_`
+escape on globals.
 
 Struct fields, named enum payloads and variant union members use their source spellings unless they conflict with the
 emitter's C keyword list, a fixed runtime-header macro name (such as `EOF` or `errno`), or a reserved prefix (`__`, `_`

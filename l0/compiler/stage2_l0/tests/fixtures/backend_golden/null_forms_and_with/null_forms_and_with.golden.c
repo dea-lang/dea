@@ -23,32 +23,32 @@ typedef struct { l0_bool has_value; l0_int value; } l0_opt_int;
 /* Optional wrapper types (late) */
 /* Function declarations */
 /* Module: main */
-l0_opt_int l0_main_value_none(void);
-l0_int* l0_main_ptr_none(void);
-l0_bool l0_main_is_none_value(l0_opt_int x);
-l0_bool l0_main_is_none_ptr(l0_int* x);
+l0_opt_int l0_main_10value_none(void);
+l0_int* l0_main_8ptr_none(void);
+l0_bool l0_main_13is_none_value(l0_opt_int x);
+l0_bool l0_main_11is_none_ptr(l0_int* x);
 l0_int l0_main_helper(void);
 l0_int l0_main_main(void);
 /* Function definitions */
 /* -------------------------------- */
 /* Module: main */
 /* -------------------------------- */
-l0_opt_int l0_main_value_none(void)
+l0_opt_int l0_main_10value_none(void)
 {
     return ((l0_opt_int){.has_value = 0});
 }
 
-l0_int* l0_main_ptr_none(void)
+l0_int* l0_main_8ptr_none(void)
 {
     return NULL;
 }
 
-l0_bool l0_main_is_none_value(l0_opt_int x)
+l0_bool l0_main_13is_none_value(l0_opt_int x)
 {
     return (!((x).has_value));
 }
 
-l0_bool l0_main_is_none_ptr(l0_int* x)
+l0_bool l0_main_11is_none_ptr(l0_int* x)
 {
     return (x == NULL);
 }
@@ -75,7 +75,7 @@ l0_int l0_main_main(void)
     l0_bool l0_cond_2 = 0;
     {
         {
-            if (l0_main_is_none_value(x))
+            if (l0_main_13is_none_value(x))
             {
                 goto __cond_rhs_7;
             }
@@ -83,7 +83,7 @@ l0_int l0_main_main(void)
         goto __cond_false_2;
     __cond_rhs_7:;
         {
-            if (l0_main_is_none_ptr(p))
+            if (l0_main_11is_none_ptr(p))
             {
                 goto __cond_rhs_6;
             }
@@ -91,7 +91,7 @@ l0_int l0_main_main(void)
         goto __cond_false_2;
     __cond_rhs_6:;
         {
-            if ((!((l0_main_value_none()).has_value)))
+            if ((!((l0_main_10value_none()).has_value)))
             {
                 goto __cond_rhs_5;
             }
@@ -99,7 +99,7 @@ l0_int l0_main_main(void)
         goto __cond_false_2;
     __cond_rhs_5:;
         {
-            if (l0_main_ptr_none() == NULL)
+            if (l0_main_8ptr_none() == NULL)
             {
                 goto __cond_rhs_4;
             }

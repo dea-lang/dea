@@ -485,7 +485,7 @@ def test_codegen_byte_type_mapping(tmp_path):
         return
 
     assert "l0_byte" in c_code
-    assert "l0_byte l0_main_get_byte(l0_byte b)" in c_code
+    assert "l0_byte l0_main_8get_byte(l0_byte b)" in c_code
 
 
 def test_codegen_byte_literal(tmp_path):
@@ -565,7 +565,7 @@ def test_codegen_byte_to_int_widening(tmp_path):
         return
 
     # Should generate an implicit cast or just return b
-    assert "l0_int l0_main_byte_to_int(l0_byte b)" in c_code
+    assert "l0_int l0_main_11byte_to_int(l0_byte b)" in c_code
     # The return should work without explicit cast
     assert "return" in c_code
 
