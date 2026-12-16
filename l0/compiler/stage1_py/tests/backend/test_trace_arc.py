@@ -105,6 +105,19 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     return stdout, stderr
 
 
+def test_string_vector_cleanup(analyze_single, compile_and_run, tmp_path):
+    """Check shared heap references and slot reuse across clear and free.
+
+    Args:
+        analyze_single: Stage 1 analysis fixture.
+        compile_and_run: Host C build and execution fixture.
+        tmp_path: Directory for the generated program and trace.
+    """
+    fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/string_vector/main.l0"
+    _, stderr = _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+    assert any(event.get("action") == "free" for event in parse_arc_lines(stderr))
+
+
 def test_evaluation_order_pending_owners(analyze_single, compile_and_run, tmp_path):
     """Balance captured borrows, abandoned fields and with resources across propagation."""
     fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/evaluation_order/main.l0"

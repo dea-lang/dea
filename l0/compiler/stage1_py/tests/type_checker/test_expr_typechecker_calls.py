@@ -50,6 +50,29 @@ def test_call_argument_type_mismatch(analyze_single):
     assert has_error_code(result.diagnostics, "TYP-0312")
 
 
+@pytest.mark.parametrize("operation", ["vec_free", "vec_clear"])
+def test_string_vector_rejects_raw_cleanup(analyze_single, operation):
+    """Reject raw cleanup even after passing the vector through a parameter.
+
+    Args:
+        analyze_single: Stage 1 analysis fixture.
+        operation: Raw cleanup function to check.
+    """
+    result = analyze_single("main", f"""
+        module main;
+        import std.vector;
+
+        func raw_cleanup(words: StringVector*) {{
+            {operation}(words);
+        }}
+
+        func main() {{
+            raw_cleanup(sv_create(1));
+        }}
+    """)
+    assert has_error_code(result.diagnostics, "TYP-0312")
+
+
 def test_type_alias_struct_constructor_call(analyze_single):
     src = """
     module main;

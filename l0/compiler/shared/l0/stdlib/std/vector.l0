@@ -296,7 +296,15 @@ func vi_sort(self: VectorBase*) {
    String Vector specialization
    --------------------------------- */
 
-type StringVector = VectorBase;
+/**
+ * Own a vector of ARC-managed strings.
+ *
+ * The backing store is borrowed only for low-level reads. Use the string
+ * operations to update slots, clear the contents and destroy the owner.
+ */
+struct StringVector {
+    storage: VectorBase*;
+}
 
 /**
  * Creates a new StringVector with the specified initial capacity.
@@ -305,7 +313,7 @@ type StringVector = VectorBase;
  * @return A pointer to the newly created StringVector.
  */
 func sv_create(initial_capacity: int) -> StringVector* {
-    return vec_create(sizeof(string), initial_capacity);
+    return new StringVector(vec_create(sizeof(string), initial_capacity));
 }
 
 /**
@@ -315,7 +323,7 @@ func sv_create(initial_capacity: int) -> StringVector* {
  * @param val The string value to push.
  */
 func sv_push(self: StringVector*, val: string) {
-    let dest = vec_push(self) as string*;
+    let dest = vec_push(self.storage) as string*;
     *dest = val;
 }
 
@@ -327,7 +335,7 @@ func sv_push(self: StringVector*, val: string) {
  * @return The string at that index.
  */
 func sv_get(self: StringVector*, index: int) -> string {
-    let src = vec_get(self, index) as string*;
+    let src = vec_get(self.storage, index) as string*;
     return *src;
 }
 
@@ -338,7 +346,7 @@ func sv_get(self: StringVector*, index: int) -> string {
  * @return The count of elements.
  */
 func sv_size(self: StringVector*) -> int {
-    return vec_size(self);
+    return vec_size(self.storage);
 }
 
 /**
@@ -348,7 +356,31 @@ func sv_size(self: StringVector*) -> int {
  * @return The total capacity.
  */
 func sv_capacity(self: StringVector*) -> int {
-    return vec_capacity(self);
+    return vec_capacity(self.storage);
+}
+
+/**
+ * Reserve space for strings without changing the logical size.
+ *
+ * @param self String vector to grow.
+ * @param total_capacity Minimum number of slots to reserve.
+ */
+func sv_reserve(self: StringVector*, total_capacity: int) {
+    vec_reserve(self.storage, total_capacity);
+}
+
+/**
+ * Remove and release the final string from a nonempty vector.
+ *
+ * @param self String vector with at least one entry.
+ */
+func sv_remove_last(self: StringVector*) {
+    let last = sv_size(self) - 1;
+    let slot = vec_get(self.storage, last) as string*;
+
+    /* Assignment releases the old reference and leaves a safe value for reuse. */
+    *slot = "";
+    self.storage.length = last;
 }
 
 /**
@@ -368,7 +400,7 @@ func _sv_less(a: string, b: string) -> bool {
  * @param self The pointer to the StringVector to sort.
  */
 func sv_sort(self: StringVector*) {
-    let n = vec_size(self);
+    let n = sv_size(self);
     if (n <= 1) {
         return;
     }
@@ -382,38 +414,44 @@ func sv_sort(self: StringVector*) {
             if (!_sv_less(key, cur)) {
                 break;
             }
-            let dst_ptr = vec_get(self, j + 1) as string*;
+            let dst_ptr = vec_get(self.storage, j + 1) as string*;
             *dst_ptr = cur;
             j = j - 1;
         }
 
-        let ins_ptr = vec_get(self, j + 1) as string*;
+        let ins_ptr = vec_get(self.storage, j + 1) as string*;
         *ins_ptr = key;
     }
 }
 
 /**
- * Clears the string vector and releases all held strings.
+ * Release every live string before resizing or freeing the storage.
  *
- * @param self The pointer to the StringVector to clear.
+ * @param self String vector to empty.
  */
-func sv_clear(self: StringVector*) {
-    for (let i: int = 0; i < vec_size(self); i = i + 1) {
-        let str_ptr = vec_get(self, i) as string*;
-        rt_string_release(*str_ptr);
+func _sv_release_all(self: StringVector*) {
+    while (sv_size(self) > 0) {
+        sv_remove_last(self);
     }
-    vec_clear(self);
 }
 
 /**
- * Free a `StringVector` and release every stored string.
+ * Clear the string vector and reset its capacity to one for reuse.
+ *
+ * @param self String vector to clear.
+ */
+func sv_clear(self: StringVector*) {
+    _sv_release_all(self);
+    vec_clear(self.storage);
+}
+
+/**
+ * Release every stored string and free the backing storage and wrapper.
  *
  * @param self String vector to free.
  */
 func sv_free(self: StringVector*) {
-    for (let i: int = 0; i < vec_size(self); i = i + 1) {
-        let str_ptr = vec_get(self, i) as string*;
-        rt_string_release(*str_ptr);
-    }
-    vec_free(self);
+    _sv_release_all(self);
+    vec_free(self.storage);
+    drop self;
 }

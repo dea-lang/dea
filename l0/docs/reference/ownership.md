@@ -1,6 +1,6 @@
 # L0 Ownership and Memory Management Reference
 
-Version: 2026-12-15
+Version: 2026-12-16
 
 This document describes how ownership works in L0 today, covering:
 
@@ -205,11 +205,18 @@ need to add `rt_string_retain` after `opt as string`.
 
 ### 6.1 `std.vector` / `StringVector`
 
-- `sv_push` uses assignment semantics: the compiler retains the incoming value and releases any overwritten slot.
-- `sv_clear` and `sv_free` release all stored strings before clearing or freeing the underlying storage.
-- The generic `vec_*` API is **not** ARC-aware; always use the `sv_*` helpers for string vectors.
+`sv_create` returns a caller-owned `StringVector*`. Free it once with `sv_free`, including after `sv_clear`. Passing the
+wrapper to `vec_clear` or `vec_free` is a type error.
 
-**Caller rule:** do not manually release a string after `sv_push`; the container now owns it.
+- `sv_push` retains one reference per slot. The caller keeps its own reference even if the same string occurs more than
+  once. Do not manually release a string to compensate for the push.
+- `sv_remove_last` replaces the last live string with the static empty string through ARC assignment before reducing the
+  length. This releases the old reference exactly once and leaves the slot safe to overwrite.
+- `sv_clear` releases every slot this way, then resets the size to zero and capacity to one. Clearing an empty vector
+  and pushing after clear are both valid. `sv_free` releases all live slots and destroys the storage and wrapper.
+
+Low-level code may borrow `storage` for synchronous reads while the owner is live and unchanged. Never mutate, clear or
+free that storage independently. The generic `vec_*` operations have no knowledge of string ownership.
 
 ### 6.2 `std.hashmap` (`spm` / `sim`)
 

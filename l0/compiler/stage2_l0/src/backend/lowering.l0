@@ -368,7 +368,7 @@ func be_finalize_initializer(self: Backend*, c_arg: string, ty: Type*, capture: 
  * @param pending Temporary names to deregister and free.
  */
 func be_finish_transfers(self: Backend*, pending: StringVector*) {
-    for (let i = 0; i < vec_size(pending); i = i + 1) {
+    for (let i = 0; i < sv_size(pending); i = i + 1) {
         sc_remove_owned(self.current_scope as ScopeContext*, sv_get(pending, i));
     }
     sv_free(pending);

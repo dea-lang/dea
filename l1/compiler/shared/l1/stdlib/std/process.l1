@@ -114,11 +114,11 @@ func _strings(values: vec::StringVector*?) -> RtStrings {
     if (values == null) { return RtStrings(null, 0); }
     let v = values as vec::StringVector*;
     let count = vec::sv_size(v);
-    if (v.arr.element_size != sizeof(string) || count < 0 || count > vec::sv_capacity(v)) {
+    if (v.storage.arr.element_size != sizeof(string) || count < 0 || count > vec::sv_capacity(v)) {
         return RtStrings(null, -1);
     }
     if (count == 0) { return RtStrings(null, 0); }
-    return RtStrings(vec::vec_get(v, 0), count);
+    return RtStrings(vec::vec_get(v.storage, 0), count);
 }
 
 /**

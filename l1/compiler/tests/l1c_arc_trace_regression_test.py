@@ -1495,6 +1495,37 @@ def test_optional_unwrap_return_retains(artifact_dir: Path) -> None:
     )
 
 
+def test_string_vector_cleanup(artifact_dir: Path) -> None:
+    """Check typed cleanup, slot reuse and rejection of raw destruction.
+
+    Args:
+        artifact_dir: Directory for source files and runtime traces.
+    """
+    fixture = Path(__file__).parent / "fixtures/string_vector/main.l1"
+    _, _, _, arc = run_case("string_vector_reuse", fixture.read_text(encoding="utf-8"), artifact_dir)
+    assert_true(bool(heap_frees(arc)), "expected heap string cleanup", artifact_dir)
+
+    for operation in ("vec_free", "vec_clear"):
+        source = f"""
+            module main;
+            import std.vector;
+
+            func raw_cleanup(words: StringVector*) {{
+                {operation}(words);
+            }}
+
+            func main() {{
+                raw_cleanup(sv_create(1));
+            }}
+        """
+        path = write_case_source(artifact_dir, f"reject_{operation}", source)
+        result = subprocess.run(
+            [str(stage1_compiler()), "--check", str(path)], cwd=REPO_ROOT, capture_output=True, check=False,
+        )
+        assert_equal(result.returncode, 1, f"{operation} must reject StringVector", artifact_dir)
+        assert_true(b"TYP-0312" in result.stderr, f"{operation} must report an argument mismatch", artifact_dir)
+
+
 def test_optional_unwrap_into_vector_retains(artifact_dir: Path) -> None:
     """`sv_push(v, opt as string)` must retain before optional cleanup and keep the vector entry valid."""
 
@@ -2681,6 +2712,7 @@ def main() -> int:
         test_array_loop_break_cleanup,
         test_array_loop_return_cleanup,
         test_optional_unwrap_return_retains,
+        test_string_vector_cleanup,
         test_optional_unwrap_into_vector_retains,
         test_parenthesized_unwrap_local_stays_borrowed,
         test_repeated_parenthesized_unwrap_local_stays_borrowed,

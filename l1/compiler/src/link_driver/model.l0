@@ -61,14 +61,6 @@ func ld_visit_frames_free(frames: VectorBase*) {
     vec_free(frames);
 }
 
-/** Remove and release the final string-vector entry. */
-func ld_string_vector_pop(values: StringVector*) {
-    let last = sv_size(values) - 1;
-    let slot = vec_get(values, last) as string*;
-    *slot = "";
-    values.length = last;
-}
-
 /** Emit one link-driver diagnostic without source coordinates. */
 func ld_error(diags: DiagCollector*, code: string, message: string, path: string) {
     diag_error(diags, "l1c", code, message, path, 0, 0, 0, 0);

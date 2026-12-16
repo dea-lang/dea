@@ -102,6 +102,12 @@ def test_vector_bounds() -> None:
             let vec = vec_create(sizeof(int), 4);
             vec_check(vec, 0);
         """,
+        "string_vector_remove_after_clear": """
+            let words = sv_create(1);
+            sv_push(words, "first");
+            sv_clear(words);
+            sv_remove_last(words);
+        """,
         "vector_negative_get": """
             let vec = vec_create(sizeof(int), 4);
             vec_push_int(vec, 7);

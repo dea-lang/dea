@@ -33,3 +33,4 @@
 | [0029](0029-lifted-nullable-numeric-widening.md)                                  | Lifted Implicit Nullable Numeric Widening                           | Accepted               |
 | [0030](0030-valid-default-initialization.md)                                      | Valid Default Initialization                                        | Accepted               |
 | [0031](0031-expression-evaluation-order.md)                                       | Expression Evaluation Order                                         | Accepted               |
+| [0032](0032-string-vector-ownership.md)                                           | String Vector Ownership                                             | Accepted               |

@@ -320,7 +320,7 @@ func ld_visit_module(
                 continue;
             }
 
-            ld_string_vector_pop(stack);
+            sv_remove_last(stack);
             frame.input.visit_state = 2;
             sv_push(
                 plan.lifecycle_order,

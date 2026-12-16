@@ -209,7 +209,7 @@ func ld_collect_unreachable_target(
         while (sv_size(stack) > 0 && remaining > 0) {
             let last = sv_size(stack) - 1;
             let module_name = sv_get(stack, last);
-            ld_string_vector_pop(stack);
+            sv_remove_last(stack);
             let importers = spm_get(reverse, module_name) as StringVector*;
             for (let importer_i = 0; importer_i < sv_size(importers);
                  importer_i = importer_i + 1) {

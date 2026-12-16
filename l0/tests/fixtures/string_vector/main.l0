@@ -1,0 +1,42 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module main;
+
+import std.assert;
+import std.system;
+import std.vector;
+
+/**
+ * Check string ownership across growth, clear, reuse and destruction.
+ *
+ * @return Zero on success.
+ */
+func main() -> int {
+    let words = sv_create(0);
+    sv_clear(words);
+    let shared = argv(0) + "a";
+    sv_push(words, shared);
+    sv_push(words, shared);
+    sv_reserve(words, 8);
+    assert(sv_capacity(words) >= 8 && sv_size(words) == 2, "reserve changed size");
+    sv_push(words, argv(0) + "b");
+    sv_remove_last(words);
+    assert(sv_size(words) == 2, "remove must shorten the vector");
+    sv_push(words, argv(0) + "0");
+    sv_sort(words);
+    assert(sv_get(words, 0) == argv(0) + "0", "sort lost the first string");
+    assert(sv_get(words, 1) == shared && sv_get(words, 2) == shared, "sort lost a shared string");
+    sv_clear(words);
+    assert(sv_size(words) == 0 && sv_capacity(words) == 1, "clear must reset storage");
+    sv_clear(words);
+    sv_push(words, "new");
+    assert(sv_get(words, 0) == "new", "reuse after clear");
+    sv_clear(words);
+    sv_push(words, shared);
+    sv_free(words);
+    assert(shared == argv(0) + "a", "cleanup released the caller's string");
+    return 0;
+}

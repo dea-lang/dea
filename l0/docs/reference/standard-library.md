@@ -1,6 +1,6 @@
 # The L0 Standard Library
 
-Version: 2026-10-29
+Version: 2026-12-16
 
 The standard library provides ergonomic L0 modules (`std.*`) and low-level runtime bindings (`sys.*`).
 
@@ -104,8 +104,21 @@ succeeds only when both the write and stream close succeed.
 | `vec_push_bytes`             | `func(self: VectorBase*, src: byte*, count: int) -> void`       | Bulk-appends bytes, including logical aliases.  |
 | `vec_push_int/byte/bool/ptr` | typed push helpers                                              | Push typed scalar/pointer values.               |
 | `vi_sort`                    | `func(self: VectorBase*) -> void`                               | Insertion sort for `int` vectors (ascending).   |
-| `StringVector`               | `type StringVector = VectorBase`                                | String-specialized vector alias.                |
-| `sv_*`                       | `sv_create/push/get/size/capacity/sort/clear/free`              | String vector API with ARC-aware clear/free.    |
+| `StringVector`               | `struct StringVector { storage: VectorBase*; }`                 | Owns the backing vector and its strings.        |
+| `sv_create`                  | `func(initial_capacity: int) -> StringVector*`                  | Creates an empty string vector.                 |
+| `sv_push`                    | `func(self: StringVector*, val: string) -> void`                | Appends and retains a string.                   |
+| `sv_get`                     | `func(self: StringVector*, index: int) -> string`               | Returns the indexed string.                     |
+| `sv_size`                    | `func(self: StringVector*) -> int`                              | Returns the number of strings.                  |
+| `sv_capacity`                | `func(self: StringVector*) -> int`                              | Returns the current capacity.                   |
+| `sv_reserve`                 | `func(self: StringVector*, total_capacity: int) -> void`        | Reserves slots without changing the size.       |
+| `sv_remove_last`             | `func(self: StringVector*) -> void`                             | Releases the last string. Fails if empty.       |
+| `sv_sort`                    | `func(self: StringVector*) -> void`                             | Sorts strings lexicographically.                |
+| `sv_clear`                   | `func(self: StringVector*) -> void`                             | Releases strings and resets capacity to one.    |
+| `sv_free`                    | `func(self: StringVector*) -> void`                             | Releases all strings, storage and the wrapper.  |
+
+`StringVector` is a distinct type. Migrate calls that relied on its former `VectorBase` alias to the corresponding
+`sv_*` operations, including `sv_size`, `sv_reserve`, `sv_clear` and `sv_free`. Use `sv_remove_last` to discard an entry
+instead of editing the length. Rebuild dependent modules after this representation change.
 
 `vec_get` and the typed/string get helpers validate against logical length, never merely reserved capacity.
 `vec_push_bytes` accepts a source range wholly within the vector's current logical bytes, including base and interior
