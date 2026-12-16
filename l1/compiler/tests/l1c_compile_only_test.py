@@ -577,6 +577,8 @@ def test_generated_c99_fixtures(
     for project, module_name, has_main in (
         (DRIVER_FIXTURES, "fixed_array_field", False),
         (DRIVER_FIXTURES, "fixed_array_field_main", True),
+        (DRIVER_FIXTURES, "composite_order_main", True),
+        (FIXTURES / "typing", "slice_lifetime_ok", True),
         (FIXTURES / "typing", "typing_large_int_ok", False),
         (FIXTURES / "integer_boundary", "wide_literals", True),
     ):

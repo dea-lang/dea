@@ -301,23 +301,15 @@ func be_generate_output(self: Backend*) -> string {
     let target_entry_type = analysis_module_entry_type(self.result, target_root.name);
 
     log_stage(self.cfg, "Generating C code", "");
-    log_debug(self.cfg, "Preparing optional wrapper types");
-    cem_prepare_optional_wrappers(self.emitter);
+    log_debug(self.cfg, "Preparing wrapper types");
+    cem_prepare_wrappers(self.emitter);
     be_prepare_variadic_pack_wrappers(self);
     log_debug(self.cfg, "Emitting header and forward declarations");
     cem_emit_header(self.emitter, self.opts);
     cem_emit_forward_decls(self.emitter);
-    cem_emit_section_comment(self.emitter, "Optional wrapper types (builtins / early)");
-    cem_emit_optional_wrappers(self.emitter, true);
     be_emit_type_definitions(self);
-    cem_emit_section_comment(self.emitter, "Array wrapper types");
-    cem_emit_array_wrappers(self.emitter);
-    cem_emit_section_comment(self.emitter, "Slice descriptor types");
-    cem_emit_slice_wrappers(self.emitter);
-    cem_emit_section_comment(self.emitter, "Optional wrapper types (late)");
-    cem_emit_optional_wrappers(self.emitter, false);
-    cem_emit_section_comment(self.emitter, "Function pointer typedefs");
-    cem_emit_func_ptr_typedefs(self.emitter);
+    cem_emit_section_comment(self.emitter, "Remaining wrapper and function pointer types");
+    cem_emit_wrappers(self.emitter);
     be_emit_let_declarations(self);
     be_emit_function_declarations(self);
     be_emit_module_lifecycle_functions(self, target_root);

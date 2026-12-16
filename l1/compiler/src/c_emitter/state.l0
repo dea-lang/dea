@@ -38,14 +38,10 @@ struct CEmitter {
     out: CCodeBuilder*;
     tmp_counter: int;
     active_line_directive: string;
-    opt_wrappers: StringPtrMap*; // wrapper name -> Type*
-    opt_emitted: StringSet*;
-    array_wrappers: StringPtrMap*; // wrapper name -> Type*
-    array_emitted: StringSet*;
-    func_ptrs: StringPtrMap*; // typedef name -> Type*
-    func_ptr_emitted: StringSet*;
-    slice_wrappers: StringPtrMap*; // wrapper name -> Type*
-    slice_emitted: StringSet*;
+    wrapper_types: StringPtrMap*; // C typedef name -> owned semantic Type*
+    wrapper_forwards: StringSet*; // declared typedefs awaiting their layout
+    wrapper_visiting: StringSet*; // active dependency traversal
+    wrapper_emitted: StringSet*; // complete definitions
     trace_arc: bool;
     trace_memory: bool;
 }
@@ -71,25 +67,11 @@ func cem_ice_string(message: string) -> string {
 }
 
 /**
- * Free every collected optional-wrapper inner type.
+ * Free every collected wrapper type.
  *
  * @param items Wrapper map to free.
  */
-func cem_opt_wrapper_map_free(items: StringPtrMap*) {
-    for (let i = 0; i < spm_capacity(items); i = i + 1) {
-        if (spm_slot_occupied(items, i)) {
-            type_free(spm_slot_value(items, i) as Type*);
-        }
-    }
-    spm_free(items);
-}
-
-/**
- * Free every collected function-pointer typedef type.
- *
- * @param items Typedef map to free.
- */
-func cem_func_ptr_map_free(items: StringPtrMap*) {
+func cem_wrapper_map_free(items: StringPtrMap*) {
     for (let i = 0; i < spm_capacity(items); i = i + 1) {
         if (spm_slot_occupied(items, i)) {
             type_free(spm_slot_value(items, i) as Type*);
@@ -207,56 +189,21 @@ func ccb_to_string(self: CCodeBuilder*) -> string {
  * @return New emitter.
  */
 func cem_create() -> CEmitter* {
-    return new CEmitter(null, null, null, null, ccb_create(), 0, "", spm_create(), ss_create(), spm_create(), ss_create(),
-        spm_create(), ss_create(), spm_create(), ss_create(), false, false);
+    return new CEmitter(null, null, null, null, ccb_create(), 0, "", spm_create(), ss_create(), ss_create(),
+        ss_create(), false, false);
 }
 
 /**
- * Clear every collected optional-wrapper entry.
+ * Clear collected types and declaration state before emitting a translation unit.
  *
  * @param self Emitter to update.
  */
-func cem_reset_optional_wrappers(self: CEmitter*) {
-    cem_opt_wrapper_map_free(self.opt_wrappers);
-    ss_free(self.opt_emitted);
-    self.opt_wrappers = spm_create();
-    self.opt_emitted = ss_create();
-}
-
-/**
- * Clear every collected function-pointer typedef entry.
- *
- * @param self Emitter to update.
- */
-func cem_reset_func_ptr_typedefs(self: CEmitter*) {
-    cem_func_ptr_map_free(self.func_ptrs);
-    ss_free(self.func_ptr_emitted);
-    self.func_ptrs = spm_create();
-    self.func_ptr_emitted = ss_create();
-}
-
-/**
- * Clear every collected array-wrapper entry.
- *
- * @param self Emitter to update.
- */
-func cem_reset_array_wrappers(self: CEmitter*) {
-    cem_func_ptr_map_free(self.array_wrappers);
-    ss_free(self.array_emitted);
-    self.array_wrappers = spm_create();
-    self.array_emitted = ss_create();
-}
-
-/**
- * Clear every collected slice-wrapper entry.
- *
- * @param self Emitter to update.
- */
-func cem_reset_slice_wrappers(self: CEmitter*) {
-    cem_func_ptr_map_free(self.slice_wrappers);
-    ss_free(self.slice_emitted);
-    self.slice_wrappers = spm_create();
-    self.slice_emitted = ss_create();
+func cem_reset_wrappers(self: CEmitter*) {
+    cem_wrapper_map_free(self.wrapper_types);
+    self.wrapper_types = spm_create();
+    ss_clear(self.wrapper_forwards);
+    ss_clear(self.wrapper_visiting);
+    ss_clear(self.wrapper_emitted);
 }
 
 /**
@@ -265,14 +212,10 @@ func cem_reset_slice_wrappers(self: CEmitter*) {
  * @param self Emitter to free.
  */
 func cem_free(self: CEmitter*) {
-    cem_opt_wrapper_map_free(self.opt_wrappers);
-    ss_free(self.opt_emitted);
-    cem_func_ptr_map_free(self.array_wrappers);
-    ss_free(self.array_emitted);
-    cem_func_ptr_map_free(self.func_ptrs);
-    ss_free(self.func_ptr_emitted);
-    cem_func_ptr_map_free(self.slice_wrappers);
-    ss_free(self.slice_emitted);
+    cem_wrapper_map_free(self.wrapper_types);
+    ss_free(self.wrapper_forwards);
+    ss_free(self.wrapper_visiting);
+    ss_free(self.wrapper_emitted);
     ccb_free(self.out);
     drop self;
 }

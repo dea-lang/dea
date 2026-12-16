@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-11-27
+Version: 2026-12-16
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -274,12 +274,33 @@ build mode preserve the L1 floating-point contract.
 - fixed-size arrays lower to generated wrapper structs named with the ABI type-component layer, for example `byte[1024]`
   -> `__deaA1024_h` and `int[2][3]` -> `__deaA2_A3_i`; the wrapper contains one `data` field, and adjacent dimensions
   lower as contiguous C arrays such as `data[2][3]`
-- by-value array fields and enum payloads emit their array and surrounding optional wrappers before the containing type
-  body, after nominal element dependencies are defined; later wrapper passes skip definitions already emitted
 - slices lower to generated descriptor structs named from the element ABI type-component, for example `int[]` ->
   `__deaWi` and `int*[]` -> `__deaWPi`; each descriptor is
   `typedef struct __deaW... { dea_int len; T *data; } __deaW...;`, and descriptor copies are ordinary value copies with
   no retain, release, cleanup, or ownership transfer
+
+### C declaration order
+
+Each translation unit collects the synthesized types required by its selected declarations, imported signatures and
+layouts, annotations, expressions, intrinsics and variadic packs. The emitter keys them by their existing C typedef
+names. An ordinary function declaration contributes its parameter and result dependencies. A function used as a value
+also needs the function-pointer typedef.
+
+The backend forward declares nominal tags and orders struct and enum definitions by their by-value dependencies. Before
+opening each definition, the emitter visits the types of all fields and payloads. Storage in arrays and optional
+wrappers requires a complete element or payload. For example, `int[][2]` needs the complete `__deaWi` descriptor before
+its array definition. A field of type `func(int[]) -> int` needs the descriptor name before the callable typedef, then
+the typedef before the field.
+
+Pointers, slice data pointers and C function prototypes can name an incomplete struct. When a referenced wrapper embeds
+a nominal value, the emitter can introduce the typedef first and complete its tagged struct later. For
+`struct Node { next: Node[1]*; }`, the array name precedes `Node` and its storage follows the complete `Node`. Optional
+wrappers that embed nominal values use the same tag in every translation unit, including those that need no forward
+declaration. Pointer-shaped optionals keep their niche encoding.
+
+The emitter tracks forward declarations, definitions being visited and completed definitions separately. A sorted pass
+completes remaining types before value declarations, including wrappers used only in function bodies. Each typedef and
+layout appears once. Analysis still rejects by-value cycles.
 
 ## Statement and Expression Lowering
 

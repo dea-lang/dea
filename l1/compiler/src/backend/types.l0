@@ -270,24 +270,10 @@ func be_requires_type(self: Backend*, module_name: string, type_name: string) ->
  * @param deps Dependency set to update.
  */
 func be_collect_value_type_dependencies(ty: Type*, deps: StringSet*) {
-    if (ord(ty.kind) == ord(TY_POINTER)) {
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_ARRAY)) {
-        be_collect_value_type_dependencies(ty.inner as Type*, deps);
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_NULLABLE)) {
-        let inner = ty.inner as Type*;
-        if (ord(inner.kind) == ord(TY_POINTER)) {
-            return;
-        }
-        be_collect_value_type_dependencies(inner, deps);
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_STRUCT) || ord(ty.kind) == ord(TY_ENUM)) {
-        ss_add(deps, be_type_key(ty.module_name, ty.name));
-        return;
+    let nominal = cem_storage_nominal(ty);
+    if (nominal != null) {
+        let value = nominal as Type*;
+        ss_add(deps, be_type_key(value.module_name, value.name));
     }
 }
 
@@ -519,10 +505,6 @@ func be_emit_type_definitions(self: Backend*) {
             if (struct_info != null) {
                 self.current_module = module_name;
                 cem_emit_struct_info(self.emitter, struct_info as StructInfo*);
-                with (let emitted_ty = type_new_struct(module_name, type_name) => type_free(emitted_ty)) {
-                    cem_emit_optional_wrapper_for_defined_type(self.emitter, emitted_ty);
-                    cem_emit_array_wrappers_for_defined_type(self.emitter, emitted_ty);
-                }
             } else {
                 let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, module_name, type_name);
                 if (enum_info == null) {
@@ -530,10 +512,6 @@ func be_emit_type_definitions(self: Backend*) {
                 }
                 self.current_module = module_name;
                 cem_emit_enum_info(self.emitter, enum_info as EnumInfo*);
-                with (let emitted_ty2 = type_new_enum(module_name, type_name) => type_free(emitted_ty2)) {
-                    cem_emit_optional_wrapper_for_defined_type(self.emitter, emitted_ty2);
-                    cem_emit_array_wrappers_for_defined_type(self.emitter, emitted_ty2);
-                }
             }
         }
     }
@@ -577,9 +555,7 @@ func be_prepare_variadic_pack_wrappers(self: Backend*) {
                 }
                 let slice_ty = ptr_vec_get(params, fixed_count) as Type*;
                 with (let pack_ty = type_new_array(type_clone(slice_ty.inner as Type*), variadic_count) => type_free(pack_ty)) {
-                    cem_collect_array_wrappers_from_type(self.emitter, pack_ty);
-                    cem_collect_opt_wrappers_from_type(self.emitter, pack_ty);
-                    cem_collect_func_ptrs_from_type(self.emitter, pack_ty);
+                    cem_collect_wrappers_from_type(self.emitter, pack_ty);
                 }
             }
         }

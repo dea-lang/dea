@@ -765,7 +765,8 @@ func test_backend_generate_module_hides_imported_opaque_layouts() {
         assert(contains_s(consumer, "struct __deaM4demo10opaque_depS5Inner inner;"),
             "consumer transparent layout should retain its nested value field");
         assert(contains_s(consumer,
-            "typedef struct { dea_bool has_value; struct __deaM4demo10opaque_depS6Public value; } dea_opt_s___deaM4demo10opaque_depS6Public;"),
+            "typedef struct dea_opt_s___deaM4demo10opaque_depS6Public " +
+                "{ dea_bool has_value; struct __deaM4demo10opaque_depS6Public value; } dea_opt_s___deaM4demo10opaque_depS6Public;"),
             "consumer output should emit wrappers required by a selected transparent type");
         assert(contains_s(consumer,
             "struct __deaM4demo10opaque_depS6Handle* __deaM4demo10opaque_depN11make_handleF1iPM4demo10opaque_depS6Handle(dea_int value);"),
@@ -779,7 +780,8 @@ func test_backend_generate_module_hides_imported_opaque_layouts() {
         assert(contains_s(provider, "struct __deaM4demo10opaque_depS7Private {"),
             "provider output should retain its owned private layout");
         assert(contains_s(provider,
-            "typedef struct { dea_bool has_value; struct __deaM4demo10opaque_depS6Handle value; } dea_opt_s___deaM4demo10opaque_depS6Handle;"),
+            "typedef struct dea_opt_s___deaM4demo10opaque_depS6Handle " +
+                "{ dea_bool has_value; struct __deaM4demo10opaque_depS6Handle value; } dea_opt_s___deaM4demo10opaque_depS6Handle;"),
             "provider output should retain wrappers required by its owned storage");
 
         analysis_result_free(result);
@@ -813,7 +815,8 @@ func test_backend_generate_module_collects_imported_alias_intrinsic_wrappers() {
 
         let generated = backend_generate_module(result, "demo.alias_main", opts, cfg);
         assert(contains_s(generated,
-            "typedef struct { dea_bool has_value; struct __deaM4demo9alias_depS6Public value; } dea_opt_s___deaM4demo9alias_depS6Public;"),
+            "typedef struct dea_opt_s___deaM4demo9alias_depS6Public " +
+                "{ dea_bool has_value; struct __deaM4demo9alias_depS6Public value; } dea_opt_s___deaM4demo9alias_depS6Public;"),
             "intrinsic-only imported alias should retain its optional wrapper typedef");
         assert(contains_s(generated, "sizeof(dea_opt_s___deaM4demo9alias_depS6Public)"),
             "sizeof should use the imported alias wrapper spelling");
@@ -2164,7 +2167,8 @@ func test_backend_generate_array_field_type_order() {
         sv_push(box_deps, "typedef struct __deaA2_A3_i {");
         sv_push(box_deps, "typedef struct __deaA2_M5orderS4Leaf {");
         sv_push(box_deps, "typedef struct __deaA2_QM5orderS4Leaf {");
-        sv_push(box_deps, "typedef struct { dea_bool has_value; __deaA2_M5orderS4Leaf value; } dea_opt_a2_s___deaM5orderS4Leaf;");
+        sv_push(box_deps, "typedef struct dea_opt_a2_s___deaM5orderS4Leaf " +
+                "{ dea_bool has_value; __deaA2_M5orderS4Leaf value; } dea_opt_a2_s___deaM5orderS4Leaf;");
         sv_push(box_deps, "typedef struct __deaA2_PM5orderS4Leaf {");
         sv_push(box_deps, "typedef struct __deaA2_i {");
         for (let i = 0; i < sv_size(box_deps); i = i + 1) {
@@ -2177,7 +2181,8 @@ func test_backend_generate_array_field_type_order() {
         }
 
         let nullable_leaf_pos = find_s(generated,
-            "typedef struct { dea_bool has_value; struct __deaM5orderS4Leaf value; } dea_opt_s___deaM5orderS4Leaf;");
+            "typedef struct dea_opt_s___deaM5orderS4Leaf " +
+                "{ dea_bool has_value; struct __deaM5orderS4Leaf value; } dea_opt_s___deaM5orderS4Leaf;");
         assert(nullable_leaf_pos > leaf_pos &&
             nullable_leaf_pos < find_s(generated, "typedef struct __deaA2_QM5orderS4Leaf {"),
             "arrays of nullable nominal values require the optional element wrapper first");
@@ -2197,6 +2202,58 @@ func test_backend_generate_array_field_type_order() {
         assert(generated == bt_generate_entry(result, opts, cfg),
             "array dependency emission must remain deterministic across repeated generation");
 
+        analysis_result_free(result);
+    }
+}
+
+/**
+ * Check imported callbacks, local enum payloads, body-only descriptors and
+ * the two declaration steps for a recursive pointer to an array.
+ */
+func test_backend_composite_declaration_order() {
+    with (let filenames = sv_create(2) => sv_free(filenames),
+          let sources = sv_create(2) => sv_free(sources),
+          let cfg = log_config_create(LL_ERROR, false) => drop cfg,
+          let opts = cg_options_create() => cg_options_free(opts)) {
+        opts.emit_line_directives = false;
+        sv_push(filenames, "api.l1");
+        sv_push(sources, "module api; export Callback, Consume, invoke;\n" +
+            "type Consume = func(int[]) -> int;\n" +
+            "struct Callback { consume: Consume; }\n" +
+            "func invoke(cb: Callback, values: int[]) -> int { return cb.consume(values); }\n");
+        sv_push(filenames, "client.l1");
+        sv_push(sources, "module client; import api;\n" +
+            "struct Node { next: Node[1]*; }\n" +
+            "enum Task { Run(consume: Consume); }\n" +
+            "func first(values: int[]) -> int { return values[0]; }\n" +
+            "func main() -> int {\n" +
+            "    let source: int[1] = [42];\n" +
+            "    let rows: int[][2] = [source, source];\n" +
+            "    return invoke(Callback(first), rows[0]) - 42;\n" +
+            "}\n");
+        let result = bt_analyze_sources("client", filenames, sources);
+        assert(!analysis_has_errors(result), "composite declaration fixture should analyze");
+        let generated = bt_generate_entry(result, opts, cfg);
+        let descriptor = "typedef struct __deaWi {";
+        let callable = "typedef dea_int (*dea_func_int_sl_int)(__deaWi);";
+        let rows = "typedef struct __deaA2_Wi { __deaWi data[2]; } __deaA2_Wi;";
+        let descriptor_pos = find_s(generated, descriptor);
+        let callable_pos = find_s(generated, callable);
+        assert(descriptor_pos >= 0 && descriptor_pos < callable_pos &&
+            callable_pos < find_s(generated, "struct __deaM3apiS8Callback {") &&
+            callable_pos < find_s(generated, "struct __deaM6clientE4Task {"),
+            "the slice and callable must precede both the imported field and local enum payload");
+        assert(descriptor_pos < find_s(generated, rows) && bt_count_substring(generated, descriptor) == 1 &&
+            bt_count_substring(generated, callable) == 1 && bt_count_substring(generated, rows) == 1,
+            "body-only arrays must reuse the descriptor shared by both callback declarations");
+
+        let forward = "typedef struct __deaA1_M6clientS4Node __deaA1_M6clientS4Node;";
+        let layout = "struct __deaA1_M6clientS4Node { struct __deaM6clientS4Node data[1]; };";
+        let node_pos = find_s(generated, "struct __deaM6clientS4Node {");
+        assert(bt_count_substring(generated, forward) == 1 && bt_count_substring(generated, layout) == 1 &&
+            find_s(generated, forward) < node_pos && node_pos < find_s(generated, layout),
+            "the recursive array needs a name before Node and a complete element after Node");
+        assert(generated == bt_generate_entry(result, opts, cfg), "composite ordering must be deterministic");
         analysis_result_free(result);
     }
 }
@@ -2988,6 +3045,7 @@ func main() {
     test_backend_generate_deref_field_write_uses_write_mode();
     test_backend_generate_fixed_arrays();
     test_backend_generate_array_field_type_order();
+    test_backend_composite_declaration_order();
     test_backend_generate_slices();
     test_backend_generate_fixed_array_arc_shapes();
     test_backend_generate_string_equality_ops();

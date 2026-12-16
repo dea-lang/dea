@@ -7,6 +7,9 @@ module slice_trace_main;
 
 import std.string;
 
+type Measure = func(string[]) -> int;
+struct Reader { measure: Measure; }
+
 func first_len(s: string[]) -> int {
     return len_s(s[0]);
 }
@@ -22,7 +25,9 @@ func main() -> int {
     let part = slice(arr, 0, 1);
     let transient: string[] = make_strings();
     let transient_part = slice(make_strings(), 0, 1);
-    if (first_len(view) != 2) {
+    let reader = Reader(first_len);
+    let rows: string[][2] = [view, part];
+    if (reader.measure(rows[0]) != 2) {
         return 1;
     }
     if (len(part) != 1) {

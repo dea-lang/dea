@@ -22,316 +22,44 @@ import c_emitter.type_names;
 import c_emitter.types;
 
 /**
- * Record one optional-wrapper inner type if it was not already collected.
+ * Collect parameter and result dependencies without treating an ordinary
+ * function declaration as a use of its own function-pointer typedef.
  *
  * @param self Emitter to update.
- * @param inner Inner type to store.
+ * @param typ Function signature to inspect.
  */
-func cem_note_opt_wrapper(self: CEmitter*, inner: Type*) {
-    let name = cem_opt_wrapper_name_for_inner(inner);
-    if (spm_get(self.opt_wrappers, name) == null) {
-        spm_put(self.opt_wrappers, name, type_clone(inner) as void*);
+func cem_collect_signature_wrappers(self: CEmitter*, typ: Type*) {
+    let params = typ.params as VectorBase*;
+    for (let i = 0; i < vec_size(params); i = i + 1) {
+        cem_collect_wrappers_from_type(self, ptr_vec_get(params, i) as Type*);
     }
+    cem_collect_wrappers_from_type(self, typ.result as Type*);
 }
 
 /**
- * Record one function-pointer typedef if it was not already collected.
+ * Collect each synthesized C name and the types needed to define it.
  *
  * @param self Emitter to update.
- * @param typ Function pointer type to store.
+ * @param typ Borrowed semantic type to inspect.
  */
-func cem_note_func_ptr_typedef(self: CEmitter*, typ: Type*) {
-    let name = cem_func_ptr_name_for_type(typ);
-    if (spm_get(self.func_ptrs, name) == null) {
-        spm_put(self.func_ptrs, name, type_clone(typ) as void*);
-    }
-}
-
-/**
- * Recursively collect function-pointer typedefs reachable from one type.
- *
- * @param self Emitter to update.
- * @param t Type to scan.
- */
-func cem_collect_func_ptrs_from_type(self: CEmitter*, t: Type*) {
-    if (ord(t.kind) == ord(TY_ARRAY) || ord(t.kind) == ord(TY_SLICE)) {
-        cem_collect_func_ptrs_from_type(self, t.inner as Type*);
+func cem_collect_wrappers_from_type(self: CEmitter*, typ: Type*) {
+    if (ord(typ.kind) == ord(TY_POINTER) || cem_is_niche_nullable(typ)) {
+        cem_collect_wrappers_from_type(self, typ.inner as Type*);
         return;
     }
-    if (ord(t.kind) == ord(TY_NULLABLE) || ord(t.kind) == ord(TY_POINTER)) {
-        cem_collect_func_ptrs_from_type(self, t.inner as Type*);
+    if (ord(typ.kind) != ord(TY_ARRAY) && ord(typ.kind) != ord(TY_SLICE) &&
+        ord(typ.kind) != ord(TY_NULLABLE) && ord(typ.kind) != ord(TY_FUNC)) {
         return;
     }
-
-    if (ord(t.kind) == ord(TY_FUNC)) {
-        cem_note_func_ptr_typedef(self, t);
-        let params = t.params as VectorBase*;
-        for (let i = 0; i < vec_size(params); i = i + 1) {
-            cem_collect_func_ptrs_from_type(self, ptr_vec_get(params, i) as Type*);
-        }
-        cem_collect_func_ptrs_from_type(self, t.result as Type*);
-    }
-}
-
-/**
- * Record one array wrapper if it was not already collected.
- *
- * @param self Emitter to update.
- * @param typ Array type to store.
- */
-func cem_note_array_wrapper(self: CEmitter*, typ: Type*) {
-    let name = cem_array_wrapper_name_for_type(typ);
-    if (spm_get(self.array_wrappers, name) == null) {
-        spm_put(self.array_wrappers, name, type_clone(typ) as void*);
-    }
-}
-
-/**
- * Record one slice wrapper if it was not already collected.
- *
- * @param self Emitter to update.
- * @param typ Slice type to store.
- */
-func cem_note_slice_wrapper(self: CEmitter*, typ: Type*) {
-    let name = cem_slice_wrapper_name_for_type(typ);
-    if (spm_get(self.slice_wrappers, name) == null) {
-        spm_put(self.slice_wrappers, name, type_clone(typ) as void*);
-    }
-}
-
-/**
- * Recursively collect array wrappers reachable from one type.
- *
- * @param self Emitter to update.
- * @param t Type to scan.
- */
-func cem_collect_array_wrappers_from_type(self: CEmitter*, t: Type*) {
-    if (ord(t.kind) == ord(TY_ARRAY)) {
-        cem_note_array_wrapper(self, t);
-        cem_collect_array_wrappers_from_type(self, t.inner as Type*);
-        cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        cem_collect_func_ptrs_from_type(self, t.inner as Type*);
+    let name = cem_emit_type(typ);
+    if (spm_get(self.wrapper_types, name) != null) {
         return;
     }
-    if (ord(t.kind) == ord(TY_SLICE)) {
-        cem_note_slice_wrapper(self, t);
-        cem_collect_array_wrappers_from_type(self, t.inner as Type*);
-        cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        cem_collect_func_ptrs_from_type(self, t.inner as Type*);
-        return;
-    }
-    if (ord(t.kind) == ord(TY_NULLABLE) || ord(t.kind) == ord(TY_POINTER)) {
-        cem_collect_array_wrappers_from_type(self, t.inner as Type*);
-        return;
-    }
-    if (ord(t.kind) == ord(TY_FUNC)) {
-        let params = t.params as VectorBase*;
-        for (let i = 0; i < vec_size(params); i = i + 1) {
-            cem_collect_array_wrappers_from_type(self, ptr_vec_get(params, i) as Type*);
-        }
-        cem_collect_array_wrappers_from_type(self, t.result as Type*);
-    }
-}
-
-/**
- * Recursively collect optional-wrapper types reachable from one type.
- *
- * @param self Emitter to update.
- * @param t Type to scan.
- */
-func cem_collect_opt_wrappers_from_type(self: CEmitter*, t: Type*) {
-    if (ord(t.kind) == ord(TY_ARRAY) || ord(t.kind) == ord(TY_SLICE)) {
-        cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        return;
-    }
-    if (ord(t.kind) == ord(TY_NULLABLE)) {
-        if (!cem_is_niche_nullable(t)) {
-            cem_note_opt_wrapper(self, t.inner as Type*);
-            cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        } else {
-            cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        }
-        return;
-    }
-
-    if (ord(t.kind) == ord(TY_POINTER)) {
-        cem_collect_opt_wrappers_from_type(self, t.inner as Type*);
-        return;
-    }
-
-    if (ord(t.kind) == ord(TY_FUNC)) {
-        let params = t.params as VectorBase*;
-        for (let i = 0; i < vec_size(params); i = i + 1) {
-            cem_collect_opt_wrappers_from_type(self, ptr_vec_get(params, i) as Type*);
-        }
-        cem_collect_opt_wrappers_from_type(self, t.result as Type*);
-    }
-}
-
-/**
- * Return the non-array element type for an array chain.
- *
- * @param typ Array type.
- * @return Innermost element type.
- */
-func cem_array_base_element_type(typ: Type*) -> Type* {
-    let cur = typ;
-    while (ord(cur.kind) == ord(TY_ARRAY)) {
-        cur = cur.inner as Type*;
-    }
-    return cur;
-}
-
-/**
- * Emit one collected array-wrapper typedef.
- *
- * @param self Emitter to update.
- * @param name Wrapper name.
- * @param typ Array type.
- */
-func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
-    if (ss_has(self.array_emitted, name)) {
-        return;
-    }
-    if (ord(typ.kind) != ord(TY_ARRAY)) {
-        return;
-    }
-    cem_emit_type_typedef_deps(self, cem_array_base_element_type(typ));
-    let guard = cem_upper_ascii(name) + "_DEFINED";
-    with (let dims = sv_create(4) => sv_free(dims),
-          let sb = sb_create() => sb_free(sb)) {
-        let cur = typ;
-        while (ord(cur.kind) == ord(TY_ARRAY)) {
-            sv_push(dims, "[" + int_to_string(cur.array_len) + "]");
-            cur = cur.inner as Type*;
-        }
-        ccb_emit(self.out, "#ifndef " + guard);
-        ccb_emit(self.out, "#define " + guard);
-        sb_append(sb, "typedef struct ");
-        sb_append(sb, name);
-        sb_append(sb, " { ");
-        sb_append(sb, cem_emit_type(cur));
-        sb_append(sb, " data");
-        for (let i = 0; i < sv_size(dims); i = i + 1) {
-            sb_append(sb, sv_get(dims, i));
-        }
-        sb_append(sb, "; } ");
-        sb_append(sb, name);
-        sb_append(sb, ";");
-        ccb_emit(self.out, sb_to_string(sb));
-        ccb_emit(self.out, "#endif /* " + guard + " */");
-        ccb_emit(self.out, "");
-    }
-    ss_add(self.array_emitted, name);
-}
-
-/**
- * Emit every collected array-wrapper typedef.
- *
- * @param self Emitter to update.
- */
-func cem_emit_array_wrappers(self: CEmitter*) {
-    with (let names = spm_keys(self.array_wrappers) => sv_free(names)) {
-        sv_sort(names);
-        for (let i = 0; i < sv_size(names); i = i + 1) {
-            let name = sv_get(names, i);
-            cem_emit_array_wrapper(self, name, spm_get(self.array_wrappers, name) as Type*);
-        }
-    }
-}
-
-/**
- * Emit array-related typedefs required by one aggregate field's C spelling.
- *
- * The nominal dependency pass must already have defined value elements.
- * Pointer and nullable constructors preserve array typedef dependencies;
- * unrelated callable and slice declarations retain their existing ordering.
- *
- * @param self Emitter to update.
- * @param typ Resolved struct field or enum payload type.
- * @return `true` when an array wrapper occurs through these constructors.
- */
-func cem_emit_array_field_wrappers(self: CEmitter*, typ: Type*) -> bool {
-    if (ord(typ.kind) == ord(TY_ARRAY)) {
-        cem_emit_array_wrapper(self, cem_array_wrapper_name_for_type(typ), typ);
-        return true;
-    }
-    if (ord(typ.kind) == ord(TY_POINTER)) {
-        return cem_emit_array_field_wrappers(self, typ.inner as Type*);
-    }
-    if (ord(typ.kind) == ord(TY_NULLABLE)) {
-        let needs_array = cem_emit_array_field_wrappers(self, typ.inner as Type*);
-        if (needs_array && !cem_is_niche_nullable(typ)) {
-            cem_emit_optional_wrapper(self, cem_opt_wrapper_name_for_inner(typ.inner as Type*), typ.inner as Type*);
-        }
-        return needs_array;
-    }
-    return false;
-}
-
-/**
- * Emit one collected slice-descriptor typedef.
- *
- * @param self Emitter to update.
- * @param name Wrapper name.
- * @param typ Slice type.
- */
-func cem_emit_slice_wrapper(self: CEmitter*, name: string, typ: Type*) {
-    if (ss_has(self.slice_emitted, name)) {
-        return;
-    }
-    if (ord(typ.kind) != ord(TY_SLICE)) {
-        return;
-    }
-    let guard = cem_upper_ascii(name) + "_DEFINED";
-    with (let sb = sb_create() => sb_free(sb)) {
-        ccb_emit(self.out, "#ifndef " + guard);
-        ccb_emit(self.out, "#define " + guard);
-        sb_append(sb, "typedef struct ");
-        sb_append(sb, name);
-        sb_append(sb, " { dea_int len; ");
-        sb_append(sb, cem_emit_type(typ.inner as Type*));
-        sb_append(sb, " *data; } ");
-        sb_append(sb, name);
-        sb_append(sb, ";");
-        ccb_emit(self.out, sb_to_string(sb));
-        ccb_emit(self.out, "#endif /* " + guard + " */");
-        ccb_emit(self.out, "");
-    }
-    ss_add(self.slice_emitted, name);
-}
-
-/**
- * Emit every collected slice-descriptor typedef.
- *
- * @param self Emitter to update.
- */
-func cem_emit_slice_wrappers(self: CEmitter*) {
-    with (let names = spm_keys(self.slice_wrappers) => sv_free(names)) {
-        sv_sort(names);
-        for (let i = 0; i < sv_size(names); i = i + 1) {
-            let name = sv_get(names, i);
-            cem_emit_slice_wrapper(self, name, spm_get(self.slice_wrappers, name) as Type*);
-        }
-    }
-}
-
-/**
- * Emit collected array wrappers whose storage element is a just-defined value type.
- *
- * @param self Emitter to update.
- * @param inner Just-defined struct or enum type.
- */
-func cem_emit_array_wrappers_for_defined_type(self: CEmitter*, inner: Type*) {
-    with (let names = spm_keys(self.array_wrappers) => sv_free(names)) {
-        sv_sort(names);
-        for (let i = 0; i < sv_size(names); i = i + 1) {
-            let name = sv_get(names, i);
-            let wrapper_ty = spm_get(self.array_wrappers, name) as Type*;
-            if (type_equals(cem_array_base_element_type(wrapper_ty), inner)) {
-                cem_emit_array_wrapper(self, name, wrapper_ty);
-            }
-        }
+    spm_put(self.wrapper_types, name, type_clone(typ) as void*);
+    if (ord(typ.kind) == ord(TY_FUNC)) {
+        cem_collect_signature_wrappers(self, typ);
+    } else {
+        cem_collect_wrappers_from_type(self, typ.inner as Type*);
     }
 }
 
@@ -359,15 +87,13 @@ func cem_collect_wrappers_from_type_ref(self: CEmitter*, module_name: string, tr
               analysis.names as NameResolution*, analysis.driver_state, env as ModuleEnv*, tref as TypeRef*,
               analysis.diags, seen) => cem_type_free_opt(ty)) {
         if (ty != null) {
-            cem_collect_array_wrappers_from_type(self, ty as Type*);
-            cem_collect_opt_wrappers_from_type(self, ty as Type*);
-            cem_collect_func_ptrs_from_type(self, ty as Type*);
+            cem_collect_wrappers_from_type(self, ty as Type*);
         }
     }
 }
 
 /**
- * Scan parsed AST type references so annotation-only array types get wrappers.
+ * Scan parsed type references so annotation-only types get wrappers.
  *
  * @param self Emitter to update.
  */
@@ -432,113 +158,12 @@ func cem_collect_wrappers_from_ast_type_refs(self: CEmitter*) {
 }
 
 /**
- * Report whether the C spelling of one type can be emitted before value-type
- * definitions.
- *
- * @param inner Type to inspect.
- * @return `true` when all typedef dependencies are early-safe.
- */
-func cem_is_early_inner(inner: Type*) -> bool {
-    if (ord(inner.kind) == ord(TY_BUILTIN)) {
-        return true;
-    }
-    if (ord(inner.kind) == ord(TY_POINTER)) {
-        let pointee = inner.inner as Type*;
-        if (ord(pointee.kind) == ord(TY_STRUCT) || ord(pointee.kind) == ord(TY_ENUM)) {
-            return true;
-        }
-        return cem_is_early_inner(pointee);
-    }
-    if (ord(inner.kind) == ord(TY_FUNC)) {
-        return true;
-    }
-    if (ord(inner.kind) == ord(TY_NULLABLE)) {
-        return cem_is_early_inner(inner.inner as Type*);
-    }
-    if (ord(inner.kind) == ord(TY_ARRAY)) {
-        return false;
-    }
-    return false;
-}
-
-/**
- * Emit optional, array, and function-pointer typedef dependencies required by
- * the C spelling of one type.
- *
- * @param self Emitter to update.
- * @param typ Type whose C spelling will be referenced.
- */
-func cem_emit_type_typedef_deps(self: CEmitter*, typ: Type*) {
-    if (ord(typ.kind) == ord(TY_NULLABLE)) {
-        if (!cem_is_niche_nullable(typ)) {
-            cem_emit_optional_wrapper(self, cem_opt_wrapper_name_for_inner(typ.inner as Type*), typ.inner as Type*);
-        } else {
-            cem_emit_type_typedef_deps(self, typ.inner as Type*);
-        }
-        return;
-    }
-    if (ord(typ.kind) == ord(TY_POINTER)) {
-        cem_emit_type_typedef_deps(self, typ.inner as Type*);
-        return;
-    }
-    if (ord(typ.kind) == ord(TY_ARRAY)) {
-        let name = cem_array_wrapper_name_for_type(typ);
-        cem_emit_array_wrapper(self, name, typ);
-        return;
-    }
-    if (ord(typ.kind) == ord(TY_FUNC)) {
-        cem_emit_func_ptr_typedef(self, cem_func_ptr_name_for_type(typ));
-    }
-}
-
-/**
- * Emit one collected optional-wrapper typedef.
- *
- * @param self Emitter to update.
- * @param name Wrapper typedef name.
- * @param inner Inner wrapped type.
- */
-func cem_emit_optional_wrapper(self: CEmitter*, name: string, inner: Type*) {
-    if (ss_has(self.opt_emitted, name)) {
-        return;
-    }
-
-    cem_emit_type_typedef_deps(self, inner);
-    let guard = cem_upper_ascii(name) + "_DEFINED";
-    let c_inner = cem_emit_type(inner);
-    ccb_emit(self.out, "#ifndef " + guard);
-    ccb_emit(self.out, "#define " + guard);
-    ccb_emit(self.out, "typedef struct { dea_bool has_value; " + c_inner + " value; } " + name + ";");
-    ccb_emit(self.out, "#endif /* " + guard + " */");
-    ccb_emit(self.out, "");
-    ss_add(self.opt_emitted, name);
-}
-
-/**
- * Emit the collected optional wrapper for a just-defined user type.
- *
- * @param self Emitter to update.
- * @param inner Just-defined struct or enum type.
- */
-func cem_emit_optional_wrapper_for_defined_type(self: CEmitter*, inner: Type*) {
-    let name = cem_opt_wrapper_name_for_inner(inner);
-    let stored = spm_get(self.opt_wrappers, name);
-    if (stored == null) {
-        return;
-    }
-    cem_emit_optional_wrapper(self, name, stored as Type*);
-}
-
-/**
- * Scan analysis metadata and collect every needed optional wrapper.
+ * Collect the synthesized types needed by this translation unit.
  *
  * @param self Emitter to update.
  */
-func cem_prepare_optional_wrappers(self: CEmitter*) {
-    cem_reset_optional_wrappers(self);
-    cem_reset_func_ptr_typedefs(self);
-    cem_reset_array_wrappers(self);
-    cem_reset_slice_wrappers(self);
+func cem_prepare_wrappers(self: CEmitter*) {
+    cem_reset_wrappers(self);
     let analysis = cem_analysis(self);
     if (analysis.signatures == null) {
         return;
@@ -553,13 +178,7 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
                 continue;
             }
             let func_type = spm_slot_value(tables.func_types, i) as Type*;
-            cem_collect_array_wrappers_from_type(self, func_type);
-            cem_collect_opt_wrappers_from_type(self, func_type);
-            let params = func_type.params as VectorBase*;
-            for (let j = 0; j < vec_size(params); j = j + 1) {
-                cem_collect_func_ptrs_from_type(self, ptr_vec_get(params, j) as Type*);
-            }
-            cem_collect_func_ptrs_from_type(self, func_type.result as Type*);
+            cem_collect_signature_wrappers(self, func_type);
         }
     }
 
@@ -569,9 +188,7 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
                 continue;
             }
             let let_type = spm_slot_value(tables.let_types, let_i) as Type*;
-            cem_collect_array_wrappers_from_type(self, let_type);
-            cem_collect_opt_wrappers_from_type(self, let_type);
-            cem_collect_func_ptrs_from_type(self, let_type);
+            cem_collect_wrappers_from_type(self, let_type);
         }
     }
 
@@ -586,9 +203,7 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
         }
         for (let j = 0; j < vec_size(info.fields); j = j + 1) {
             let field_info = ptr_vec_get(info.fields, j) as StructFieldInfo*;
-            cem_collect_array_wrappers_from_type(self, field_info.field_type);
-            cem_collect_opt_wrappers_from_type(self, field_info.field_type);
-            cem_collect_func_ptrs_from_type(self, field_info.field_type);
+            cem_collect_wrappers_from_type(self, field_info.field_type);
         }
     }
 
@@ -605,9 +220,7 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
             let variant_info = ptr_vec_get(enum_info.variants, j) as EnumVariantInfo*;
             for (let k = 0; k < vec_size(variant_info.field_types); k = k + 1) {
                 let variant_field_ty = ptr_vec_get(variant_info.field_types, k) as Type*;
-                cem_collect_array_wrappers_from_type(self, variant_field_ty);
-                cem_collect_opt_wrappers_from_type(self, variant_field_ty);
-                cem_collect_func_ptrs_from_type(self, variant_field_ty);
+                cem_collect_wrappers_from_type(self, variant_field_ty);
             }
         }
     }
@@ -618,9 +231,7 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
                 continue;
             }
             let expr_ty = spm_slot_value(analysis.expr_types, expr_type_i) as Type*;
-            cem_collect_array_wrappers_from_type(self, expr_ty);
-            cem_collect_opt_wrappers_from_type(self, expr_ty);
-            cem_collect_func_ptrs_from_type(self, expr_ty);
+            cem_collect_wrappers_from_type(self, expr_ty);
         }
     }
 
@@ -631,72 +242,86 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
                 continue;
             }
             let intrinsic_ty = spm_slot_value(analysis.intrinsic_targets, intrinsic_i) as Type*;
-            cem_collect_array_wrappers_from_type(self, intrinsic_ty);
-            cem_collect_opt_wrappers_from_type(self, intrinsic_ty);
-            cem_collect_func_ptrs_from_type(self, intrinsic_ty);
+            cem_collect_wrappers_from_type(self, intrinsic_ty);
         }
     }
 }
 
 /**
- * Emit collected optional-wrapper typedefs for one phase.
+ * Find the nominal layout embedded by value in a storage type.
+ * Pointer, slice and callable representations do not embed their referents.
+ *
+ * @param typ Field, payload or wrapper type to inspect.
+ * @return Borrowed nominal type, or null when no nominal layout is required.
+ */
+func cem_storage_nominal(typ: Type*) -> Type*? {
+    let cur = typ;
+    while (ord(cur.kind) == ord(TY_ARRAY) || ord(cur.kind) == ord(TY_NULLABLE)) {
+        cur = cur.inner as Type*;
+    }
+    if (ord(cur.kind) == ord(TY_STRUCT) || ord(cur.kind) == ord(TY_ENUM)) {
+        return cur;
+    }
+    return null;
+}
+
+/**
+ * Emit a guarded struct, completing a prior typedef without redeclaring it.
  *
  * @param self Emitter to update.
- * @param early `true` for builtin-only wrappers, `false` for user-defined wrappers.
+ * @param name Wrapper typedef name.
+ * @param tagged Whether the wrapper has a C tag in every translation unit.
+ * @param fields Complete field declarations.
  */
-func cem_emit_optional_wrappers(self: CEmitter*, early: bool) {
-    with (let names = spm_keys(self.opt_wrappers) => sv_free(names)) {
-        sv_sort(names);
-        for (let i = 0; i < sv_size(names); i = i + 1) {
-            let name = sv_get(names, i);
-            let inner = spm_get(self.opt_wrappers, name) as Type*;
-            if (cem_is_early_inner(inner) != early) {
-                continue;
-            }
-            cem_emit_optional_wrapper(self, name, inner);
+func cem_emit_wrapper_struct(self: CEmitter*, name: string, tagged: bool, fields: string) {
+    let guard = cem_upper_ascii(name) + "_DEFINED";
+    ccb_emit(self.out, "#ifndef " + guard);
+    ccb_emit(self.out, "#define " + guard);
+    if (ss_remove(self.wrapper_forwards, name)) {
+        ccb_emit(self.out, "struct " + name + " { " + fields + " };");
+    } else {
+        let tag = "";
+        if (tagged) {
+            tag = " " + name;
         }
+        ccb_emit(self.out, "typedef struct" + tag + " { " + fields + " } " + name + ";");
+    }
+    ccb_emit(self.out, "#endif /* " + guard + " */");
+    ccb_emit(self.out, "");
+}
+
+/**
+ * Define an array after its stored element, flattening adjacent dimensions.
+ *
+ * @param self Emitter to update.
+ * @param name Wrapper typedef name.
+ * @param typ Fixed-size array type.
+ */
+func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
+    with (let dims = sb_create() => sb_free(dims)) {
+        let cur = typ;
+        while (ord(cur.kind) == ord(TY_ARRAY)) {
+            sb_append(dims, "[" + int_to_string(cur.array_len) + "]");
+            cur = cur.inner as Type*;
+        }
+        cem_emit_type_dependency(self, cur, true);
+        cem_emit_wrapper_struct(self, name, true, cem_emit_type(cur) + " data" + sb_to_string(dims) + ";");
     }
 }
 
 /**
- * Emit dependencies for one function-pointer typedef type.
+ * Emit a function-pointer typedef after declaring all signature types.
  *
  * @param self Emitter to update.
- * @param typ Function pointer type to inspect.
+ * @param name Typedef name.
+ * @param typ Function pointer type.
  */
-func cem_emit_func_ptr_type_deps(self: CEmitter*, typ: Type*) {
-    if (ord(typ.kind) == ord(TY_NULLABLE) || ord(typ.kind) == ord(TY_POINTER)) {
-        cem_emit_func_ptr_type_deps(self, typ.inner as Type*);
-        return;
-    }
-    if (ord(typ.kind) != ord(TY_FUNC)) {
-        return;
-    }
-    let name = cem_func_ptr_name_for_type(typ);
-    cem_emit_func_ptr_typedef(self, name);
-}
-
-/**
- * Emit one collected function-pointer typedef after its function-type dependencies.
- *
- * @param self Emitter to update.
- * @param name Collected typedef name.
- */
-func cem_emit_func_ptr_typedef(self: CEmitter*, name: string) {
-    if (ss_has(self.func_ptr_emitted, name)) {
-        return;
-    }
-    let typ_ptr = spm_get(self.func_ptrs, name);
-    if (typ_ptr == null) {
-        return;
-    }
-    let typ = typ_ptr as Type*;
+func cem_emit_func_ptr_typedef(self: CEmitter*, name: string, typ: Type*) {
     let params = typ.params as VectorBase*;
     for (let i = 0; i < vec_size(params); i = i + 1) {
-        cem_emit_func_ptr_type_deps(self, ptr_vec_get(params, i) as Type*);
+        cem_emit_type_dependency(self, ptr_vec_get(params, i) as Type*, false);
     }
-    cem_emit_func_ptr_type_deps(self, typ.result as Type*);
-
+    cem_emit_type_dependency(self, typ.result as Type*, false);
     with (let sb = sb_create() => sb_free(sb)) {
         sb_append(sb, "typedef ");
         sb_append(sb, cem_emit_type(typ.result as Type*));
@@ -715,23 +340,78 @@ func cem_emit_func_ptr_typedef(self: CEmitter*, name: string) {
         }
         sb_append(sb, ");");
         ccb_emit(self.out, sb_to_string(sb));
-        ss_add(self.func_ptr_emitted, name);
     }
 }
 
 /**
- * Emit every collected function-pointer typedef.
+ * Make a type available before opening the declaration that uses it.
+ *
+ * The nominal ordering pass supplies complete by-value dependencies. Pointers,
+ * descriptor data and C prototypes can instead name an incomplete struct.
+ * Defer wrappers that would embed a nominal through such an edge until the
+ * next storage use or the final sorted traversal.
+ *
+ * @param self Emitter to update.
+ * @param typ Resolved type used by the enclosing declaration.
+ * @param by_value Whether this use needs the complete storage layout.
+ */
+func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
+    if (ord(typ.kind) == ord(TY_POINTER)) {
+        cem_emit_type_dependency(self, typ.inner as Type*, false);
+        return;
+    }
+    if (cem_is_niche_nullable(typ)) {
+        cem_emit_type_dependency(self, typ.inner as Type*, by_value);
+        return;
+    }
+    if (ord(typ.kind) != ord(TY_ARRAY) && ord(typ.kind) != ord(TY_SLICE) &&
+        ord(typ.kind) != ord(TY_NULLABLE) && ord(typ.kind) != ord(TY_FUNC)) {
+        return;
+    }
+    let name = cem_emit_type(typ);
+    if (ss_has(self.wrapper_emitted, name)) {
+        return;
+    }
+    if (!by_value && cem_storage_nominal(typ) != null) {
+        if (ss_add(self.wrapper_forwards, name)) {
+            ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
+            ccb_emit(self.out, "typedef struct " + name + " " + name + ";");
+            ccb_emit(self.out, "#endif");
+        }
+        return;
+    }
+    if (!ss_add(self.wrapper_visiting, name)) {
+        cem_ice("[ICE-1340] value-type cycle detected in type definitions");
+    }
+    if (ord(typ.kind) == ord(TY_FUNC)) {
+        cem_emit_func_ptr_typedef(self, name, typ);
+    } else if (ord(typ.kind) == ord(TY_ARRAY)) {
+        cem_emit_array_wrapper(self, name, typ);
+    } else if (ord(typ.kind) == ord(TY_SLICE)) {
+        let element = typ.inner as Type*;
+        cem_emit_type_dependency(self, element, false);
+        cem_emit_wrapper_struct(self, name, true, "dea_int len; " + cem_emit_type(element) + " *data;");
+    } else {
+        let inner = typ.inner as Type*;
+        cem_emit_type_dependency(self, inner, true);
+        cem_emit_wrapper_struct(self, name, cem_storage_nominal(inner) != null,
+            "dea_bool has_value; " + cem_emit_type(inner) + " value;");
+    }
+    ss_remove(self.wrapper_visiting, name);
+    ss_add(self.wrapper_emitted, name);
+}
+
+/**
+ * Complete remaining wrappers for signatures, aliases and body-only types.
  *
  * @param self Emitter to update.
  */
-func cem_emit_func_ptr_typedefs(self: CEmitter*) {
-    with (let names = spm_keys(self.func_ptrs) => sv_free(names)) {
+func cem_emit_wrappers(self: CEmitter*) {
+    with (let names = spm_keys(self.wrapper_types) => sv_free(names)) {
         sv_sort(names);
         for (let i = 0; i < sv_size(names); i = i + 1) {
-            cem_emit_func_ptr_typedef(self, sv_get(names, i));
-        }
-        if (sv_size(names) > 0) {
-            ccb_emit(self.out, "");
+            let typ = spm_get(self.wrapper_types, sv_get(names, i)) as Type*;
+            cem_emit_type_dependency(self, typ, true);
         }
     }
 }

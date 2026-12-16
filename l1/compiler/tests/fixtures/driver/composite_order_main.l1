@@ -1,0 +1,45 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module composite_order_main;
+
+struct Node {
+    next: Node[1]*;
+    previous: Node?*;
+    visit: Visitor;
+}
+
+type Visitor = func(Node[1], Node?) -> Node[2]?;
+type Read = func(int[][]) -> int[2]?;
+enum Action { Inspect(read: Read); }
+
+/**
+ * Return the first element of each borrowed row.
+ *
+ * @param rows Two nonempty rows.
+ * @return Both elements in an optional array.
+ */
+func read_rows(rows: int[][]) -> int[2]? {
+    let pair: int[2] = [rows[0][0], rows[1][0]];
+    return pair;
+}
+
+/**
+ * Exercise the callable payload with an array of slice descriptors.
+ *
+ * @return Zero for the expected pair of elements.
+ */
+func main() -> int {
+    let left: int[1] = [11];
+    let right: int[1] = [31];
+    let rows: int[][2] = [left, right];
+    let action = Inspect(read_rows);
+    match (action) {
+        Inspect(read) => {
+            let pair = read(rows) as int[2];
+            return pair[0] + pair[1] - 42;
+        }
+    }
+}

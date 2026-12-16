@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-15
+Version: 2026-12-16
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -500,10 +500,11 @@ file-watch design, and concurrency now belong to L2.
   integer values in generated C99, including padded decimal literals, octal literals and signed minima in initializers
   and `case` comparisons.
 
-## Active standalone plans
+- Bug Fix [l1/work/plans/bug-fixes/closed/2026-12-15-composite-type-declaration-ordering-noref.md][composite-order]
+  orders C declarations for callable fields, enum payloads, slices, arrays and optionals. Recursive pointers can name a
+  wrapper before its storage is complete. The original slice lifetime fixture now compiles and runs.
 
-- Bug Fix [2026-12-15-composite-type-declaration-ordering-noref][composite-order] covers C declaration order for nominal
-  types, callable typedefs, slice descriptors, arrays and optional wrappers.
+## Active standalone plans
 
 - Feature [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] is the
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
@@ -518,7 +519,6 @@ design investigation. `implemented` means implementation is present but the plan
 
 | Readiness | Plan                                                                                               | Remaining gate                                                  |
 | --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| ready     | [2026-12-15-composite-type-declaration-ordering-noref][composite-order]                            | Compile and run the existing slice lifetime fixture.            |
 | ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
 | ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
 
@@ -633,7 +633,7 @@ update to be promoted to an initiative or plan:
 [compile-foundation]: ../work/plans/features/closed/2026-04-24-separate-compilation-driver-surface-noref.md
 [compile-only]: ../work/plans/features/closed/2026-07-17-compile-only-artifact-production-noref.md
 [compiler-contracts]: ../work/plans/tools/closed/2026-10-25-compiler-function-contracts-noref.md
-[composite-order]: ../work/plans/bug-fixes/2026-12-15-composite-type-declaration-ordering-noref.md
+[composite-order]: ../work/plans/bug-fixes/closed/2026-12-15-composite-type-declaration-ordering-noref.md
 [const-declarations]: ../work/plans/features/closed/2026-04-18-l1-const-declarations-noref.md
 [const-scalar-casts]: ../work/plans/features/closed/2026-06-18-stage1-const-scalar-casts-noref.md
 [contextual-array-literals]: ../work/plans/bug-fixes/closed/2026-06-17-stage1-contextual-array-literals-noref.md

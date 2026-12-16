@@ -754,9 +754,9 @@ func test_emitter_forward_decls_follow_loaded_module_order() {
 }
 
 /**
- * Tests test_emitter_optional_wrappers_emit_early_then_late.
+ * Test deterministic optional wrapper order and idempotent emission.
  */
-func test_emitter_optional_wrappers_emit_early_then_late() {
+func test_emitter_optional_wrapper_order() {
     let result = cet_empty_analysis_result();
     result.signatures = sig_make_tables();
     let params = ptr_vec_create(3);
@@ -768,33 +768,35 @@ func test_emitter_optional_wrappers_emit_early_then_late() {
 
     let emitter = cem_create();
     cem_set_analysis(emitter, result);
-    cem_prepare_optional_wrappers(emitter);
-    cem_emit_optional_wrappers(emitter, true);
-    cem_emit_optional_wrappers(emitter, false);
+    cem_prepare_wrappers(emitter);
+    cem_emit_wrappers(emitter);
 
     with (let expected = sb_create() => sb_free(expected)) {
+        sb_append(expected, "#ifndef DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
+        sb_append(expected, "#define DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
+        sb_append(expected,
+            "typedef struct dea_opt_e___deaM4demo4mainE5Color " +
+                "{ dea_bool has_value; struct __deaM4demo4mainE5Color value; } dea_opt_e___deaM4demo4mainE5Color;\n");
+        sb_append(expected, "#endif /* DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED */\n");
+        sb_append(expected, "\n");
         sb_append(expected, "#ifndef DEA_OPT_INT_DEFINED\n");
         sb_append(expected, "#define DEA_OPT_INT_DEFINED\n");
         sb_append(expected, "typedef struct { dea_bool has_value; dea_int value; } dea_opt_int;\n");
         sb_append(expected, "#endif /* DEA_OPT_INT_DEFINED */\n");
+        sb_append(expected, "\n");
+        sb_append(expected, "#ifndef DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
+        sb_append(expected, "#define DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
+        sb_append(expected,
+            "typedef struct dea_opt_s___deaM4demo4mainS5Point " +
+                "{ dea_bool has_value; struct __deaM4demo4mainS5Point value; } dea_opt_s___deaM4demo4mainS5Point;\n");
+        sb_append(expected, "#endif /* DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED */\n");
         sb_append(expected, "\n");
         sb_append(expected, "#ifndef DEA_OPT_SHORT_DEFINED\n");
         sb_append(expected, "#define DEA_OPT_SHORT_DEFINED\n");
         sb_append(expected, "typedef struct { dea_bool has_value; dea_short value; } dea_opt_short;\n");
         sb_append(expected, "#endif /* DEA_OPT_SHORT_DEFINED */\n");
         sb_append(expected, "\n");
-        sb_append(expected, "#ifndef DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
-        sb_append(expected, "#define DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
-        sb_append(expected,
-            "typedef struct { dea_bool has_value; struct __deaM4demo4mainE5Color value; } dea_opt_e___deaM4demo4mainE5Color;\n");
-        sb_append(expected, "#endif /* DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED */\n");
-        sb_append(expected, "\n");
-        sb_append(expected, "#ifndef DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
-        sb_append(expected, "#define DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
-        sb_append(expected,
-            "typedef struct { dea_bool has_value; struct __deaM4demo4mainS5Point value; } dea_opt_s___deaM4demo4mainS5Point;\n");
-        sb_append(expected, "#endif /* DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED */\n");
-        sb_append(expected, "\n");
+        cem_emit_wrappers(emitter);
         assert(cem_get_output(emitter) == sb_to_string(expected), "optional wrapper emission mismatch");
     }
 
@@ -831,9 +833,8 @@ func test_emitter_nested_nullable_pointer_representations() {
 
     let emitter = cem_create();
     cem_set_analysis(emitter, result);
-    cem_prepare_optional_wrappers(emitter);
-    cem_emit_optional_wrappers(emitter, true);
-    cem_emit_optional_wrappers(emitter, false);
+    cem_prepare_wrappers(emitter);
+    cem_emit_wrappers(emitter);
 
     let output = cem_get_output(emitter);
     assert(contains_s(output, "typedef struct { dea_bool has_value; dea_int value; } dea_opt_int;"),
@@ -901,8 +902,8 @@ func test_emitter_slice_wrapper_spec_names() {
 func test_emitter_slice_descriptor_emission() {
     let emitter = cem_create();
     let int_slice = type_new_slice(type_builtin_int());
-    cem_note_slice_wrapper(emitter, int_slice);
-    cem_emit_slice_wrappers(emitter);
+    cem_collect_wrappers_from_type(emitter, int_slice);
+    cem_emit_wrappers(emitter);
     let output = cem_get_output(emitter);
     assert(contains_s(output, "typedef struct __deaWi { dea_int len; dea_int *data; } __deaWi;"),
         "expected int[] slice descriptor typedef");
@@ -1121,7 +1122,7 @@ func main() {
     test_emitter_runtime_call_contracts();
     test_emitter_cleanup_and_switch_helpers();
     test_emitter_forward_decls_follow_loaded_module_order();
-    test_emitter_optional_wrappers_emit_early_then_late();
+    test_emitter_optional_wrapper_order();
     test_emitter_nested_nullable_pointer_representations();
     test_emitter_array_wrapper_spec_names();
     test_emitter_slice_wrapper_spec_names();
