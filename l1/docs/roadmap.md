@@ -477,20 +477,19 @@ file-watch design, and concurrency now belong to L2.
 - Bug Fix [l1/work/plans/bug-fixes/closed/2026-11-21-drop-optional-payload-cleanup-noref.md][optional-drop] releases
   owned payloads before freeing allocated optional slots.
 
-- Shared bug fix #7,
-  [work/plans/bug-fixes/closed/2026-11-26-shared-compound-dereference-grouping-noref.md][deref-grouping], groups
-  compound pointer operands before dereferencing them in L0 Stage 1, L0 Stage 2 and L1.
+- Shared bug fix [work/plans/bug-fixes/closed/2026-11-26-shared-compound-dereference-grouping-noref.md][deref-grouping]
+  groups compound pointer operands before dereferencing them in L0 Stage 1, L0 Stage 2 and L1.
 
-- Shared bug fixes #9 and #10,
-  [work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md][shared-fallbacks], implemented
-  position-independent wildcard fallbacks for enum `match` and scalar `case` in L0 and L1 and updated Tree-sitter.
+- Shared bug fix [work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md][shared-fallbacks]
+  implemented position-independent wildcard fallbacks for enum `match` and scalar `case` in L0 and L1 and updated
+  Tree-sitter.
   [l1/work/plans/bug-fixes/closed/2026-11-21-match-wildcard-dispatch-and-return-flow-noref.md][match-wildcard] records
   the L1 results.
 
 - Shared bug fix [work/plans/bug-fixes/closed/2026-11-26-shared-c-field-name-emission-noref.md][field-names] escapes C
   member names in struct fields, enum payloads and variant union members in both L0 stages and L1.
 
-- L0 completed bug fix #6 for qualified C type names,
+- L0 fixed qualified C type names in
   [l0/work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md][l0-type-names]. The separate Stage
   1 investigation confirmed that discarded string literals could cause C compiler diagnostics. Stage 1 now omits their
   text, as recorded in
@@ -506,6 +505,9 @@ file-watch design, and concurrency now belong to L2.
 
 ## Active standalone plans
 
+- Bug Fix [2026-12-16-interface-function-type-grouping-noref][interface-grouping] addresses incorrect grouping of
+  function types in `.l1m` files for arrays, pointers and slices of callbacks.
+
 - Feature [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] is the
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
   parity. It is meant to run after the main stdlib additions land and to be completed before declaring L1 stable;
@@ -519,6 +521,7 @@ design investigation. `implemented` means implementation is present but the plan
 
 | Readiness | Plan                                                                                               | Remaining gate                                                  |
 | --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| ready     | [2026-12-16-interface-function-type-grouping-noref][interface-grouping]                            | Verify callback type grouping through separate compilation.     |
 | ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
 | ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
 
@@ -662,6 +665,7 @@ update to be promoted to an initiative or plan:
 [iff-scope]: ../../l2/work/plans/features/2026-08-30-iff-scope-and-format-selection-noref.md
 [interface-emission]: ../work/plans/features/closed/2026-04-24-module-interface-emission-noref.md
 [interface-fingerprints]: ../work/plans/features/closed/2026-07-17-interface-fingerprint-canonicalization-and-verification-noref.md
+[interface-grouping]: ../work/plans/bug-fixes/2026-12-16-interface-function-type-grouping-noref.md
 [is-intrinsic]: ../work/plans/features/closed/2026-04-20-is-intrinsic-noref.md
 [l0-comment]: ../../l0/work/plans/bug-fixes/closed/2026-11-26-stage1-discarded-string-comment-investigation-noref.md
 [l0-type-names]: ../../l0/work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md
