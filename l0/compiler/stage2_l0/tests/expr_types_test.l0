@@ -150,8 +150,9 @@ func test_typing_binding_identity() {
     with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
         let ok_result = analysis_analyze_entry(sp, "typing_binding_identity_ok", cfg);
         assert(!analysis_has_errors(ok_result), "expected binding-identity regressions to type-check");
-        assert(count_diag_code(ok_result, "TYP-0021") == 4,
-            "expected only the four intentional shadowing warnings");
+        assert(count_diag_code(ok_result, "TYP-0021") == 5,
+            "expected four local declarations and one pattern binding to shadow outer locals");
+        assert(has_diag_start(ok_result, "TYP-0021", 79, 17), "expected shadow warning at the nested match arm");
         assert(!has_diag_code(ok_result, "TYP-0156"),
             "cleanup-local shadow must not inherit the header guard");
         assert_pattern_binding_type(ok_result, "cross_arm_identity", 0, "int");
@@ -180,13 +181,14 @@ func test_typing_err() {
         
         assert(has_diag_code(result, "TYP-0170"), "expected binary int operand mismatch error");
         assert(count_diag_code(result, "TYP-0310") == 1, "expected initializer mismatch error");
-        assert(has_diag_code(result, "TYP-0311"), "expected assignment-statement mismatch error");
+        assert(has_diag_start(result, "TYP-0310", 19, 18), "expected mismatch at the local initializer");
+        assert(has_diag_start(result, "TYP-0311", 27, 9), "expected mismatch at the assigned expression");
         assert(has_diag_code(result, "TYP-0159"), "expected unknown identifier error");
         assert(has_diag_code(result, "TYP-0221"), "expected missing struct field error");
         assert(!has_diag_code(result, "TYP-0340"), "did not expect legacy struct field code");
         assert(has_diag_code(result, "TYP-0191"), "expected struct constructor arity error");
         assert(!has_diag_code(result, "TYP-0330"), "did not expect legacy struct constructor arity code");
-        assert(has_diag_code(result, "TYP-0315"), "expected return type mismatch error");
+        assert(has_diag_start(result, "TYP-0315", 63, 12), "expected mismatch at the returned expression");
         assert(has_diag_code(result, "TYP-0070"), "expected if condition error");
         
         analysis_result_free(result);
@@ -203,7 +205,9 @@ func test_typing_toplet_initializer_err() {
         let result = analysis_analyze_entry(sp, "typing_toplet_initializer_err", cfg);
         assert(analysis_has_errors(result), "expected top-level initializer typing errors");
         assert(count_diag_code(result, "TYP-0050") == 1, "expected one top-level void annotation diagnostic");
-        assert(count_diag_code(result, "TYP-0310") == 1, "expected one top-level initializer mismatch");
+        assert(count_diag_code(result, "TYP-0310") == 2, "expected two top-level initializer mismatches");
+        assert(has_diag_start(result, "TYP-0310", 9, 1), "expected the independent initializer mismatch");
+        assert(has_diag_start(result, "TYP-0310", 13, 1), "expected a mismatch on the first duplicate binding");
         assert(count_diag_code(result, "TYP-0243") == 1, "expected one invalid top-level ord diagnostic");
         assert(count_diag_code(result, "TYP-0700") == 1, "expected one top-level byte literal range diagnostic");
         assert(count_diag_code(result, "SIG-0030") == 1, "expected one top-level inference diagnostic");
@@ -279,7 +283,9 @@ func test_typing_let_diag_tail_err() {
     with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
         let result = analysis_analyze_entry(sp, "typing_let_diag_tail_err", cfg);
         assert(analysis_has_errors(result), "expected typing errors for typing_let_diag_tail_err");
-        assert(has_diag_code(result, "TYP-0040"), "expected unresolved let-annotation error");
+        assert(has_diag_start(result, "TYP-0040", 12, 12), "expected unresolved let-annotation error");
+        assert(has_diag_start(result, "TYP-0279", 12, 12), "expected unknown type at the annotation");
+        assert(!has_diag_code(result, "SIG-0019"), "a local annotation is checked outside signatures");
         assert(has_diag_code(result, "TYP-0051"), "expected failed inferred-let initializer error");
         analysis_result_free(result);
     }
@@ -583,6 +589,7 @@ func test_typing_string_concat_err() {
         let result = analysis_analyze_entry(sp, "typing_string_concat_err", cfg);
         assert(analysis_has_errors(result), "expected typing errors for typing_string_concat_err");
         assert(count_diag_code(result, "TYP-0170") == 3, "expected three invalid string concat diagnostics");
+        assert(!has_diag_code(result, "TYP-0315"), "invalid operands must not cascade into return mismatches");
         analysis_result_free(result);
     }
     sp_free(sp);

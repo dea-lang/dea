@@ -98,28 +98,43 @@ func test_signature_tables_ok() {
 }
 
 /**
- * Tests test_alias_cycle_reports_error.
+ * Check each cyclic alias declaration once without adding use-site errors.
  */
 func test_alias_cycle_reports_error() {
     let sp = make_paths();
     with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
         let result = analysis_analyze_entry(sp, "alias_cycle_main", cfg);
         assert(analysis_has_errors(result), "expected alias cycle diagnostics");
-        assert(has_analysis_diag_code(result, "SIG-0020"), "expected SIG-0020 alias cycle diagnostic");
+        assert(analysis_diag_count(result) == 2, "expected only the two alias declaration errors");
+        for (let i = 0; i < 2; i = i + 1) {
+            let diag = analysis_diag_get(result, i);
+            assert(diag.code == "SIG-0020" && diag.line == 8 + i && diag.column == 1,
+                "expected one cycle error at each alias declaration");
+        }
         analysis_result_free(result);
+
+        let use = analysis_analyze_entry(sp, "alias_cycle_use_main", cfg);
+        assert(analysis_diag_count(use) == 3, "expected two cycle errors and one unresolved alias use");
+        let diag = analysis_diag_get(use, 2);
+        assert(diag.code == "TYP-0270" && diag.line == 11 && diag.column == 23 && diag.column_end == 24,
+            "expected the unresolved alias error at the cast target");
+        analysis_result_free(use);
     }
     sp_free(sp);
 }
 
 /**
- * Tests test_value_cycle_reports_error.
+ * Report a by-value cycle once at the first affected declaration.
  */
 func test_value_cycle_reports_error() {
     let sp = make_paths();
     with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
         let result = analysis_analyze_entry(sp, "value_cycle_main", cfg);
         assert(analysis_has_errors(result), "expected value-cycle diagnostics");
-        assert(has_analysis_diag_code(result, "SIG-0040"), "expected SIG-0040 value-cycle diagnostic");
+        assert(analysis_diag_count(result) == 1, "expected one value-cycle error");
+        let diag = analysis_diag_get(result, 0);
+        assert(diag.code == "SIG-0040" && diag.line == 11 && diag.column == 1,
+            "expected the value-cycle diagnostic at the first struct");
         analysis_result_free(result);
     }
     sp_free(sp);

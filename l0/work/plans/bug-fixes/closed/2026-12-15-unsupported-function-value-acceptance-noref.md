@@ -23,7 +23,7 @@
   - [l0/docs/reference/grammar.md](../../../../docs/reference/grammar.md)
   - [l0/docs/reference/c-backend-design.md](../../../../docs/reference/c-backend-design.md)
   - [l0/docs/specs/compiler/diagnostic-code-policy.md](../../../../docs/specs/compiler/diagnostic-code-policy.md)
-  - [l0/work/plans/bug-fixes/2026-12-15-stage-diagnostic-parity-gaps-noref.md](../2026-12-15-stage-diagnostic-parity-gaps-noref.md)
+  - [l0/work/plans/bug-fixes/closed/2026-12-15-stage-diagnostic-parity-gaps-noref.md](2026-12-15-stage-diagnostic-parity-gaps-noref.md)
 - Repro: Compare `--check` and `--gen` for `typing_local_call_err` under the two L0 compilers.
 
 ## Summary

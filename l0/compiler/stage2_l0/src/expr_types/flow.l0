@@ -15,7 +15,6 @@ import locals;
 import name_resolver;
 import signatures;
 import symbols;
-import type_resolve;
 import types;
 import expr_types.state;
 import expr_types.lookup;
@@ -222,25 +221,22 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             let rejected_before = self.rejected_function_uses;
             let declare_local = false;
             if (stmt.type_ref != null) {
-                with (let seen = ss_create() => ss_free(seen)) {
-                    let ann_ty = tr_resolve_type_ref(self.result.signatures as SignatureTables*,
-                        self.result.names as NameResolution*, self.current_env as ModuleEnv*,
-                        stmt.type_ref as TypeRef*, self.result.diags, seen);
-                    if (ann_ty != null) {
-                        if (type_is_builtin(ann_ty as Type*, "void")) {
-                            etc_diag_error(self, "TYP-0050", "variable cannot have type 'void'", unit.path, stmt.span);
-                        } else {
-                            declare_local = etc_check_initializer_expr(
-                                self, ann_ty as Type*, stmt.expr_a, stmt.name, unit.path, stmt.span);
-                        }
-                        type_free(ann_ty as Type*);
+                let ann_ty = etc_resolve_expr_type_ref(self, stmt.type_ref as TypeRef*);
+                if (ann_ty != null) {
+                    if (type_is_builtin(ann_ty as Type*, "void")) {
+                        etc_diag_error(self, "TYP-0050", "variable cannot have type 'void'", unit.path, stmt.span);
                     } else {
-                        etc_diag_type_ref_failure(self, stmt.type_ref as TypeRef*, "TYP-0279",
-                            (stmt.type_ref as TypeRef*).span);
-                        etc_diag_error(self, "TYP-0040",
-                            "cannot resolve type annotation for variable '" + stmt.name + "'",
-                            unit.path, (stmt.type_ref as TypeRef*).span);
+                        declare_local = etc_check_initializer_expr(
+                            self, ann_ty as Type*, stmt.expr_a, stmt.name, unit.path,
+                            expr_arena_get(unit.parse_result.expr_arena, stmt.expr_a).span);
                     }
+                    type_free(ann_ty as Type*);
+                } else {
+                    etc_diag_type_ref_failure(self, stmt.type_ref as TypeRef*, "TYP-0279",
+                        (stmt.type_ref as TypeRef*).span);
+                    etc_diag_error(self, "TYP-0040",
+                        "cannot resolve type annotation for variable '" + stmt.name + "'",
+                        unit.path, (stmt.type_ref as TypeRef*).span);
                 }
             } else {
                 let val_ty2 = etc_infer_expr(self, stmt.expr_a);
@@ -288,7 +284,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             let right_ty = etc_infer_expr(self, stmt.expr_b);
             if (left_ty != null && right_ty != null) {
                 if (!etc_can_assign(self, left_ty as Type*, right_ty as Type*)) {
-                    etc_diag_error(self, "TYP-0311", "assignment type mismatch", unit.path, stmt.span);
+                    etc_diag_error(self, "TYP-0311", "assignment type mismatch", unit.path,
+                        expr_arena_get(unit.parse_result.expr_arena, stmt.expr_b).span);
                 } else if (target_name != null) {
                     etc_alive_set(self, target_name as string, true);
                 }
@@ -526,7 +523,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         }
                         self.next_stmt_unreachable = false;
                         if (iset_has(validated_pattern_ids, arm.pattern)) {
-                            etc_bind_pattern_types(self, val_ty2 as Type*, arm.pattern);
+                            etc_bind_pattern_types(self, val_ty2 as Type*, arm);
                         }
                         let arm_flow = FLOW_FALLTHROUGH;
                         if (!arm.redundant_wildcard) {
@@ -769,7 +766,9 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     let ret_ty = etc_infer_expr(self, stmt.expr_a);
                     if (ret_ty != null) {
                         if (!etc_can_assign(self, expected, ret_ty as Type*)) {
-                            etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected) + ", got " + type_format(ret_ty as Type*), unit.path, stmt.span);
+                            etc_diag_error(self, "TYP-0315", "return type mismatch: expected " +
+                                type_format(expected) + ", got " + type_format(ret_ty as Type*), unit.path,
+                                expr_arena_get(unit.parse_result.expr_arena, stmt.expr_a).span);
                         }
                         type_free(ret_ty as Type*);
                     }

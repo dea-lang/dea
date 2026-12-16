@@ -7,7 +7,6 @@
 module expr_types.lookup;
 
 import std.hashmap;
-import std.hashset;
 import std.text;
 import std.vector;
 import util.intset;
@@ -78,51 +77,15 @@ func etc_nested_symbol_path_message(expr: ExprNode*) -> string {
 }
 
 /**
- * Check whether an outer declaration-tracking scope contains a name.
- *
- * The current innermost scope is skipped because duplicate checks inspect it
- * separately.
+ * Check the names visible before a local declaration or match arm introduces a binding.
  *
  * @param self Expression checker state.
- * @param name Local name to look up.
- * @return `true` when an outer scope already declares `name`.
+ * @param name Name being bound.
+ * @param span Declaration or arm span to highlight.
  */
-func etc_decl_outer_has(self: ExpressionTypeChecker*, name: string) -> bool {
-    if (self.decl_scopes == null) {
-        return false;
-    }
-    let scopes = self.decl_scopes as VectorBase*;
-    for (let i = vec_size(scopes) - 2; i >= 0; i = i - 1) {
-        if (sim_has(ptr_vec_get(scopes, i) as StringIntMap*, name)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * Validate a local declaration name before binding it in the current scope.
- *
- * Reports duplicate local errors and shadowing warnings for outer locals, enum
- * variants, and imported symbols.
- *
- * @param self Expression checker state.
- * @param name Local name being declared.
- * @param span Source span to report for diagnostics.
- * @param rejected Whether the initializer failed because of a function used as a value.
- */
-func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span, rejected: bool) {
-    let current = etc_decl_scope_current(self);
-    if (current == null) {
-        return;
-    }
+func etc_warn_local_shadowing(self: ExpressionTypeChecker*, name: string, span: Span) {
     let unit = self.current_unit as DriverUnit*;
-    if (sim_has(current as StringIntMap*, name)) {
-        etc_diag_error(self, "TYP-0020", "local variable '" + name + "' already declared in this scope",
-            unit.path, span);
-        return;
-    }
-    if (etc_decl_outer_has(self, name)) {
+    if (etc_lookup_visible_local_symbol(self, name) != null) {
         etc_diag_warn(self, "TYP-0021", "local variable '" + name + "' shadows an outer local",
             unit.path, span);
     }
@@ -147,6 +110,31 @@ func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, spa
             }
         }
     }
+}
+
+/**
+ * Validate a local declaration name before binding it in the current scope.
+ *
+ * Reports duplicate local errors and shadowing warnings for outer locals, enum
+ * variants, and imported symbols.
+ *
+ * @param self Expression checker state.
+ * @param name Local name being declared.
+ * @param span Source span to report for diagnostics.
+ * @param rejected Whether the initializer failed because of a function used as a value.
+ */
+func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span, rejected: bool) {
+    let current = etc_decl_scope_current(self);
+    if (current == null) {
+        return;
+    }
+    let unit = self.current_unit as DriverUnit*;
+    if (sim_has(current as StringIntMap*, name)) {
+        etc_diag_error(self, "TYP-0020", "local variable '" + name + "' already declared in this scope",
+            unit.path, span);
+        return;
+    }
+    etc_warn_local_shadowing(self, name, span);
     if (rejected) {
         sim_put(current as StringIntMap*, name, 0);
     } else {
@@ -227,23 +215,36 @@ func etc_lookup_visible_local_symbol(self: ExpressionTypeChecker*, name: string)
     return null;
 }
 
+/**
+ * Resolve an expression or local annotation using completed signatures without repeating signature diagnostics.
+ *
+ * @param self Expression checker state.
+ * @param tref Parsed reference to resolve.
+ * @return Owned type, or null for the caller to diagnose at the use site.
+ */
+func etc_resolve_expr_type_ref(self: ExpressionTypeChecker*, tref: TypeRef*) -> Type*? {
+    if (tref.name_qualifier != null) return null;
+    let base: Type*? = null;
+    if (tref.module_path == null) base = type_builtin_from_name(tref.name);
+    if (base == null) {
+        let sym = etc_lookup_symbol(self, tref.name, tref.module_path, null);
+        if (sym == null) return null;
+        base = etc_symbol_as_type(sym as Symbol*);
+    }
+    if (base == null) return null;
+    return tr_apply_suffix(base as Type*, tref, null, (self.current_unit as DriverUnit*).path);
+}
+
 /** Resolve the type represented by one exact local symbol. */
 func etc_local_symbol_type(self: ExpressionTypeChecker*, l: LocalSymbol*) -> Type*? {
     match (l.kind) {
         LK_PARAM => {
-            let p = l.decl_ptr as Param*;
-            with (let seen = ss_create() => ss_free(seen)) {
-                return tr_resolve_type_ref(self.result.signatures as SignatureTables*, self.result.names as NameResolution*,
-                    self.current_env as ModuleEnv*, p.type_ref, self.result.diags, seen);
-            }
+            return etc_resolve_expr_type_ref(self, (l.decl_ptr as Param*).type_ref);
         }
         LK_LOCAL => {
             let s = l.decl_ptr as StmtNode*;
             if (s.type_ref != null) {
-                with (let seen2 = ss_create() => ss_free(seen2)) {
-                    return tr_resolve_type_ref(self.result.signatures as SignatureTables*, self.result.names as NameResolution*,
-                        self.current_env as ModuleEnv*, s.type_ref as TypeRef*, self.result.diags, seen2);
-                }
+                return etc_resolve_expr_type_ref(self, s.type_ref as TypeRef*);
             }
             let key = etc_key(self.current_module, s.expr_a);
             let val_ty = spm_get(self.result.expr_types, key);
@@ -289,13 +290,12 @@ func etc_lookup_symbol(self: ExpressionTypeChecker*, name: string, module_path: 
 }
 
 /**
- * Resolve a visible symbol as a type usable by `sizeof`.
+ * Read a visible type symbol after signature resolution.
  *
- * @param self Expression checker state.
  * @param sym Symbol to interpret as a type.
  * @return Resolved type, or `null` when the symbol is not a type name.
  */
-func etc_symbol_as_type(self: ExpressionTypeChecker*, sym: Symbol*) -> Type*? {
+func etc_symbol_as_type(sym: Symbol*) -> Type*? {
     match (sym.kind) {
         SYM_STRUCT => { return type_new_struct(sym.module_name, sym.name); }
         SYM_ENUM => { return type_new_enum(sym.module_name, sym.name); }
@@ -303,10 +303,7 @@ func etc_symbol_as_type(self: ExpressionTypeChecker*, sym: Symbol*) -> Type*? {
             if (sym.resolved_type != null) {
                 return type_clone(sym.resolved_type as Type*);
             }
-            with (let seen = ss_create() => ss_free(seen)) {
-                return tr_resolve_alias(self.result.signatures as SignatureTables*, self.result.names as NameResolution*,
-                    self.current_env as ModuleEnv*, sym, self.result.diags, seen);
-            }
+            return null;
         }
         _ => { return null; }
     }
@@ -326,6 +323,12 @@ func etc_symbol_as_type(self: ExpressionTypeChecker*, sym: Symbol*) -> Type*? {
  */
 func etc_diag_type_ref_failure(self: ExpressionTypeChecker*, tref: TypeRef*, fallback_code: string, span: Span) {
     let unit = self.current_unit as DriverUnit*;
+    if (tref.name_qualifier != null) {
+        etc_diag_error(self, "TYP-0158", "nested symbol path '" + tr_type_ref_full_name(tref) +
+            "': paths must have the form 'module::symbol' (did you mean '" + tr_type_ref_simple_name(tref) + "'?)",
+            unit.path, span);
+        return;
+    }
     if (tref.is_nullable && tref.pointer_depth == 0 && tref.module_path == null && tref.name == "void") {
         etc_diag_error(self, "TYP-0278", "type 'void' cannot be nullable", unit.path, span);
         return;
@@ -375,7 +378,7 @@ func etc_try_resolve_type_name(self: ExpressionTypeChecker*, expr: ExprNode*) ->
         if (sym == null) {
             return null;
         }
-        return etc_symbol_as_type(self, sym as Symbol*);
+        return etc_symbol_as_type(sym as Symbol*);
     }
 
     let target_module = tr_module_from_path(expr.module_path as StringVector*);
@@ -399,5 +402,5 @@ func etc_try_resolve_type_name(self: ExpressionTypeChecker*, expr: ExprNode*) ->
     if (sym2 == null) {
         return null;
     }
-    return etc_symbol_as_type(self, sym2 as Symbol*);
+    return etc_symbol_as_type(sym2 as Symbol*);
 }

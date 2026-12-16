@@ -1,6 +1,6 @@
 # Diagnostic Code Policy
 
-Version: 2026-08-26
+Version: 2026-12-16
 
 Normative L0 Stage 1/Stage 2 supplement for compiler diagnostic-code assignment and reuse.
 
@@ -44,6 +44,15 @@ Non-equivalent examples:
 2. Stage 2 MUST NOT repurpose an existing Stage 1 code with a different meaning.
 3. Family parity alone is insufficient; `TYP-*` or `ICE-*` similarity does not satisfy this policy.
 4. If no Stage 1 equivalent exists, Stage 2 MAY introduce a new code, provided it is unused across the repository.
+
+## Checking semantic diagnostics
+
+`make test-stage2` runs
+[l0/compiler/stage2_l0/tests/diagnostic_inventory_parity_test.py](../../../compiler/stage2_l0/tests/diagnostic_inventory_parity_test.py)
+from `l0/`. It compares both compilers on each top-level typing and semantics fixture. The comparison preserves repeated
+reports and checks the exit status, severity, code, source file, starting line and column, and visible caret width. For
+a multiline span, the CLI shows only the first line. The separate trigger and message tests cover code presence and
+selected wording.
 
 ## ICE Rule
 

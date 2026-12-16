@@ -265,13 +265,6 @@ func tr_resolve_alias(tables: SignatureTables*, nr: NameResolution*, env: Module
             env.module_ptr.filename,
             sym.span
         );
-        tr_diag_error(
-            diags,
-            "TYP-0270",
-            "type alias '" + sym.name + "' does not have a resolved type",
-            env.module_ptr.filename,
-            sym.span
-        );
         return null;
     }
 
@@ -290,11 +283,11 @@ func tr_resolve_alias(tables: SignatureTables*, nr: NameResolution*, env: Module
  *
  * @param base Resolved base type.
  * @param tref Parsed type reference supplying suffixes.
- * @param diags Diagnostic collector.
+ * @param diags Signature diagnostics, or null when the expression checker diagnoses failures.
  * @param filename Source filename for diagnostics.
  * @return Suffixed type, or `null` if suffix validation fails.
  */
-func tr_apply_suffix(base: Type*, tref: TypeRef*, diags: DiagCollector*, filename: string) -> Type*? {
+func tr_apply_suffix(base: Type*, tref: TypeRef*, diags: DiagCollector*?, filename: string) -> Type*? {
     let current = base;
     for (let i = 0; i < tref.pointer_depth; i = i + 1) {
         current = type_new_pointer(current);
@@ -306,7 +299,9 @@ func tr_apply_suffix(base: Type*, tref: TypeRef*, diags: DiagCollector*, filenam
 
     if (ord(current.kind) == ord(TY_BUILTIN) && current.name == "void") {
         type_free(current);
-        tr_diag_error(diags, "SIG-0011", "type 'void' cannot be nullable", filename, tref.span);
+        if (diags != null) {
+            tr_diag_error(diags as DiagCollector*, "SIG-0011", "type 'void' cannot be nullable", filename, tref.span);
+        }
         return null;
     }
 

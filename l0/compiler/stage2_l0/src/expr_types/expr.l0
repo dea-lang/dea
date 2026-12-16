@@ -214,14 +214,24 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
         type_free(r_ty);
         return type_builtin_string();
     }
-    if (op == "+" || op == "-" || op == "*" || op == "/" || op == "%" ||
+    let ordered = op == "<" || op == "<=" || op == ">" || op == ">=";
+    if (ordered && etc_is_string(l_ty) && etc_is_string(r_ty)) {
+        type_free(l_ty);
+        type_free(r_ty);
+        return type_builtin_bool();
+    }
+    if (ordered || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" ||
         op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
         if (!etc_is_int(l_ty) || !etc_is_int(r_ty)) {
-            etc_diag_error(self, "TYP-0170", "binary '" + op + "' expects int, got " + type_format(l_ty),
-                (self.current_unit as DriverUnit*).path, expr.span);
+            etc_diag_error(self, "TYP-0170", "operator '" + op + "' expects operands of type 'int', got '" +
+                type_format(l_ty) + "' and '" + type_format(r_ty) + "'", (self.current_unit as DriverUnit*).path, expr.span);
+            type_free(l_ty);
+            type_free(r_ty);
+            return null;
         }
         type_free(l_ty);
         type_free(r_ty);
+        if (ordered) return type_builtin_bool();
         return type_builtin_int();
     } else if (op == "==" || op == "!=") {
         let is_null_check = false;
@@ -241,15 +251,6 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
             !etc_is_int(l_ty) && !etc_is_bool(l_ty) && !etc_is_string(l_ty)) {
             etc_diag_error(self, "TYP-0173",
                 "equality not supported for type '" + type_format(l_ty) + "'",
-                (self.current_unit as DriverUnit*).path, expr.span);
-        }
-        type_free(l_ty);
-        type_free(r_ty);
-        return type_builtin_bool();
-    } else if (op == "<" || op == "<=" || op == ">" || op == ">=") {
-        let string_cmp = etc_is_string(l_ty) && etc_is_string(r_ty);
-        if (!string_cmp && (!etc_is_int(l_ty) || !etc_is_int(r_ty))) {
-            etc_diag_error(self, "TYP-0170", "binary '" + op + "' expects int, got " + type_format(l_ty),
                 (self.current_unit as DriverUnit*).path, expr.span);
         }
         type_free(l_ty);
@@ -290,15 +291,20 @@ func etc_check_uncallable_args(self: ExpressionTypeChecker*, expr: ExprNode*) {
  * @param expr Call being checked.
  * @param index Zero-based argument index.
  * @param expected Borrowed parameter or field type.
- * @return True only for a type mismatch that needs a call-site diagnostic.
+ * @param code Diagnostic code for a rejected argument.
+ * @param message Mismatch description.
  */
-func etc_call_argument_rejected(self: ExpressionTypeChecker*, expr: ExprNode*, index: int, expected: Type*) -> bool {
+func etc_check_call_argument(self: ExpressionTypeChecker*, expr: ExprNode*, index: int, expected: Type*,
+                             code: string, message: string) {
     let arg_id = id_vec_get(expr.ids as VectorBase*, index);
     with (let actual = etc_infer_expr(self, arg_id) => etc_type_free_opt(actual)) {
-        if (actual == null) return false;
-        let check = etc_check_assign_expr(self, expected, actual as Type*, arg_id,
-            (self.current_unit as DriverUnit*).path, expr.span);
-        return ord(check) == ord(ASSIGN_REJECT);
+        if (actual == null) return;
+        let unit = self.current_unit as DriverUnit*;
+        let span = expr_arena_get(unit.parse_result.expr_arena, arg_id).span;
+        let check = etc_check_assign_expr(self, expected, actual as Type*, arg_id, unit.path, span);
+        if (ord(check) == ord(ASSIGN_REJECT)) {
+            etc_diag_error(self, code, message, unit.path, span);
+        }
     }
 }
 
@@ -362,15 +368,14 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             etc_diag_error(self, "TYP-0183", "function call argument count mismatch", unit.path, expr.span);
         }
         for (let i = 0; i < count && i < vec_size(params); i = i + 1) {
-            if (etc_call_argument_rejected(self, expr, i, *(vec_get(params, i) as Type**))) {
-                etc_diag_error(self, "TYP-0312", "function call argument type mismatch", unit.path, expr.span);
-            }
+            etc_check_call_argument(self, expr, i, *(vec_get(params, i) as Type**),
+                "TYP-0312", "function call argument type mismatch");
         }
         return type_clone(fn.result as Type*);
     }
 
     if (ord(sym.kind) == ord(SYM_STRUCT) || ord(sym.kind) == ord(SYM_TYPE_ALIAS)) {
-        let resolved = etc_symbol_as_type(self, sym);
+        let resolved = etc_symbol_as_type(sym);
         if (resolved != null && ord((resolved as Type*).kind) == ord(TY_STRUCT)) {
             let ty = resolved as Type*;
             let info = sig_lookup_struct_info(signatures, ty.module_name, ty.name);
@@ -381,9 +386,8 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             }
             for (let i = 0; i < count && i < vec_size(fields); i = i + 1) {
                 let field = ptr_vec_get(fields, i) as StructFieldInfo*;
-                if (etc_call_argument_rejected(self, expr, i, field.field_type)) {
-                    etc_diag_error(self, "TYP-0313", "struct constructor field type mismatch", unit.path, expr.span);
-                }
+                etc_check_call_argument(self, expr, i, field.field_type,
+                    "TYP-0313", "struct constructor field type mismatch");
             }
             return ty;
         }
@@ -401,9 +405,8 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             etc_diag_error(self, "TYP-0201", "enum variant constructor field count mismatch", unit.path, expr.span);
         }
         for (let i = 0; i < count && i < vec_size(payload); i = i + 1) {
-            if (etc_call_argument_rejected(self, expr, i, ptr_vec_get(payload, i) as Type*)) {
-                etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch", unit.path, expr.span);
-            }
+            etc_check_call_argument(self, expr, i, ptr_vec_get(payload, i) as Type*,
+                "TYP-0314", "enum variant constructor field type mismatch");
         }
         return ty;
     }
@@ -658,10 +661,8 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
         EX_CAST => {
             let src_ty = etc_infer_expr(self, expr.expr_a);
             if (src_ty != null && expr.type_ref != null) {
-                with (let seen = ss_create() => ss_free(seen)) {
-                    let target_ty = tr_resolve_type_ref(self.result.signatures as SignatureTables*,
-                        self.result.names as NameResolution*, self.current_env as ModuleEnv*,
-                        expr.type_ref as TypeRef*, self.result.diags, seen);
+                with (let target_ty = etc_resolve_expr_type_ref(self, expr.type_ref as TypeRef*)
+                      => etc_type_free_opt(target_ty)) {
                     if (target_ty != null) {
                         if (type_is_builtin(src_ty as Type*, "int") && type_is_builtin(target_ty as Type*, "byte")) {
                             let const_int = etc_cast_const_int(self, expr.expr_a);
@@ -701,7 +702,6 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                 "cannot cast from '" + type_format(src_ty as Type*) + "' to '" + type_format(target_ty as Type*) + "'",
                                 unit.path, expr.span);
                         }
-                        if (target_ty != null) type_free(target_ty as Type*);
                     } else {
                         etc_diag_type_ref_failure(self, expr.type_ref as TypeRef*, "TYP-0279",
                             (expr.type_ref as TypeRef*).span);
@@ -740,14 +740,15 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                     unit.path, expr.span);
                             }
                             for (let j = 0; j < arg_count; j = j + 1) {
-                                let arg_ty = etc_infer_expr(self, id_vec_get(expr.ids as VectorBase*, j));
+                                let arg_id = id_vec_get(expr.ids as VectorBase*, j);
+                                let arg_ty = etc_infer_expr(self, arg_id);
                                 if (arg_ty != null) {
                                     if (j < field_count) {
                                         let field_ty = ptr_vec_get(variant.field_types, j) as Type*;
                                         if (!etc_can_assign(self, field_ty, arg_ty as Type*)) {
                                             etc_diag_error(self, "TYP-0314",
                                                 "enum variant constructor field type mismatch",
-                                                unit.path, expr.span);
+                                                unit.path, expr_arena_get(unit.parse_result.expr_arena, arg_id).span);
                                         }
                                     }
                                     type_free(arg_ty as Type*);
@@ -758,10 +759,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     }
                     ty = type_new_pointer(type_new_enum(s.module_name, s.owner_name));
                 } else {
-                with (let seen2 = ss_create() => ss_free(seen2)) {
-                    let base_ty = tr_resolve_type_ref(self.result.signatures as SignatureTables*,
-                        self.result.names as NameResolution*, self.current_env as ModuleEnv*,
-                        target_ref, self.result.diags, seen2);
+                    let base_ty = etc_resolve_expr_type_ref(self, target_ref);
                     if (base_ty != null) {
                         let base = base_ty as Type*;
                         if (arg_count == 0 && ord(base.kind) != ord(TY_ENUM)) {
@@ -794,14 +792,15 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                         unit.path, expr.span);
                                 }
                                 for (let i = 0; i < arg_count; i = i + 1) {
-                                    let arg_ty = etc_infer_expr(self, id_vec_get(expr.ids as VectorBase*, i));
+                                    let arg_id = id_vec_get(expr.ids as VectorBase*, i);
+                                    let arg_ty = etc_infer_expr(self, arg_id);
                                     if (arg_ty != null) {
                                         if (i < field_count) {
                                             let field = ptr_vec_get(fields, i) as StructFieldInfo*;
                                             if (!etc_can_assign(self, field.field_type, arg_ty as Type*)) {
                                                 etc_diag_error(self, "TYP-0316",
                                                     "field '" + field.name + "' of struct initializer type mismatch",
-                                                    unit.path, expr.span);
+                                                    unit.path, expr_arena_get(unit.parse_result.expr_arena, arg_id).span);
                                             }
                                         }
                                         type_free(arg_ty as Type*);
@@ -835,7 +834,6 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     } else {
                         etc_diag_type_ref_failure(self, target_ref, "TYP-0280", target_ref.span);
                     }
-                }
                 }
             }
         }

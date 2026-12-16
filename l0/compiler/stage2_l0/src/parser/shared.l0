@@ -12,6 +12,7 @@ import std.text;
 import std.vector;
 import util.diag;
 import util.intset;
+import util.strings;
 
 import tokens;
 import ast;
@@ -795,11 +796,19 @@ func ps_span_start(self: ParserState*) -> Span {
  */
 func ps_extend_span(self: ParserState*, start: Span) -> Span {
     let here = ps_last(self);
+    // Match Stage 1 token text in code points. Parser errors still include literal delimiters.
+    let text = token_text_for_width(here);
+    let width = len_s(text);
+    if (tok_is_string(here)) {
+        for (let i = 0; i < len_s(text); i = i + 1) {
+            if (us_is_utf8_continuation(char_at_s(text, i))) width = width - 1;
+        }
+    }
     return Span(
         start.start_line,
         start.start_column,
         here.line,
-        here.column + token_width(here)
+        here.column + width
     );
 }
 

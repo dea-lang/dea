@@ -17,15 +17,17 @@ import symbols;
 import type_resolve;
 import types;
 import expr_types.state;
+import expr_types.lookup;
 
 /**
  * Bind enum payload types for variables introduced by a match pattern.
  *
  * @param self Expression checker state.
  * @param match_ty Type of the matched expression.
- * @param pattern_id Pattern whose variables should be bound.
+ * @param arm Validated arm whose pattern variables should be bound.
  */
-func etc_bind_pattern_types(self: ExpressionTypeChecker*, match_ty: Type*, pattern_id: PatternId) {
+func etc_bind_pattern_types(self: ExpressionTypeChecker*, match_ty: Type*, arm: MatchArm*) {
+    let pattern_id = arm.pattern;
     let unit = self.current_unit as DriverUnit*;
     let pattern = pattern_arena_get(unit.parse_result.pattern_arena, pattern_id);
     if (ord(pattern.kind) != ord(PT_VARIANT)) return;
@@ -43,6 +45,7 @@ func etc_bind_pattern_types(self: ExpressionTypeChecker*, match_ty: Type*, patte
                 let vars = pattern.vars as StringVector*;
                 for (let j = 0; j < sv_size(vars); j = j + 1) {
                     if (j < vec_size(v_info.field_types)) {
+                        etc_warn_local_shadowing(self, sv_get(vars, j), arm.span);
                         etc_set_pattern_var_type(self, pattern_id, j,
                             ptr_vec_get(v_info.field_types, j) as Type*);
                     }

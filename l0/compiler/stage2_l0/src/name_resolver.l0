@@ -467,7 +467,7 @@ func nr_open_imports_one(env: ModuleEnv*, imported_env: ModuleEnv*, diags: DiagC
                         "RES-0022",
                         "symbol '" + name + "' imported from multiple modules into '" + env.module_name,
                         env.module_ptr.filename,
-                        env.module_ptr.span
+                        imp.span
                     );
                     ss_add(env.ambiguous_imports, name);
                     spm_remove(env.all, name);

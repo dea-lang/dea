@@ -497,6 +497,8 @@ func sig_resolve_let(tables: SignatureTables*, nr: NameResolution*, env: ModuleE
     }
 
     let key = sig_key(env.module_name, decl.name);
+    let previous = spm_get(tables.let_types, key);
+    if (previous != null) type_free(previous as Type*);
     spm_put(tables.let_types, key, let_type as void*);
     let sym_opt = nr_module_env_local(env, decl.name);
     if (sym_opt != null) {
@@ -535,11 +537,9 @@ func sig_extract_dependencies(ty: Type*, out: StringSet*) {
  * @param key Fully qualified type key to visit.
  * @param visiting DFS stack set for cycle detection.
  * @param visited Set of nodes already proven acyclic.
- * @param diags Diagnostic collector for emitted cycle errors.
  * @return `true` if this visit reaches a value-type cycle.
  */
-func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*, visited: StringSet*,
-                     diags: DiagCollector*) -> bool {
+func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*, visited: StringSet*) -> bool {
     if (ss_has(visited, key)) {
         return false;
     }
@@ -561,14 +561,7 @@ func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*
                 if (!ss_slot_occupied(deps, dep_i)) {
                     continue;
                 }
-                if (sig_cycle_visit(tables, ss_slot_key(deps, dep_i), visiting, visited, diags)) {
-                    sig_diag_error(
-                        diags,
-                        "SIG-0040",
-                        "Value-type cycle detected involving " + key + ". Consider using pointers to break the cycle.",
-                        info.filename,
-                        info.span
-                    );
+                if (sig_cycle_visit(tables, ss_slot_key(deps, dep_i), visiting, visited)) {
                     return true;
                 }
             }
@@ -589,14 +582,7 @@ func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*
                 if (!ss_slot_occupied(deps2, dep2_i)) {
                     continue;
                 }
-                if (sig_cycle_visit(tables, ss_slot_key(deps2, dep2_i), visiting, visited, diags)) {
-                    sig_diag_error(
-                        diags,
-                        "SIG-0040",
-                        "Value-type cycle detected involving " + key + ". Consider using pointers to break the cycle.",
-                        info2.filename,
-                        info2.span
-                    );
+                if (sig_cycle_visit(tables, ss_slot_key(deps2, dep2_i), visiting, visited)) {
                     return true;
                 }
             }
@@ -609,24 +595,34 @@ func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*
 }
 
 /**
- * Detect value-type cycles across resolved structs and enums.
+ * Report the first declaration that depends on a value-type cycle.
+ *
+ * Stage 1 visits structs in declaration order followed by enums. A dependency
+ * path can reach the same cycle through several fields or declarations.
  *
  * @param tables Signature tables to inspect.
+ * @param nr Module environments in resolution order.
  * @param diags Diagnostic collector.
  */
-func sig_detect_value_type_cycles(tables: SignatureTables*, diags: DiagCollector*) {
+func sig_detect_value_type_cycles(tables: SignatureTables*, nr: NameResolution*, diags: DiagCollector*) {
     with (let visiting = ss_create() => ss_free(visiting),
-          let visited = ss_create() => ss_free(visited),
-          let keys = spm_keys(tables.struct_infos) => sv_free(keys),
-          let enum_keys = spm_keys(tables.enum_infos) => sv_free(enum_keys)) {
-        for (let i = 0; i < sv_size(keys); i = i + 1) {
-            if (sig_cycle_visit(tables, sv_get(keys, i), visiting, visited, diags)) {
-                return;
-            }
-        }
-        for (let enum_key_i = 0; enum_key_i < sv_size(enum_keys); enum_key_i = enum_key_i + 1) {
-            if (sig_cycle_visit(tables, sv_get(enum_keys, enum_key_i), visiting, visited, diags)) {
-                return;
+          let visited = ss_create() => ss_free(visited)) {
+        for (let pass = 0; pass < 2; pass = pass + 1) {
+            for (let i = 0; i < nr_env_count(nr); i = i + 1) {
+                let env = nr_env_get(nr, i);
+                let mod = env.module_ptr;
+                for (let j = 0; j < vec_size(mod.decls); j = j + 1) {
+                    let top = ptr_vec_get(mod.decls, j) as TopLevelDecl*;
+                    if (pass == 0 && ord(top.kind) != ord(TD_STRUCT)) continue;
+                    if (pass == 1 && ord(top.kind) != ord(TD_ENUM)) continue;
+                    let key = sig_key(env.module_name, sig_top_decl_name(top));
+                    if (sig_cycle_visit(tables, key, visiting, visited)) {
+                        sig_diag_error(diags, "SIG-0040",
+                            "Value-type cycle detected involving " + key + ". Consider using pointers to break the cycle.",
+                            mod.filename, sig_top_decl_span(top));
+                        return;
+                    }
+                }
             }
         }
     }
@@ -652,12 +648,14 @@ func sig_resolve(driver_state: DriverState*, nr: NameResolution*, diags: DiagCol
             if (canonical_sym == null) {
                 continue;
             }
+            // Stage 1 checks the first initializer against the last resolved let type after a duplicate.
+            let repeated_let = ord(top.kind) == ord(TD_LET) && ord((canonical_sym as Symbol*).kind) == ord(SYM_LET);
             let canonical_span = (canonical_sym as Symbol*).span;
             let top_span = sig_top_decl_span(top);
-            if (canonical_span.start_line != top_span.start_line ||
+            if (!repeated_let && (canonical_span.start_line != top_span.start_line ||
                 canonical_span.start_column != top_span.start_column ||
                 canonical_span.end_line != top_span.end_line ||
-                canonical_span.end_column != top_span.end_column) {
+                canonical_span.end_column != top_span.end_column)) {
                 continue;
             }
             match (top.kind) {
@@ -688,6 +686,6 @@ func sig_resolve(driver_state: DriverState*, nr: NameResolution*, diags: DiagCol
         }
     }
 
-    sig_detect_value_type_cycles(tables, diags);
+    sig_detect_value_type_cycles(tables, nr, diags);
     return tables;
 }

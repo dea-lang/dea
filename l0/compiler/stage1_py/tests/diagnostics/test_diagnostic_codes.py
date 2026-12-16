@@ -575,11 +575,12 @@ TYP_TRIGGERS = {
         func bar() -> int? { return null; }
         func foo() -> int { return bar()?; }
     """),
+    # Stage 2 can still check a top-level initializer after signature errors.
     "TYP-0270": dedent("""\
         module main;
         type A = B;
         type B = A;
-        func foo() -> int { let x: int = 1 as A; return x; }
+        let x: int = 1 as A;
     """),
     "TYP-0271": dedent("""\
         module main;
@@ -866,6 +867,18 @@ def _analyze_with_driver(tmp_path: Path, mode: str):
         return driver.analyze("main")
 
     raise ValueError(f"unknown driver trigger mode: {mode}")
+
+
+def test_unresolved_alias_in_function_body(analyze_single):
+    """Report the unresolved alias at its use, independently of cycle diagnostics."""
+    result = analyze_single("main", dedent("""\
+        module main;
+        type A = B;
+        type B = A;
+        func foo() -> int { let x: int = 1 as A; return x; }
+    """))
+    uses = [(d.line, d.column) for d in result.diagnostics if "[TYP-0270]" in d.message]
+    assert uses == [(4, 39)]
 
 
 @pytest.mark.parametrize("code", _all_codes())

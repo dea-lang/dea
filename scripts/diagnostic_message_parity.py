@@ -32,10 +32,20 @@ CASES = {
             "main": """\
                 module main;
                 func bar() -> int { return 0; }
-                func foo() -> int { return 1 as bar; }
+                func foo(x: bar) -> int { return 0; }
             """,
         },
         "expected": "[SIG-0010] symbol 'bar' in module 'main' is not a type (kind=FUNC)",
+    },
+    "typ-0271-not-a-type": {
+        "files": {
+            "main": """\
+                module main;
+                func bar() -> int { return 0; }
+                func foo() -> int { return 1 as bar; }
+            """,
+        },
+        "expected": {"l0": "[TYP-0271] symbol 'bar' is not a type"},
     },
     "sig-0018-qualified-type-path": {
         "files": {
