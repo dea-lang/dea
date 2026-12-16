@@ -578,6 +578,7 @@ def test_generated_c99_fixtures(
         (DRIVER_FIXTURES, "fixed_array_field", False),
         (DRIVER_FIXTURES, "fixed_array_field_main", True),
         (DRIVER_FIXTURES, "composite_order_main", True),
+        (INTERFACE_FIXTURES, "iface_callbacks", False),
         (FIXTURES / "typing", "slice_lifetime_ok", True),
         (FIXTURES / "typing", "typing_large_int_ok", False),
         (FIXTURES / "integer_boundary", "wide_literals", True),

@@ -443,6 +443,25 @@ func test_interface_fingerprint_nested_type_mutations() {
         header + "type A = func(int) -> byte;\n", "function type result");
 }
 
+/**
+ * Removing callback grouping must invalidate an array's declared fingerprint.
+ */
+func test_interface_fingerprint_callback_array() {
+    let header = "module interface callbacks;\nfingerprint \"\";\ntype Pair = ";
+    with (let grouped = ifpt_parse(header + "(func(int) -> int)[2];\n", "<callbacks>") => ipr_free(grouped),
+          let ungrouped = ifpt_parse(header + "func(int) -> int[2];\n", "<result>") => ipr_free(ungrouped),
+          let diags = diag_create() => diag_free(diags)) {
+        let callbacks = grouped.interface as ModuleInterface*;
+        let maker = ungrouped.interface as ModuleInterface*;
+        assert(ifp_assign(callbacks, diags, "<callbacks>") && ifp_assign(maker, diags, "<result>"),
+            "both public types should fingerprint");
+        assert(callbacks.fingerprint != maker.fingerprint, "callback grouping must affect interface identity");
+        maker.fingerprint = callbacks.fingerprint;
+        assert(!ifp_verify(maker, diags, "<result>"), "the stale callback array fingerprint must fail");
+        ifpt_assert_first_code(diags, "SIG-0282", "callback grouping");
+    }
+}
+
 /** Test opaque declarations exclude their hidden layout and variants. */
 func test_interface_fingerprint_opacity() {
     let parsed = ifpt_parse(
@@ -908,6 +927,7 @@ func main() {
     test_interface_fingerprint_nominal_kind_independence();
     test_interface_fingerprint_surface_mutations();
     test_interface_fingerprint_nested_type_mutations();
+    test_interface_fingerprint_callback_array();
     test_interface_fingerprint_opacity();
     test_interface_fingerprint_utf8_and_delimiters();
     test_interface_fingerprint_literal_canonicalization();

@@ -503,10 +503,11 @@ file-watch design, and concurrency now belong to L2.
   orders C declarations for callable fields, enum payloads, slices, arrays and optionals. Recursive pointers can name a
   wrapper before its storage is complete. The original slice lifetime fixture now compiles and runs.
 
-## Active standalone plans
+- Bug Fix [l1/work/plans/bug-fixes/closed/2026-12-16-interface-function-type-grouping-noref.md][interface-grouping]
+  preserves arrays, pointers and slices of callbacks in `.l1m` files so separately compiled modules agree on public
+  types.
 
-- Bug Fix [2026-12-16-interface-function-type-grouping-noref][interface-grouping] addresses incorrect grouping of
-  function types in `.l1m` files for arrays, pointers and slices of callbacks.
+## Active standalone plans
 
 - Feature [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] is the
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
@@ -521,7 +522,6 @@ design investigation. `implemented` means implementation is present but the plan
 
 | Readiness | Plan                                                                                               | Remaining gate                                                  |
 | --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| ready     | [2026-12-16-interface-function-type-grouping-noref][interface-grouping]                            | Verify callback type grouping through separate compilation.     |
 | ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
 | ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
 
@@ -665,7 +665,7 @@ update to be promoted to an initiative or plan:
 [iff-scope]: ../../l2/work/plans/features/2026-08-30-iff-scope-and-format-selection-noref.md
 [interface-emission]: ../work/plans/features/closed/2026-04-24-module-interface-emission-noref.md
 [interface-fingerprints]: ../work/plans/features/closed/2026-07-17-interface-fingerprint-canonicalization-and-verification-noref.md
-[interface-grouping]: ../work/plans/bug-fixes/2026-12-16-interface-function-type-grouping-noref.md
+[interface-grouping]: ../work/plans/bug-fixes/closed/2026-12-16-interface-function-type-grouping-noref.md
 [is-intrinsic]: ../work/plans/features/closed/2026-04-20-is-intrinsic-noref.md
 [l0-comment]: ../../l0/work/plans/bug-fixes/closed/2026-11-26-stage1-discarded-string-comment-investigation-noref.md
 [l0-type-names]: ../../l0/work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md

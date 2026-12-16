@@ -6,6 +6,7 @@
 module interface_test;
 
 import std.assert;
+import std.hashmap;
 import std.io;
 import std.string;
 import std.vector;
@@ -14,6 +15,7 @@ import analysis;
 import ast;
 import interface_emitter;
 import interface_fingerprint;
+import interface_projection;
 import mi_utils;
 import module_interface;
 import name_resolver.query;
@@ -750,6 +752,51 @@ func test_interface_ordered_type_suffix_round_trip() {
 }
 
 /**
+ * Check callback suffixes against the original public types before re-emitting them.
+ */
+func test_interface_callback_suffixes() {
+    let name = "iface_callbacks";
+    with (let paths = make_paths() => sp_free(paths),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg,
+          let result = analysis_analyze_entry(paths, name, cfg) => analysis_result_free(result)) {
+        assert(!analysis_has_errors(result), "callback provider should analyze");
+        let projected = mi_project(result, name);
+        assert(projected != null, "callback provider should project");
+        let original = projected as ModuleInterface*;
+        let text = ie_emit(original);
+        assert(contains_s(text, "type Pair = (func(int) -> int)[2];") &&
+            contains_s(text, "type RowMaker = func(int) -> int[2];"),
+            "an array of callbacks must differ from a callback returning an array");
+        assert(contains_s(text, "matrix: (func(int) -> int)[2][3];") &&
+            contains_s(text, "slots: (func(int) -> int)*?[2];") &&
+            contains_s(text, "choices: (func(int) -> int)?[2];"),
+            "mixed suffixes must group the callback once and preserve dimension order");
+        assert(contains_s(text, "Refer(op: (func(int) -> int)*);") &&
+            contains_s(text, "type Factory = func((func(int) -> int)*) -> (func(int) -> int)[2];"),
+            "enum payloads and nested signatures must preserve callback grouping");
+        assert(contains_s(text, "func apply_last(ops: (func(int) -> int)[], value: int) -> int;") &&
+            contains_s(text, "func count_ops(ops: func(int) -> int...) -> int;"),
+            "a slice suffix wraps a callback while a variadic marker belongs to the parameter");
+
+        let parsed = pi_parse_interface(text, name);
+        assert(!ipr_has_errors(parsed) && parsed.interface != null, "callback interface should parse");
+        let replayed = parsed.interface as ModuleInterface*;
+        with (let aliases = miu_build_alias_map(replayed) => spm_free(aliases)) {
+            for (let i = 0; i < vec_size(original.alias_entries); i = i + 1) {
+                let expected = ptr_vec_get(original.alias_entries, i) as InterfaceAliasEntry*;
+                let actual = miu_find_local_alias(replayed, aliases, name, expected.name);
+                assert(actual != null && type_equals(expected.ty, (actual as InterfaceAliasEntry*).ty),
+                    "changed callback type after parsing alias " + expected.name);
+            }
+        }
+        assert(ifp_verify(replayed, parsed.diags, name), "projected callback fingerprint must verify");
+        assert(ie_emit(replayed) == text, "callback declarations must re-emit byte-for-byte");
+        ipr_free(parsed);
+        mi_free(original);
+    }
+}
+
+/**
  * Tests variadic declarations and function types round-trip through interfaces.
  */
 func test_interface_variadic_round_trip() {
@@ -1227,6 +1274,7 @@ func main() {
     test_interface_dotted_literal_missing_double_colon();
     test_interface_unsafe_function_markers();
     test_interface_ordered_type_suffix_round_trip();
+    test_interface_callback_suffixes();
     test_interface_variadic_round_trip();
     test_interface_variadic_cross_module_kind_with_peers();
     test_emit_interface_semantic_dependencies();

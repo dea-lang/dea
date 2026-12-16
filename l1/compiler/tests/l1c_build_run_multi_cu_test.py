@@ -448,6 +448,50 @@ def check_wildcard_fallbacks(compiler: Path, cc: str, env: dict[str, str], root:
             require_status(executed, 0, name)
 
 
+def check_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
+    """Run the same callback client against source and a compiled provider.
+
+    Args:
+        compiler: L1 compiler launcher.
+        cc: Host C compiler.
+        env: Isolated test environment.
+        root: Per-run temporary directory.
+
+    Raises:
+        MultiCuFailure: If the provider interfaces differ or either execution fails.
+    """
+    fixtures = DRIVER_FIXTURES.parent / "interface"
+    provider = "iface_callbacks"
+    client = "iface_callback_client"
+    artifacts = root / "callback-artifacts"
+    provider_object = compile_module(compiler, cc, env, fixtures, artifacts, provider, keep_c=True)
+    emitted = root / "callbacks.l1m"
+    result = run(
+        [compiler, "--emit-interface", "-Rp", fixtures, "-o", emitted, provider],
+        cwd=root, env=env,
+    )
+    require_status(result, 0, "emit callback interface")
+    if emitted.read_bytes() != provider_object.with_suffix(".l1m").read_bytes():
+        raise MultiCuFailure("callback interface differs between --emit-interface and --compile")
+
+    client_root = root / "callback-client"
+    client_root.mkdir()
+    shutil.copyfile(fixtures / f"{client}.l1", client_root / f"{client}.l1")
+    client_object = compile_module(
+        compiler, cc, env, client_root, artifacts, client, interface_root=artifacts,
+    )
+    executable = root / ("callbacks.exe" if os.name == "nt" else "callbacks")
+    linked = run(
+        [compiler, "--link", client_object, provider_object, *native_driver_args(compiler, cc, source=False),
+         "--c-compiler", cc, "-o", executable],
+        cwd=root, env=env,
+    )
+    require_status(linked, 0, "link separately compiled callback modules")
+    require_status(run([executable], cwd=root, env=env), 0, "callbacks through a compiled interface")
+    source = run(compiler_command(compiler, cc, "--run", fixtures, client), cwd=root, env=env)
+    require_status(source, 0, "callbacks through provider source")
+
+
 def check_field_names(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
     """Compile a provider, then build and run its consumer using only the interface and object."""
     fixtures = SEPARATE_FIXTURES.parent / "field_names"
@@ -477,6 +521,7 @@ def main() -> int:
         env.pop("TEMP", None)
         env.pop("TMP", None)
 
+        check_callback_interfaces(compiler, cc, env, root)
         check_field_names(compiler, cc, env, root)
         check_explicit_entry(compiler, cc, env, root)
         check_wildcard_fallbacks(compiler, cc, env, root)

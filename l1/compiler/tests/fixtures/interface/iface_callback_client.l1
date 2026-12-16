@@ -1,0 +1,42 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module iface_callback_client;
+
+import iface_callbacks;
+
+/**
+ * Increment the input.
+ *
+ * @param value Input value.
+ * @return Input plus one.
+ */
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+/**
+ * Double the input.
+ *
+ * @param value Input value.
+ * @return Twice the input.
+ */
+func twice(value: int) -> int {
+    return value * 2;
+}
+
+/**
+ * Exercise callback arrays across the provider boundary.
+ *
+ * @return Zero when both callback slots and the variadic count are correct.
+ */
+func main() -> int {
+    let pair: Pair = make_pair(increment, twice);
+    let first = pair[0];
+    if (first(41) != 42) return 1;
+    if (apply_last(pair, 21) != 42) return 2;
+    if (count_ops(increment, twice) != 2) return 3;
+    return 0;
+}

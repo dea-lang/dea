@@ -1,0 +1,59 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module iface_callbacks;
+
+export *;
+
+type Op = func(int) -> int;
+type Pair = Op[2];
+type Factory = func(Op*) -> Pair;
+type RowMaker = func(int) -> int[2];
+type UnsafePair = (unsafe func(int) -> int)[2];
+type VariadicPair = (func(int...) -> int)[2];
+
+struct Table {
+    matrix: Op[2][3];
+    slots: Op*?[2];
+    choices: Op?[2];
+}
+
+enum Action {
+    Choose(ops: Pair);
+    Refer(op: Op*);
+}
+
+/**
+ * Return two callbacks in their original order.
+ *
+ * @param first Callback for the first slot.
+ * @param second Callback for the second slot.
+ * @return Both callbacks.
+ */
+func make_pair(first: Op, second: Op) -> Pair {
+    return [first, second];
+}
+
+/**
+ * Invoke the last callback in a nonempty slice.
+ *
+ * @param ops Borrowed callbacks.
+ * @param value Argument to pass to the callback.
+ * @return Result of the selected callback.
+ */
+func apply_last(ops: Op[], value: int) -> int {
+    let op = ops[len(ops) - 1];
+    return op(value);
+}
+
+/**
+ * Count callbacks supplied as variadic arguments.
+ *
+ * @param ops Callbacks to count.
+ * @return Number of callbacks.
+ */
+func count_ops(ops: Op...) -> int {
+    return len(ops);
+}

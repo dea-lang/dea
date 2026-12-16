@@ -1,6 +1,6 @@
 # Dea/L1 Module Interface Format
 
-Version: 2026-08-30
+Version: 2026-12-16
 
 Status: Finalized
 
@@ -319,7 +319,13 @@ Textual types use these canonical forms:
 - a final variadic parameter uses `T...`
 - `null` is a literal-only keyword and not an interface type
 
-A nullable function type is parenthesized before `?`, for example `(func(int) -> int)?`.
+When `*`, `?`, `[N]` or `[]` applies to a function type, parenthesize the entire function type, including any `unsafe`
+marker. Without parentheses the suffix applies to the result type. For example, `(func(int) -> int)[2]` is an array of
+two callbacks, while `func(int) -> int[2]` is a callback returning an array. Group the function once before a sequence
+of suffixes, as in `(func(int) -> int)?[2]` or `(unsafe func(int) -> int)*`.
+
+The variadic parameter marker `...` applies to the parameter as a whole. A variadic parameter of callbacks uses
+`func(int) -> int...`, while a slice of callbacks uses `(func(int) -> int)[]`.
 
 Const declarations contain canonical folded values. Supported forms include scalar literals, zero-field enum variants,
 struct and enum constructors with interface literals, and empty, flat, or nested array literals. Scalar expressions are

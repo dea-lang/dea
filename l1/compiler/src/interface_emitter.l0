@@ -15,6 +15,21 @@ import module_interface;
 import types;
 
 /**
+ * Group a function type so the next suffix cannot bind to its result.
+ *
+ * @param base Type immediately inside the suffix.
+ * @param module_name Module whose interface is being emitted.
+ * @return Type spelling ready for a pointer, nullable, array or slice suffix.
+ */
+func ie_format_suffix_base(base: Type*, module_name: string) -> string {
+    let text = ie_format_type(base, module_name);
+    if (ord(base.kind) == ord(TY_FUNC)) {
+        return "(" + text + ")";
+    }
+    return text;
+}
+
+/**
  * Format a type for emission in a module interface.
  *
  * Same-module nominal types are emitted unqualified; cross-module nominal
@@ -46,14 +61,10 @@ func ie_format_type(ty: Type*, module_name: string) -> string {
             return ty.module_name + "::" + ty.name;
         }
         TY_POINTER => {
-            return ie_format_type(ty.inner as Type*, module_name) + "*";
+            return ie_format_suffix_base(ty.inner as Type*, module_name) + "*";
         }
         TY_NULLABLE => {
-            let inner = ty.inner as Type*;
-            if (ord(inner.kind) == ord(TY_FUNC)) {
-                return "(" + ie_format_type(inner, module_name) + ")?";
-            }
-            return ie_format_type(inner, module_name) + "?";
+            return ie_format_suffix_base(ty.inner as Type*, module_name) + "?";
         }
         TY_ARRAY => {
             with (let dims = sv_create(4) => sv_free(dims)) {
@@ -63,7 +74,7 @@ func ie_format_type(ty: Type*, module_name: string) -> string {
                     cur = cur.inner as Type*;
                 }
                 with (let sb2 = sb_create() => sb_free(sb2)) {
-                    sb_append(sb2, ie_format_type(cur, module_name));
+                    sb_append(sb2, ie_format_suffix_base(cur, module_name));
                     for (let i = 0; i < sv_size(dims); i = i + 1) {
                         sb_append(sb2, sv_get(dims, i));
                     }
@@ -72,7 +83,7 @@ func ie_format_type(ty: Type*, module_name: string) -> string {
             }
         }
         TY_SLICE => {
-            return ie_format_type(ty.inner as Type*, module_name) + "[]";
+            return ie_format_suffix_base(ty.inner as Type*, module_name) + "[]";
         }
         TY_FUNC => {
             with (let sb = sb_create() => sb_free(sb)) {
