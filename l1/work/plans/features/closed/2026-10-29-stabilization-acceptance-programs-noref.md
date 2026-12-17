@@ -3,7 +3,8 @@
 ## Demonstrate the bounded L1 compiler and tool foundation
 
 - Date: 2026-10-29
-- Status: In progress
+- Last reviewed: 2026-12-17
+- Status: Completed
 - Title: Validate L1 stabilization with public-API compiler and tool workloads
 - Kind: Feature
 - Parent Initiative: `l1/work/initiatives/0011-l1-stabilization.md`
@@ -12,8 +13,9 @@
 
 ## Summary
 
-After the required library contracts are delivered, exercise three bounded programs through public L1 APIs. These
-workloads establish practical capability without migrating compiler-private support or expanding the language target.
+All three public-API workloads passed native L1 CI on Linux x86_64, macOS Intel, macOS ARM and Windows UCRT64. This
+completes the acceptance-program gate of [l1/work/initiatives/0011-l1-stabilization.md][initiative]. The capability
+audit, documentation review and fresh artifact acceptance remain separate requirements for L1 stability.
 
 ## Acceptance Programs
 
@@ -44,10 +46,9 @@ partial progress, zero-progress writes, timeouts and close failures.
 
 ## Verification
 
-Run actual `.l1` programs against the delivered target stdlib. Cover spaces, quotes, empty arguments, Unicode, binary
-bytes, EOF, partial transfers and resource cleanup. Keep native Windows evidence distinct from simulated path tests.
-Require Linux, macOS Intel/ARM and Windows UCRT64 results plus fresh L1 artifact acceptance before stability
-declaration.
+The build driver covers exact arguments, including spaces, quotes, empty strings and Unicode, plus environment, working
+directory, redirected binary output and exit status. Native CI confirmed the indexer and copier on all four platforms.
+The local path simulation below is separate from native Windows evidence.
 
 ### Local evidence (2026-12-17)
 
@@ -63,22 +64,11 @@ All four focused tests passed, including checked, traced and fault-injected inde
 traces reported zero leaked object and string pointers. A separate command construction probe passed with POSIX paths
 and simulated Windows drive and UNC paths, including mixed separators, spaces, Unicode and distinct destinations.
 
-Native Linux x86_64, macOS ARM and Windows UCRT64 results for the new programs remain pending. The build driver already
-passed on all four platforms. Fresh L1 artifact acceptance remains a separate stability gate.
-
 ## L2 compiler migration plan
 
-When all three acceptance programs pass on the four supported native platforms, open a Draft L2 refactor plan under
-`l2/work/plans/refactors/` in the same change that closes this acceptance plan. Link the new plan from this closure
-record and [l2/docs/roadmap.md][l2-roadmap].
-
-The follow-up covers the L2 compiler's L1 source. Map private native helpers and their callers to public L1 stdlib APIs
-exercised by the acceptance programs. For each proposed replacement, identify the compiler behavior to preserve and the
-L2 regression tests that will verify it. For example, assess whether `cfs_run_process` can preserve exact arguments and
-distinguish a launch failure from a child exiting with status 127. Remove a helper only after its last caller has
-migrated and the replacement passes those tests.
-
-The L1 deliverable is the linked plan. Schedule its implementation after explicit L2 activation and completion of
+The follow-up [l2/work/plans/refactors/2026-12-17-compiler-stdlib-io-migration-noref.md][migration] is a Draft linked
+from [l2/docs/roadmap.md][l2-roadmap]. It maps private helpers to candidate public APIs and caller-specific regressions.
+Implementation follows explicit L2 activation and completion of
 [l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up], following the adoption boundary in
 [l1/docs/decisions/0061-stdlib-first-io-delivery-boundary.md][stdlib-first].
 
@@ -93,10 +83,12 @@ The L1 deliverable is the linked plan. Schedule its implementation after explici
 
 ## References
 
-[build-driver]: ../../../compiler/tests/fixtures/process_runtime/process_main.l1
-[copier]: ../../../compiler/tests/fixtures/stabilization/binary_copier.l1
-[indexer]: ../../../compiler/tests/fixtures/stabilization/source_indexer.l1
-[integration]: ../../../compiler/tests/stabilization_test.py
-[l2-catch-up]: ../../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
-[l2-roadmap]: ../../../../l2/docs/roadmap.md
-[stdlib-first]: ../../../docs/decisions/0061-stdlib-first-io-delivery-boundary.md
+[build-driver]: ../../../../compiler/tests/fixtures/process_runtime/process_main.l1
+[copier]: ../../../../compiler/tests/fixtures/stabilization/binary_copier.l1
+[indexer]: ../../../../compiler/tests/fixtures/stabilization/source_indexer.l1
+[initiative]: ../../../initiatives/0011-l1-stabilization.md
+[integration]: ../../../../compiler/tests/stabilization_test.py
+[l2-catch-up]: ../../../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
+[l2-roadmap]: ../../../../../l2/docs/roadmap.md
+[migration]: ../../../../../l2/work/plans/refactors/2026-12-17-compiler-stdlib-io-migration-noref.md
+[stdlib-first]: ../../../../docs/decisions/0061-stdlib-first-io-delivery-boundary.md

@@ -3,9 +3,9 @@
 - Version: 2026-12-17
 - Status: Active
 - Kind: Initiative
-- Open plans:
-  - `l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md`
-- Closed plans: (none)
+- Open plans: (none)
+- Closed plans:
+  - `l1/work/plans/features/closed/2026-10-29-stabilization-acceptance-programs-noref.md`
 
 ## Summary
 
@@ -21,16 +21,16 @@ membership entries. Compiler migration away from private native helpers is separ
 
 ## Completion gates
 
-| Gate                                            | Owning work                                                                                 | Status                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Borrowed-slice safety                           | [l1/work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md][slices]          | Complete; native CI passed on all four platforms                                      |
-| Dynamic byte buffers and files                  | [l1/work/initiatives/closed/0005-filesystem-and-stream-io.md][files]                        | Complete; native CI passed on all four platforms                                      |
-| Entropy, temporary objects, processes and pipes | [l1/work/initiatives/closed/0006-process-and-host-services.md][process]                     | Complete on all four native platforms                                                 |
-| Typed string formatting                         | [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][format]                | Complete                                                                              |
-| Semantic dependency discovery                   | [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][profiles]      | Complete on all four native platforms                                                 |
-| Public-API acceptance programs                  | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]  | Build driver verified on all four platforms. Both new programs passed on macOS Intel. |
-| Capability audit                                | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][coverage] | Ready for audit                                                                       |
-| Documentation and fresh artifact acceptance     | Existing compiler, reference and productization gates                                       | Before stability declaration                                                          |
+| Gate                                            | Owning work                                                                                       | Status                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Borrowed-slice safety                           | [l1/work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md][slices]                | Complete; native CI passed on all four platforms |
+| Dynamic byte buffers and files                  | [l1/work/initiatives/closed/0005-filesystem-and-stream-io.md][files]                              | Complete; native CI passed on all four platforms |
+| Entropy, temporary objects, processes and pipes | [l1/work/initiatives/closed/0006-process-and-host-services.md][process]                           | Complete on all four native platforms            |
+| Typed string formatting                         | [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][format]                      | Complete                                         |
+| Semantic dependency discovery                   | [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][profiles]            | Complete on all four native platforms            |
+| Public-API acceptance programs                  | [l1/work/plans/features/closed/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance] | Complete on all four native platforms            |
+| Capability audit                                | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][coverage]       | Ready for audit                                  |
+| Documentation and fresh artifact acceptance     | Existing compiler, reference and productization gates                                             | Before stability declaration                     |
 
 ## Delivery sequence
 
@@ -39,8 +39,9 @@ membership entries. Compiler migration away from private native helpers is separ
    four platforms.
 3. Typed formatting is complete. Explicit profile composition and semantic dependency discovery passed exhaustive L1 CI
    on all four platforms.
-4. Verify the source indexer and binary copier on Linux, macOS ARM and Windows UCRT64. When all three programs pass on
-   all four platforms, close the acceptance plan with a linked L2 plan to migrate compiler helpers to L1 stdlib APIs.
+4. The source indexer, build driver and binary copier passed native CI on Linux x86_64, macOS Intel, macOS ARM and
+   Windows UCRT64. The deferred [l2/work/plans/refactors/2026-12-17-compiler-stdlib-io-migration-noref.md][migration]
+   records the compiler follow-up after L2 activation and stable L1 catch-up.
 5. Reconcile the capability audit and documentation, complete native compiler validation and fresh L1 artifact
    acceptance, then select the stable L1 baseline.
 
@@ -65,11 +66,12 @@ do not reopen this stabilization target automatically.
 
 ## References
 
-[acceptance]: ../plans/features/2026-10-29-stabilization-acceptance-programs-noref.md
+[acceptance]: ../plans/features/closed/2026-10-29-stabilization-acceptance-programs-noref.md
 [boundary]: ../../../work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md
 [coverage]: ../plans/features/2026-08-30-standard-library-capability-coverage-noref.md
 [files]: closed/0005-filesystem-and-stream-io.md
 [format]: ../plans/features/closed/2026-08-30-typed-formatting-noref.md
+[migration]: ../../../l2/work/plans/refactors/2026-12-17-compiler-stdlib-io-migration-noref.md
 [process]: closed/0006-process-and-host-services.md
 [profiles]: closed/0010-explicit-profiles-and-composable-builds.md
 [slices]: ../plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md

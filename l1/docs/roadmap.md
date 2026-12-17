@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-16
+Version: 2026-12-17
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -380,6 +380,10 @@ formatting, semantic dependency discovery, acceptance programs, capability audit
 validation. New capabilities require an explicit scope amendment. Correctness defects in the selected contracts remain
 stabilization work. L1 remains implemented in L0; its completion has no deadline driven by starting L2.
 
+The [2026-10-29-stabilization-acceptance-programs-noref][acceptance] plan is complete. The source indexer, build driver
+and binary copier passed native CI on Linux x86_64, macOS Intel, macOS ARM and Windows UCRT64. The capability audit,
+documentation review and fresh artifact acceptance remain open.
+
 ## Standard-library tiers
 
 Tiers guide sequencing within the selected scope, independently of priority. L1 retains Tier 1 binary/file foundations,
@@ -520,10 +524,9 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness   | Plan                                                                                               | Remaining gate                                              |
-| ----------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| implemented | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Linux, macOS ARM and Windows UCRT64 for indexer and copier. |
-| ready       | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.      |
+| Readiness | Plan                                                                                               | Remaining gate                                         |
+| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit. |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -619,7 +622,7 @@ update to be promoted to an initiative or plan:
 - Package management, manifests, and dependency resolution.
 
 [abi-prefix]: ../work/plans/features/closed/2026-04-04-l1-dea-c-abi-prefix-migration-noref.md
-[acceptance]: ../work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md
+[acceptance]: ../work/plans/features/closed/2026-10-29-stabilization-acceptance-programs-noref.md
 [arrays-unsafe]: ../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
 [artifact-graph]: ../work/plans/features/closed/2026-07-17-separate-compilation-artifact-layout-and-module-graph-noref.md
 [bigint-emission]: ../work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md

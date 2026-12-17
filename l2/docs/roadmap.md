@@ -1,6 +1,6 @@
 # Dea/L2 Roadmap
 
-Version: 2026-11-27
+Version: 2026-12-17
 
 L2 establishes an independent canonical compiler implemented in L1, with owned `.l2` stdlib/runtime inputs and `.l2m`
 interfaces. The initial milestone passed native compiler CI on all four platforms and two-phase Linux isolation with
@@ -30,6 +30,7 @@ These plans remain Draft and are scheduled after that activation gate. Readiness
 | Readiness   | Plan                                                         | Activation or design gate                                                                         |
 | ----------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | not-ready   | [2026-10-27-stable-l1-catch-up-noref][catch-up]              | Stable L1 baseline and explicit start of sustained L2 development.                                |
+| not-ready   | [2026-12-17-compiler-stdlib-io-migration-noref][migration]   | After activation and catch-up, verify public L1 I/O against each compiler helper's contract.      |
 | not-ready   | [2026-06-21-cheap-string-slices-noref][string-slices]        | Complete catch-up, recheck the target-runtime inventory, and activate the optional optimization.  |
 | speculative | [2026-08-30-iff-scope-and-format-selection-noref][iff-scope] | Complete catch-up and identify an exact format, concrete L2 consumer, and justified module scope. |
 
@@ -60,5 +61,6 @@ Self-hosting and release productization remain separate future work.
 [catch-up]: ../work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
 [iff-scope]: ../work/plans/features/2026-08-30-iff-scope-and-format-selection-noref.md
 [l1-roadmap]: ../../l1/docs/roadmap.md#open-plan-readiness
+[migration]: ../work/plans/refactors/2026-12-17-compiler-stdlib-io-migration-noref.md
 [shared-fallbacks]: ../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md
 [string-slices]: ../work/plans/features/2026-06-21-cheap-string-slices-noref.md
