@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-15
+Version: 2026-12-17
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -88,7 +88,7 @@ implementation. In addition, `in` remains reserved for a future extension.
 + - * / %
 && || !
 & | ^ ~ << >>
-?   (* used in types and as postfix try operator *)
+?   (* nullable type suffix or postfix null propagation operator *)
 ```
 
 Note: the current bootstrap implementation uses `&` only as the binary bitwise-AND operator. No forward-looking design
@@ -259,11 +259,14 @@ ConstIntExpr        ::=     IntLiteral | QualifiedIdent
 Note: multi-segment `::` paths (e.g. `color::Color::Red`) are consumed by the parser to avoid confusing leftover-token
 errors, but are rejected during semantic analysis with a diagnostic suggesting the correct single-`::` form.
 
-Compile-time constant expressions in type suffixes are resolved semantically. In this bootstrap stage, the accepted
-direct source subset is integer literals and references to visible `const` declarations. Referenced scalar constants may
-themselves use the supported compile-time scalar expression subset, including checked 32-bit `int` arithmetic, bitwise
-and shift operators over non-negative 32-bit `int` values, short-circuit boolean operators, scalar equality/comparison,
-and selected scalar casts.
+A fixed-size array length must resolve to a positive compile-time `int`. The brackets accept an integer literal or the
+name of a visible top-level `const` of type `int`. The name may be qualified, as in `int[dims::WIDTH]`.
+
+For example, given `const N: int = 3;` and `const WIDTH: int = N + 1;`, `int[WIDTH]` has four elements. The addition
+belongs in the constant initializer. The parser rejects `int[N + 1]`.
+
+Scalar constant initializers support checked 32-bit `int` arithmetic, bitwise and shift operators over non-negative
+32-bit `int` values, short-circuit boolean operators, scalar equality and comparison, and selected scalar casts.
 
 Examples (all syntactically valid types in L<sub>1</sub>):
 
@@ -287,9 +290,8 @@ Examples (all syntactically valid types in L<sub>1</sub>):
 - `(func() -> void)?`
 - `func(int, string...) -> int`
 
-Fixed-size array lengths must be positive `int` literals. Adjacent array suffixes preserve source-order dimensions:
-`int[2][3]` is two rows of three `int` values. Exact semantic rules (e.g. when `?` is allowed) are enforced in the type
-checker, not in the grammar.
+Adjacent array suffixes preserve source-order dimensions. For example, `int[2][3]` is two rows of three `int` values.
+The type checker enforces semantic rules such as when `?` is allowed.
 
 The empty-bracket suffix `[]` is a slice type `T[]`: a non-owning view over contiguous `T` storage. The initial slice
 surface supports `T[]`, `T*[]`, and `T?[]`. Nullable-after-slice (`T[]?`) and pointer-after-slice (`T[]*`) are rejected
@@ -488,7 +490,7 @@ Precedence (from lowest to highest):
 09. `+`, `-`
 10. `*`, `/`, `%`
 11. unary `-`, `!`, `*`, `~`
-12. postfix call/index/field/try
+12. postfix call, indexing, field access and null propagation (`?`)
 
 There is **no** ternary `?:` operator in L<sub>1</sub>.
 
@@ -535,7 +537,7 @@ PostfixExpr         ::=     PrimaryExpr ( PostfixOp )*
 PostfixOp           ::=     "(" ( ArgList )? ")"    (* function call *)
                       |     "[" Expr "]"            (* indexing *)
                       |     "." Ident               (* field access *)
-                      |     "?"                     (* try / optional chaining *)
+                      |     "?"                     (* null propagation *)
 
 ArgList             ::=     Arg ( "," Arg )*
 

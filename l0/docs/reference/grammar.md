@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-12-15
+Version: 2026-12-17
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -70,13 +70,15 @@ Builtin type names such as `void`, `bool`, `string`, `int`, and `byte` are reser
 
 ```text
 { } ( ) [ ] ; , : . ::
--> => 
+-> =>
 = == != < <= > >=
-+ - * /
++ - * / %
 && || !
-& | ^ ~ << >> (* reserved; deferred to Dea/L1 *)
-?   (* used in types and as postfix try operator *)
+?   (* nullable type suffix or postfix null propagation operator *)
 ```
+
+L<sub>0</sub> reserves the bitwise and shift tokens `&`, `|`, `^`, `~`, `<<` and `>>`. Both parsers report `PAR-0226`
+when these tokens are used as operators.
 
 ### 1.5 Special identifier `_`
 
@@ -360,17 +362,17 @@ owners and active `with` resources, including pending fields of an unfinished va
 
 Precedence (from lowest to highest):
 
-01. `||`
-02. `&&`
-03. `|` (bitwise OR)
-04. `^` (bitwise XOR)
-05. `&` (bitwise AND)
-06. `==`, `!=`
-07. `<`, `<=`, `>`, `>=`
-08. `+`, `-`
-09. `*`, `/`
-10. unary `-`, `!`, `*`, `~`
-11. postfix call/index/field/try
+1. `||`
+2. `&&`
+3. `==`, `!=`
+4. `<`, `<=`, `>`, `>=`
+5. `+`, `-`
+6. `*`, `/`, `%` (remainder)
+7. unary `-`, `!`, `*` (dereference)
+8. `as` cast
+9. postfix call, indexing, field access and null propagation (`?`)
+
+For a pointer `p` of type `int*`, `*p % 3` parses as `(*p) % 3`. The dereference binds more tightly than remainder.
 
 There is **no** ternary `?:` operator in L<sub>0</sub>.
 
@@ -379,23 +381,17 @@ Expr                ::=     OrExpr
 
 OrExpr              ::=     AndExpr ( "||" AndExpr )*
 
-AndExpr             ::=     BitOrExpr ( "&&" BitOrExpr )*
-
-BitOrExpr           ::=     BitXorExpr ( "|" BitXorExpr )*
-BitXorExpr          ::=     BitAndExpr ( "^" BitAndExpr )*
-BitAndExpr          ::=     EqualityExpr ( "&" EqualityExpr )*
+AndExpr             ::=     EqualityExpr ( "&&" EqualityExpr )*
 
 EqualityExpr        ::=     RelExpr ( ( "==" | "!=" ) RelExpr )*
 
-RelExpr             ::=     ShiftExpr ( ( "<" | "<=" | ">" | ">=" ) ShiftExpr )*
-
-ShiftExpr           ::=     AddExpr ( ( "<<" | ">>" ) AddExpr )*
+RelExpr             ::=     AddExpr ( ( "<" | "<=" | ">" | ">=" ) AddExpr )*
 
 AddExpr             ::=     MulExpr ( ( "+" | "-" ) MulExpr )*
 
-MulExpr             ::=     UnaryExpr ( ( "*" | "/" ) UnaryExpr )*
+MulExpr             ::=     UnaryExpr ( ( "*" | "/" | "%" ) UnaryExpr )*
 
-UnaryExpr           ::=     ( "-" | "!" | "~" ) UnaryExpr
+UnaryExpr           ::=     ( "-" | "!" | "*" ) UnaryExpr
                       |     CastExpr
 
 CastExpr            ::=     PostfixExpr ( "as" Type )?
@@ -405,7 +401,7 @@ PostfixExpr         ::=     PrimaryExpr ( PostfixOp )*
 PostfixOp           ::=     "(" ( ArgList )? ")"    (* function call *)
                       |     "[" Expr "]"            (* indexing *)
                       |     "." Ident               (* field access *)
-                      |     "?"                     (* try / optional chaining *)
+                      |     "?"                     (* null propagation *)
 
 ArgList             ::=     Arg ( "," Arg )*
 
