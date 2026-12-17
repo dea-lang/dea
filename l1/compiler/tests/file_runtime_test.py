@@ -254,15 +254,18 @@ def require_native(work: Path, cc: str) -> None:
     assert path.stat().st_size == 0, "wide file must be truncated after the probe"
 
 
-def require_injected(work: Path, cc: str) -> None:
-    """Trace actual public L1 callers against deterministic native faults.
+def build_fault_library(work: Path, cc: str) -> Path:
+    """Build the traced runtime with deterministic native file faults.
 
     Args:
-        work: Owned build and archive directory.
+        work: Owned build directory.
         cc: Selected native compiler.
 
+    Returns:
+        Directory containing the instrumented archive.
+
     Raises:
-        AssertionError: Failure semantics or resource cleanup violates its contract.
+        AssertionError: Compilation or archiving failed.
     """
     library = work / "injected-runtime"
     library.mkdir()
@@ -286,6 +289,20 @@ def require_injected(work: Path, cc: str) -> None:
     archiver = shutil.which("ar")
     assert archiver, "injected runtime requires an archiver"
     require_success([archiver, "rcs", str(library / "libdea_rt_traced.a"), *objects], timeout=60)
+    return library
+
+
+def require_injected(work: Path, cc: str) -> None:
+    """Trace actual public L1 callers against deterministic native faults.
+
+    Args:
+        work: Owned build and archive directory.
+        cc: Selected native compiler.
+
+    Raises:
+        AssertionError: Failure semantics or resource cleanup violates its contract.
+    """
+    library = build_fault_library(work, cc)
     executable = build(work, "file_failure_main", cc, ("--trace-arc", "--trace-memory"), library=library)
     result = require_success([str(executable), str(work / "faulted-file")], timeout=60)
     assert result.stdout == "file_failure_main: PASS\n", result.stdout

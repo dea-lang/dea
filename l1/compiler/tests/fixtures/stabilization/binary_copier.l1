@@ -1,0 +1,86 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module binary_copier;
+
+import std.file;
+import std.bytes as bytes;
+import std.os;
+import std.io;
+import std.fs as fs;
+import std.system as system;
+import tool_io;
+
+/**
+ * Copy until explicit EOF with one reusable buffer.
+ *
+ * @param input Borrowed source.
+ * @param output Borrowed destination.
+ * @param source Input path.
+ * @param target Output path.
+ * @return Completed byte count or null on failure.
+ */
+func transfer(input: File*, output: File*, source: string, target: string) -> long? {
+    let total = 0 as long;
+    with (let buffer = bytes::create() => bytes::free(buffer)) {
+        bytes::resize(buffer, 4096);
+        let more = true;
+        while (more) {
+            match (read_some(input, buffer, 0, bytes::size(buffer))) {
+                Eof => { more = false; }
+                Read(count) => {
+                    if (!write_chunk(output, target, buffer, count)) { return null; }
+                    total = total + (count as long);
+                }
+                ReadFailed(error) => { failed("read", source, error); return null; }
+                ReadTimedOut(error) => { failed("read", source, error); return null; }
+            }
+        }
+    }
+    return total;
+}
+
+/**
+ * Create a new copy, removing only our own incomplete output on failure.
+ *
+ * @param source Existing input.
+ * @param target Absent destination.
+ * @return Zero after both handles close successfully, otherwise one.
+ */
+func copy(source: string, target: string) -> int {
+    let input = open(source, OpenOptions(ReadOnly, OpenExisting, false));
+    match (input) {
+        OpenFileFailed(error) => { failed("open", source, error); return 1; }
+        OpenedFile(reader) => {
+            let output = open(target, OpenOptions(WriteOnly, CreateNew, false));
+            match (output) {
+                OpenFileFailed(error) => { failed("create", target, error); finish(input, source); return 1; }
+                OpenedFile(writer) => {
+                    let count = transfer(reader, writer, source, target);
+                    let written = finish(output, target);
+                    let closed = finish(input, source);
+                    if (written && closed && count != null) {
+                        printl_l(count as long);
+                        return 0;
+                    }
+                    match (fs::remove_file(target)) {
+                        FsFailed(error) => { failed("remove", target, error); }
+                        FsOk => {}
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Copy two literal command-line paths.
+ *
+ * @return Copy status or two for invalid arguments.
+ */
+func main() -> int {
+    if (system::argc() != 3) { return 2; }
+    return copy(system::argv(1), system::argv(2));
+}

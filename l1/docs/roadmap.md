@@ -520,10 +520,10 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                                  |
-| --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| ready     | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Build driver verified. Source indexer and binary copier remain. |
-| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.          |
+| Readiness   | Plan                                                                                               | Remaining gate                                              |
+| ----------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| implemented | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]         | Linux, macOS ARM and Windows UCRT64 for indexer and copier. |
+| ready       | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.      |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.

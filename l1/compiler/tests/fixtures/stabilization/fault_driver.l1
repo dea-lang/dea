@@ -1,0 +1,42 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module fault_driver;
+
+import binary_copier as copier;
+import source_indexer as indexer;
+import std.system;
+import std.text;
+import std.assert;
+
+/**
+ * Configure the existing file runtime test shim.
+ *
+ * @param mode Native primitive fault scenario.
+ */
+extern func file_probe_config(mode: int);
+
+/**
+ * Inspect native primitive counts.
+ *
+ * @param which Read, write or close selector.
+ * @return Calls since configuration.
+ */
+extern func file_probe_calls(which: int) -> int;
+
+/**
+ * Exercise the same programs under deterministic file faults.
+ *
+ * @return Selected program's exit status.
+ */
+func main() -> int {
+    let mode = string_to_int(argv(2)) as int;
+    file_probe_config(mode);
+    if (argv(1) == "index") { return indexer::publish(argv(3), argv(4)); }
+    let code = copier::copy(argv(3), argv(4));
+    assert(file_probe_calls(2) == 2, "both copy handles retired");
+    if (mode == 12) { assert(file_probe_calls(0) > 2, "short reads"); }
+    if (mode == 13) { assert(file_probe_calls(1) > 2, "short writes"); }
+    return code;
+}

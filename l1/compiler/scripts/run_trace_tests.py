@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 import os
@@ -248,7 +249,8 @@ def child_executable_path(case_dir: Path, name: str, *, windows: bool | None = N
     return case_dir / (name + (".exe" if windows else ""))
 
 
-def child_run_command(fixture: ChildTraceFixture, executable: Path, env: dict[str, str], *, windows: bool) -> list[str]:
+def child_run_command(fixture: ChildTraceFixture, executable: Path, env: dict[str, str], *,
+                      windows: bool, output_dir: Path | None = None) -> list[str]:
     """Select arguments for the fixture's native host.
 
     Args:
@@ -256,10 +258,15 @@ def child_run_command(fixture: ChildTraceFixture, executable: Path, env: dict[st
         executable: Built program.
         env: Child process environment.
         windows: Whether the child runs on Windows.
+        output_dir: Optional trusted directory for temporary publication.
 
     Returns:
         The executable and its arguments as separate entries.
     """
+    if fixture.name == "source_indexer":
+        return [str(executable), str(fixture.path.parent), str((output_dir or executable.parent) / "index.tsv")]
+    if fixture.name == "binary_copier":
+        return [str(executable), str(fixture.path), str(executable.parent / "copy.bin")]
     if windows and fixture.name == "temp_main":
         # MSYS2's shared default can fail parent inspection. Exercise creation under the profile.
         return [str(executable), env["LOCALAPPDATA"]]
@@ -312,10 +319,15 @@ def run_child_fixture(
 
     started = time.perf_counter()
     try:
-        executed = run_captured_binary_output(
-            child_run_command(fixture, executable, trace_env, windows=os.name == "nt"), cwd=REPO_ROOT, env=trace_env,
-            stdout_path=child_out, stderr_path=trace_path,
-        )
+        with ExitStack() as stack:
+            output_dir = case_dir
+            if os.name == "nt" and fixture.name == "source_indexer":
+                # Trace artifacts can reside under a shared MSYS2 temporary directory.
+                output_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=trace_env["LOCALAPPDATA"])))
+            command = child_run_command(fixture, executable, trace_env, windows=os.name == "nt", output_dir=output_dir)
+            executed = run_captured_binary_output(
+                command, cwd=REPO_ROOT, env=trace_env, stdout_path=child_out, stderr_path=trace_path,
+            )
     except OSError as exc:
         run_seconds = time.perf_counter() - started
         return result("RUN_FAIL", f"child launch failed: {exc}")

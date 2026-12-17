@@ -1,6 +1,6 @@
 # L1 Initiative 0011 - Stabilization for Compilers and Tools
 
-- Version: 2026-12-11
+- Version: 2026-12-17
 - Status: Active
 - Kind: Initiative
 - Open plans:
@@ -28,7 +28,7 @@ membership entries. Compiler migration away from private native helpers is separ
 | Entropy, temporary objects, processes and pipes | [l1/work/initiatives/closed/0006-process-and-host-services.md][process]                     | Complete on all four native platforms                                                 |
 | Typed string formatting                         | [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][format]                | Complete                                                                              |
 | Semantic dependency discovery                   | [l1/work/initiatives/closed/0010-explicit-profiles-and-composable-builds.md][profiles]      | Complete on all four native platforms                                                 |
-| Public-API acceptance programs                  | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]  | Build driver verified on all four platforms. Source indexer and binary copier remain. |
+| Public-API acceptance programs                  | [l1/work/plans/features/2026-10-29-stabilization-acceptance-programs-noref.md][acceptance]  | Build driver verified on all four platforms. Both new programs passed on macOS Intel. |
 | Capability audit                                | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][coverage] | Ready for audit                                                                       |
 | Documentation and fresh artifact acceptance     | Existing compiler, reference and productization gates                                       | Before stability declaration                                                          |
 
@@ -39,8 +39,8 @@ membership entries. Compiler migration away from private native helpers is separ
    four platforms.
 3. Typed formatting is complete. Explicit profile composition and semantic dependency discovery passed exhaustive L1 CI
    on all four platforms.
-4. Complete the source indexer and bounded-memory binary copier alongside the verified build driver. When all three pass
-   on all four platforms, close the acceptance plan with a linked L2 plan to migrate compiler helpers to L1 stdlib APIs.
+4. Verify the source indexer and binary copier on Linux, macOS ARM and Windows UCRT64. When all three programs pass on
+   all four platforms, close the acceptance plan with a linked L2 plan to migrate compiler helpers to L1 stdlib APIs.
 5. Reconcile the capability audit and documentation, complete native compiler validation and fresh L1 artifact
    acceptance, then select the stable L1 baseline.
 

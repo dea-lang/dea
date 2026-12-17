@@ -1,0 +1,59 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module tool_io;
+
+import std.file;
+import std.bytes as bytes;
+import std.os;
+import std.io;
+
+/**
+ * Report the operation and captured OS cause before returning failure.
+ *
+ * @param operation Failed step.
+ * @param name Affected path.
+ * @param error Captured cause.
+ * @return False for propagation.
+ */
+func failed(operation: string, name: string, error: OsError) -> bool {
+    let kind = "os-error";
+    if (is(error.kind, NotFound)) { kind = "not-found"; }
+    if (is(error.kind, AlreadyExists)) { kind = "already-exists"; }
+    if (is(error.kind, NoSpace)) { kind = "no-space"; }
+    if (is(error.kind, TimedOut)) { kind = "timeout"; }
+    err_printl_s(operation + " " + kind + " " + name + ": " + error_message(error));
+    return false;
+}
+
+/**
+ * Consume an open result even after an earlier transfer failure.
+ *
+ * @param result Owned result.
+ * @param name Path for close diagnostics.
+ * @return Whether cleanup succeeded.
+ */
+func finish(result: OpenFileResult, name: string) -> bool {
+    match (free_open_file_result(result)) {
+        Closed => { return true; }
+        CloseFailed(error) => { return failed("close", name, error); }
+    }
+}
+
+/**
+ * Drain a valid prefix, retrying short writes through the public complete-write API.
+ *
+ * @param output Borrowed destination.
+ * @param name Destination path.
+ * @param buffer Reusable storage.
+ * @param size Valid bytes in this chunk.
+ * @return Whether the entire prefix was written.
+ */
+func write_chunk(output: File*, name: string, buffer: bytes::ByteBuffer*, size: int) -> bool {
+    match (write_all(output, buffer, 0, size)) {
+        WriteComplete(count) => { return count == size; }
+        WriteAllFailed(done, error) => { return failed("write", name, error); }
+        WriteAllTimedOut(done, error) => { return failed("write", name, error); }
+    }
+}

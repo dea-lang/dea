@@ -1,0 +1,151 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+module source_indexer;
+
+import std.dir as dir;
+import std.file;
+import std.fs as fs;
+import std.os;
+import std.path as path;
+import std.bytes as bytes;
+import std.system as system;
+import std.temp as temp;
+import std.text;
+import tool_io;
+
+/**
+ * Count LF bytes in source contents, including across chunk boundaries.
+ *
+ * @param input Borrowed module handle.
+ * @param name Native input path.
+ * @return Number of line terminators or null on error.
+ */
+func count_lf(input: File*, name: string) -> long? {
+    let total = 0 as long;
+    with (let buffer = bytes::create() => bytes::free(buffer)) {
+        bytes::resize(buffer, 4096);
+        let more = true;
+        while (more) {
+            match (read_some(input, buffer, 0, bytes::size(buffer))) {
+                Eof => { more = false; }
+                Read(count) => {
+                    let i = 0;
+                    while (i < count) {
+                        if (bytes::get(buffer, i) == '\n') { total = total + (1 as long); }
+                        i = i + 1;
+                    }
+                }
+                ReadFailed(error) => { failed("read", name, error); return null; }
+                ReadTimedOut(error) => { failed("read", name, error); return null; }
+            }
+        }
+    }
+    return total;
+}
+
+/**
+ * Emit one root-relative path and its LF count.
+ *
+ * @param output Borrowed temporary file.
+ * @param name Native module path.
+ * @param relative Slash-separated index key.
+ * @return Whether reading, closing and writing succeeded.
+ */
+func index_module(output: File*, name: string, relative: string) -> bool {
+    let result = open(name, OpenOptions(ReadOnly, OpenExisting, false));
+    match (result) {
+        OpenFileFailed(error) => { return failed("open", name, error); }
+        OpenedFile(input) => {
+            let count = count_lf(input, name);
+            if (!finish(result, name) || count == null) { return false; }
+            let row = relative + "\t" + long_to_string(count as long) + "\n";
+            with (let data = bytes::from_string(row) => bytes::free(data)) {
+                return write_chunk(output, "index", data, bytes::size(data));
+            }
+        }
+    }
+}
+
+/**
+ * Traverse sorted siblings depth first without following symbolic links.
+ *
+ * @param output Borrowed temporary file.
+ * @param root Directory to enumerate.
+ * @param prefix Relative directory prefix including its trailing slash.
+ * @return Whether every selected module was indexed.
+ */
+func walk(output: File*, root: string, prefix: string) -> bool {
+    with (let result = dir::entries_sort_default(dir::read_all(root)) => dir::free_entries_result(result)) {
+        match (result) {
+            EntriesFailed(error) => { return failed("list", root, error); }
+            Entries(entries) => {
+                let i = 0;
+                while (i < dir::entries_size(entries)) {
+                    let entry = dir::entries_get(entries, i);
+                    let name = path::join(root, entry.name);
+                    let relative = prefix + entry.name;
+                    match (fs::symlink_metadata(name)) {
+                        MetadataFailed(error) => { return failed("inspect", name, error); }
+                        FoundMetadata(info) => {
+                            if (is(info.file_type, fs::Directory)) {
+                                if (!walk(output, name, relative + "/")) { return false; }
+                            } else if (is(info.file_type, fs::RegularFile) && path::has_extension(entry.name, "l1")) {
+                                if (!index_module(output, name, relative)) { return false; }
+                            }
+                        }
+                    }
+                    i = i + 1;
+                }
+                return true;
+            }
+        }
+    }
+}
+
+/**
+ * Replace the index only after a complete traversal and successful close.
+ *
+ * @param root Source directory.
+ * @param target Index destination.
+ * @return Zero on success, one on any operation or cleanup failure.
+ */
+func publish(root: string, target: string) -> int {
+    let result = temp::create_file(path::parent(target));
+    match (result) {
+        TempFileFailed(primary, rollback) => {
+            failed("temporary", target, primary.error);
+            if (rollback != null) { failed("rollback", target, (rollback as temp::Failure).error); }
+            return 1;
+        }
+        CreatedFile(name, output, owner) => {
+            let ok = walk(output, root, "");
+            if (is(close(output), Closed) && ok) {
+                match (fs::replace(name, target)) {
+                    FsFailed(error) => { ok = failed("replace", target, error); }
+                    FsOk => {}
+                }
+            }
+            let outcome = temp::close_and_remove(result);
+            if (outcome.close_failure != null) {
+                ok = failed("close", name, (outcome.close_failure as temp::Failure).error);
+            }
+            if (outcome.removal_failure != null) {
+                ok = failed("remove", name, (outcome.removal_failure as temp::Failure).error);
+            }
+            if (ok) { return 0; }
+            return 1;
+        }
+    }
+}
+
+/**
+ * Index a source directory into the requested destination.
+ *
+ * @return Publication status or two for invalid arguments.
+ */
+func main() -> int {
+    if (system::argc() != 3) { return 2; }
+    return publish(system::argv(1), system::argv(2));
+}

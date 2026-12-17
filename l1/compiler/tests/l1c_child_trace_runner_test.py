@@ -40,6 +40,7 @@ def test_selection_and_commands(root: Path) -> None:
         [case.name for case in fixtures] == [
             "math_int_trace_main", "wide_math_main", "os_error_main", "filesystem_main", "directory_main", "bytes_main",
             "format_main", "file_main", "range_action_main", "entropy_main", "temp_main", "pipe_main", "process_main",
+            "source_indexer", "binary_copier",
         ],
         "wrong default children",
     )
@@ -98,6 +99,17 @@ def test_selection_and_commands(root: Path) -> None:
             "POSIX temp child lost host default coverage")
     require(runner.child_run_command(fixtures[0], temp_exe, {}, windows=True) == [str(temp_exe)],
             "unrelated Windows child received temp arguments")
+    indexer, copier = runner.select_child_fixtures(["source_indexer", "binary_copier"])
+    for tool in (indexer, copier):
+        require(tool.parent_test == "stabilization_test.py" and tool.required_families == {"mem", "arc"},
+                "stabilization child lost its parent test or trace requirements")
+    trusted = root / "private output"
+    require(runner.child_run_command(indexer, temp_exe, {}, windows=True, output_dir=trusted)
+            == [str(temp_exe), str(indexer.path.parent), str(trusted / "index.tsv")],
+            "indexer must publish inside the selected directory")
+    require(runner.child_run_command(copier, temp_exe, {}, windows=False)
+            == [str(temp_exe), str(copier.path), str(root / "copy.bin")],
+            "copier must create a separate output in its case directory")
     original_windows = bootstrap.is_windows_host
     try:
         bootstrap.is_windows_host = lambda: True

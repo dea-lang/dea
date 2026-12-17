@@ -165,6 +165,14 @@ CHILD_TRACE_FIXTURES = (
         12, "process_main", TESTS_DIR / "fixtures/process_runtime/process_main.l1",
         "process_runtime_test.py", frozenset({"mem", "arc"}),
     ),
+    ChildTraceFixture(
+        13, "source_indexer", TESTS_DIR / "fixtures/stabilization/source_indexer.l1",
+        "stabilization_test.py", frozenset({"mem", "arc"}),
+    ),
+    ChildTraceFixture(
+        14, "binary_copier", TESTS_DIR / "fixtures/stabilization/binary_copier.l1",
+        "stabilization_test.py", frozenset({"mem", "arc"}),
+    ),
 )
 
 
