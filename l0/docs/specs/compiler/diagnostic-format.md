@@ -1,6 +1,6 @@
 # Diagnostic Output Format Spec
 
-Version: 2026-04-14
+Version: 2026-12-17
 
 Normative specification for compiler diagnostic output in both Stage 1 and Stage 2.
 
@@ -91,6 +91,12 @@ No code:
 - The caret line uses the same gutter width filled with spaces.
 
 ### Carets
+
+Source columns count Unicode code points starting at one. The end column is exclusive. A literal spans its complete
+physical spelling, including opening and closing delimiters, escape sequences, leading zeros and a sign tokenized with
+the integer. An enclosing expression ends after its last token. For example, the seven columns of `"hello"` include both
+double quotes. Decoding the literal or normalizing an escape does not change this range. Lexer errors retain their own
+recovery spans. Byte offsets and terminal cell widths are separate from these source coordinates.
 
 - `caret_width = max(1, end_col - start_col)`: at least one `^`.
 - When the span crosses lines, carets extend to end of the source line.

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from l0_analysis import VarRefResolution
 from l0_ast import Expr, IntLiteral, StringLiteral, BoolLiteral, NullLiteral, VarRef, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, TryExpr, TypeExpr, NewExpr, ByteLiteral
 from l0_resolve import resolve_symbol, ResolveErrorKind
+from l0_signatures import layout_key
 from l0_symbols import SymbolKind, Symbol
 from l0_types import Type, FuncType, BuiltinType, StructType, EnumType, PointerType, NullableType, NullType, format_type
 from l0_check_compat import TypeCompatibility
@@ -134,7 +135,7 @@ class ExpressionInference:
             if local_scope_idx is not None:
                 local_ty = self.state._local_scopes[local_scope_idx][expr.name]
                 if local_ty is None:
-                    self.state._rejected_function_uses += 1
+                    self.state._unavailable_uses += 1
                     return None
                 self.state._store_var_resolution(expr, VarRefResolution.LOCAL)
                 if self.state._is_guarded_cleanup_header_ref(expr.name, local_scope_idx):
@@ -186,10 +187,13 @@ class ExpressionInference:
         if sym.kind is SymbolKind.FUNC:
             name = f"{'.'.join(expr.module_path)}::{expr.name}" if expr.module_path else expr.name
             self.state._error(expr, f"[TYP-0151] function '{name}' cannot be used as a value in L0")
-            self.state._rejected_function_uses += 1
+            self.state._unavailable_uses += 1
             return None
 
-        if sym.kind is SymbolKind.LET and sym.type is not None:
+        if sym.kind is SymbolKind.LET:
+            if sym.type is None or layout_key(sym.type) in self.state.analysis.unavailable_layouts:
+                self.state._unavailable_uses += 1
+                return None
             # Top-level let bindings have their resolved type
             self.state._store_var_resolution(expr, VarRefResolution.MODULE)
             return sym.type
@@ -198,6 +202,9 @@ class ExpressionInference:
         if sym.kind is SymbolKind.ENUM_VARIANT and isinstance(sym.type, FuncType):
             self.state._store_var_resolution(expr, VarRefResolution.MODULE)
             variant_type = sym.type
+            if layout_key(variant_type.result) in self.state.analysis.unavailable_layouts:
+                self.state._unavailable_uses += 1
+                return None
             if len(variant_type.params) == 0:
                 enum_type = variant_type.result
                 if isinstance(enum_type, EnumType):
@@ -447,7 +454,7 @@ class ExpressionInference:
         sym = sym_result.symbol
         if sym is None and expr.callee.module_path is None and self.lookup._is_rejected_local(expr.callee.name):
             # The initializer explains why this name cannot be called. Other arguments can still fail.
-            self.state._rejected_function_uses += 1
+            self.state._unavailable_uses += 1
             for arg in expr.args:
                 self._infer_expr(arg)
             return None
@@ -492,6 +499,8 @@ class ExpressionInference:
             self.state._error(expr, f"[TYP-0181] symbol '{expr.callee.name}' is not callable")
             return None
 
+        if (sym.module.name, sym.name) in self.state.analysis.failed_functions:
+            return self._unavailable_call(expr)
         callee_ty = sym.type
         if not isinstance(callee_ty, FuncType):
             if callee_ty is not None:
@@ -517,6 +526,16 @@ class ExpressionInference:
                                  context_descriptor=f"argument {index + 1} to function '{expr.callee.name}'")
         return callee_ty.result
 
+    def _unavailable_call(self, expr: CallExpr | NewExpr) -> None:
+        """Check arguments independently when a call has no usable signature.
+
+        Args:
+            expr: Call or construction with an unavailable dependency.
+        """
+        self.state._unavailable_uses += 1
+        for arg in expr.args:
+            self._infer_expr(arg)
+
     def _infer_struct_constructor(self, expr: CallExpr, sym: Symbol) -> Type | None:
         """Infer type for a struct constructor call."""
         assert isinstance(expr.callee, VarRef)
@@ -531,6 +550,8 @@ class ExpressionInference:
             struct_name = expr.callee.name
             struct_type = StructType(module_name, struct_name)
 
+        if (module_name, struct_name) in self.state.analysis.unavailable_layouts:
+            return self._unavailable_call(expr)
         # Look up struct info to get field types
         info = self.state.struct_infos.get((module_name, struct_name))
         if info is None:
@@ -570,6 +591,8 @@ class ExpressionInference:
 
         variant_type = sym.type
         enum_type = variant_type.result
+        if layout_key(enum_type) in self.state.analysis.unavailable_layouts:
+            return self._unavailable_call(expr)
 
         if not isinstance(enum_type, EnumType):
             self.state._error(expr, f"[TYP-9209] internal error: variant '{variant_name}' does not produce enum type")
@@ -638,6 +661,9 @@ class ExpressionInference:
             obj_ty = obj_ty.inner
 
         if isinstance(obj_ty, StructType):
+            if layout_key(obj_ty) in self.state.analysis.unavailable_layouts:
+                self.state._unavailable_uses += 1
+                return None
             info = self.state.struct_infos.get((obj_ty.module, obj_ty.name))
             if info is None:
                 return None
@@ -792,6 +818,8 @@ class ExpressionInference:
                 return PointerType(enum_ty) if enum_ty else None
             return self.state._error(expr, f"[TYP-0280] unknown type in 'new' expression")
 
+        if layout_key(base_ty) in self.state.analysis.unavailable_layouts:
+            return self._unavailable_call(expr)
         if isinstance(base_ty, EnumType):
             return self.state._error(expr, f"[TYP-0281] cannot allocate enum type '{format_type(base_ty)}' without a variant")
 

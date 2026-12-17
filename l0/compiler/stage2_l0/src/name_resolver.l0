@@ -368,7 +368,7 @@ func nr_define_local(env: ModuleEnv*, diags: DiagCollector*, name: string, sym: 
         nr_span_diag_error(
             diags,
             "RES-0010",
-            "duplicate top-level definition of '" + name + "' in module '" + env.module_name,
+            "duplicate top-level definition of '" + name + "' in module '" + env.module_name + "'",
             env.module_ptr.filename,
             sym.span
         );

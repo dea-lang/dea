@@ -205,9 +205,9 @@ func test_typing_toplet_initializer_err() {
         let result = analysis_analyze_entry(sp, "typing_toplet_initializer_err", cfg);
         assert(analysis_has_errors(result), "expected top-level initializer typing errors");
         assert(count_diag_code(result, "TYP-0050") == 1, "expected one top-level void annotation diagnostic");
-        assert(count_diag_code(result, "TYP-0310") == 2, "expected two top-level initializer mismatches");
+        assert(count_diag_code(result, "TYP-0310") == 1, "expected only the independent initializer mismatch");
         assert(has_diag_start(result, "TYP-0310", 9, 1), "expected the independent initializer mismatch");
-        assert(has_diag_start(result, "TYP-0310", 13, 1), "expected a mismatch on the first duplicate binding");
+        assert(has_diag_start(result, "RES-0010", 14, 1), "expected a duplicate at the later declaration");
         assert(count_diag_code(result, "TYP-0243") == 1, "expected one invalid top-level ord diagnostic");
         assert(count_diag_code(result, "TYP-0700") == 1, "expected one top-level byte literal range diagnostic");
         assert(count_diag_code(result, "SIG-0030") == 1, "expected one top-level inference diagnostic");

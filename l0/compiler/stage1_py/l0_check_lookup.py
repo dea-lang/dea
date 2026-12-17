@@ -21,7 +21,7 @@ class SemanticLookup:
 
         Args:
             name: The name of the variable.
-            typ: Resolved type, or None for a rejected function value.
+            typ: Resolved type, or None when the initializer depends on an unavailable value.
             node: The AST node where the declaration occurs.
         """
         assert self.state._local_scopes, "no active scope"
@@ -77,7 +77,7 @@ class SemanticLookup:
         return None
 
     def _is_rejected_local(self, name: str) -> bool:
-        """Check whether the nearest local has an invalid function initializer.
+        """Check whether the nearest local has an unavailable initializer.
 
         Args:
             name: Unqualified name in the current scope.
@@ -208,6 +208,7 @@ class SemanticLookup:
                 )
                 return None
             if result.error is TypeResolveErrorKind.UNRESOLVED_ALIAS:
+                self.state._unavailable_uses += 1
                 self.state._error(
                     tref,
                     f"[TYP-0270] type alias '{result.name}' in module '{module_name}'"

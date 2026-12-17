@@ -245,6 +245,8 @@ class Token:
     diagnostic: Diagnostic | None = None
     diagnostics: list[Diagnostic] | None = None
     recovery: Token | None = None
+    # Exclusive source column before escape normalization (literals are single-line).
+    end_column: int | None = None
 
     def __repr__(self) -> str:
         """Returns a string representation of the token."""
@@ -355,6 +357,7 @@ class Lexer:
                               recovery: Token) -> Token:
         """Move newly emitted recoverable diagnostics into a wrapper token."""
         if len(self.diagnostics) == diagnostic_start:
+            recovery.end_column = self.column
             return recovery
         deferred = self.diagnostics[diagnostic_start:]
         del self.diagnostics[diagnostic_start:]

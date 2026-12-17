@@ -271,3 +271,22 @@ def test_cross_module_cycle(tmp_path):
     # Should have cycle error
     assert result.has_errors()
     assert any("cycle" in diag.message.lower() for diag in result.diagnostics)
+
+
+def test_cycle_ownership_and_unavailable_layouts(tmp_path):
+    """Report one real path per component and propagate only inline dependencies."""
+    result = _analyze_single(tmp_path, "main", """\
+        module main;
+        struct Dependent { a: A; }
+        struct A { b: B; }
+        struct B { a: A; e: E; }
+        enum E { More(b: B?); }
+        struct C { c: C; }
+        struct Pointer { p: Dependent*?; }
+        func invalid(d: Dependent) -> int { return false; }
+    """)
+    assert result.unavailable_layouts == {("main", name) for name in ("Dependent", "A", "B", "E", "C")}
+    assert result.failed_functions == {("main", "invalid")}
+    a, c = result.diagnostics
+    assert a.line == 3 and "[SIG-0040]" in a.message and "main::A -> main::B -> main::A" in a.message
+    assert c.line == 6 and "[SIG-0040]" in c.message and "main::C -> main::C" in c.message

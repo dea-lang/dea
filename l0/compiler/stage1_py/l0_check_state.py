@@ -59,9 +59,9 @@ class CheckerState:
 
         # Per-function state (set in _check_function)
         self._current_func_type: FuncType | None = None
-        # A rejected function value binds its name for recovery without assigning it a type.
+        # An initializer with an unavailable dependency still binds its name for recovery.
         self._local_scopes: list[dict[str, Type | None]] = []
-        self._rejected_function_uses = 0
+        self._unavailable_uses = 0
         self._alive_scopes: list[dict[str, bool]] = []  # definite liveness (True=usable)
         self._return_paths: bool = False  # does current path guarantee a return?
         self._breakable_loop_depth: int = 0  # depth of loops allowing 'break'/'continue'

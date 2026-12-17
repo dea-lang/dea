@@ -315,10 +315,10 @@ def test_typecheck_toplet_duplicate_error(tmp_path):
         module test;
 
         let x: int = 1;
-        let x: int = 2;
+        let x: string = "text";
 
         func main() -> int {
-            return 0;
+            return x;
         }
     """)
 
@@ -328,9 +328,10 @@ def test_typecheck_toplet_duplicate_error(tmp_path):
     result = driver.analyze("test")
 
     assert result.has_errors()
-    # Check that there's an error about duplicate declaration
-    error_messages = [str(d) for d in result.diagnostics]
-    assert any("Duplicate" in msg or "duplicate" in msg for msg in error_messages)
+    assert [(d.message.split()[0], d.line) for d in result.diagnostics] == [("[RES-0010]", 5)]
+    sym = result.module_envs["test"].locals["x"]
+    assert sym.node is result.cu.modules["test"].decls[0]
+    assert sym.type == result.let_types["test", "x"]
 
 
 # ============================================================================

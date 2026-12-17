@@ -644,6 +644,8 @@ func test_case_default_recovery_byte_literal_span() {
         "}\n";
     expect_diag_code_present(src, "PAR-0235");
     expect_diag_code_span(src, "PAR-0235", 0, 5, 11, 5, 14);
+    let unicode = "module main;\nfunc f() { case (1) { 1 \"è🌍\" => 1; } }";
+    expect_diag_code_span(unicode, "PAR-0235", 0, 2, 25, 2, 29);
 }
 
 /**

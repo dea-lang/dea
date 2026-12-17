@@ -139,7 +139,7 @@ class LocalScopeResolver:
             for decl in module.decls:
                 if isinstance(decl, FuncDecl) and not decl.is_extern:
                     fe = self._build_function_env(module_name, decl)
-                    self.function_envs[(module_name, decl.name)] = fe
+                    self.function_envs.setdefault((module_name, decl.name), fe)
         return self.function_envs
 
     def get_block_scope(self, block: Block) -> Scope | None:

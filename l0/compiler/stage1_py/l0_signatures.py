@@ -17,10 +17,8 @@ from l0_symbols import SymbolKey, ModuleEnv, SymbolKind, Symbol
 from l0_types import (
     L0_PRIMITIVE_TYPES,
     Type,
-    BuiltinType,
     StructType,
     EnumType,
-    PointerType,
     NullableType,
     FuncType,
     get_builtin_type,
@@ -115,6 +113,9 @@ class SignatureResolver:
         self.struct_infos: dict[SymbolKey, StructInfo] = {}
         self.enum_infos: dict[SymbolKey, EnumInfo] = {}
         self.let_types: dict[SymbolKey, Type] = {}
+        self.failed_functions: set[SymbolKey] = set()
+        self.unavailable_layouts: set[SymbolKey] = set()
+        self._reported_alias_cycles: set[SymbolKey] = set()
 
     def resolve(self) -> None:
         """Resolve all top-level signatures in the compilation unit.
@@ -134,6 +135,11 @@ class SignatureResolver:
     def _resolve_module_signatures(self, env: ModuleEnv) -> None:
         """Resolve all declarations within a single module."""
         for decl in env.module.decls:
+            sym = env.locals.get(decl.name)
+            if sym is None:
+                continue
+            if sym.node is not decl and not (isinstance(decl, LetDecl) and sym.kind is SymbolKind.LET):
+                continue
             if isinstance(decl, StructDecl):
                 self._resolve_struct(env, decl)
             elif isinstance(decl, EnumDecl):
@@ -285,6 +291,9 @@ class SignatureResolver:
             alias_stack = set()
 
         if key in alias_stack:
+            if key in self._reported_alias_cycles:
+                return None
+            self._reported_alias_cycles.add(key)
             self._emit(
                 diag_from_node(
                     kind="error",
@@ -320,7 +329,7 @@ class SignatureResolver:
             return None
 
         target_tref = decl.target
-        target_type = self._resolve_type_ref(env, target_tref, alias_stack)
+        target_type = self._resolve_type_ref(self.module_envs[sym.module.name], target_tref, alias_stack)
 
         alias_stack.remove(key)
 
@@ -345,7 +354,7 @@ class SignatureResolver:
             assert isinstance(field, FieldDecl)
             ftype = self._resolve_type_ref(env, field.type)
             if ftype is None:
-                # error already emitted
+                self.unavailable_layouts.add((env.name, decl.name))
                 continue
             fields_info.append(StructFieldInfo(name=field.name, type=ftype))
 
@@ -370,6 +379,7 @@ class SignatureResolver:
                 assert isinstance(field, FieldDecl)
                 ftype = self._resolve_type_ref(env, field.type)
                 if ftype is None:
+                    self.unavailable_layouts.add((env.name, decl.name))
                     continue
                 field_types.append(ftype)
             variant_infos[variant.name] = EnumVariantInfo(
@@ -408,6 +418,7 @@ class SignatureResolver:
             ok = False
 
         if not ok:
+            self.failed_functions.add((env.name, decl.name))
             return
 
         ft = FuncType(tuple(param_types), result_type)
@@ -427,7 +438,8 @@ class SignatureResolver:
     def _resolve_let(self, env: ModuleEnv, decl: LetDecl) -> None:
         """Resolve or infer the type for a module-level 'let' binding."""
         let_sym = env.locals.get(decl.name)
-        if let_sym is None:
+        key = (env.name, decl.name)
+        if let_sym is None or key in self.let_types:
             return
 
         # Resolve type annotation if present
@@ -450,8 +462,8 @@ class SignatureResolver:
                 )
                 return
 
+        let_sym.node = decl
         let_sym.type = let_type
-        key = (env.name, decl.name)
         self.let_types[key] = let_type
 
     def _infer_literal_type(self, env: ModuleEnv, expr : Expr) -> Type | None:
@@ -517,122 +529,135 @@ class SignatureResolver:
                         return EnumType(sym.module.name, decl.name)
         return None
 
-    def _extract_value_type_dependencies(self, typ: Type) -> set[SymbolKey]:
-        """Extract type dependencies for value fields only (pointer-free)."""
-        if isinstance(typ, PointerType):
-            # Pointers don't create dependencies
-            return set()
-
-        elif isinstance(typ, NullableType):
-            # Nullable pointer (T*?) - no dependency
-            if isinstance(typ.inner, PointerType):
-                return set()
-            # Value-optional of user type (T?) - depends on T
-            return self._extract_value_type_dependencies(typ.inner)
-
-        elif isinstance(typ, StructType):
-            return {(typ.module, typ.name)}
-
-        elif isinstance(typ, EnumType):
-            return {(typ.module, typ.name)}
-
-        elif isinstance(typ, BuiltinType):
-            return set()
-
-        elif isinstance(typ, FuncType):
-            return set()
-
-        else:
-            # Unknown type - conservatively return no dependencies
-            return set()
-
     def _detect_value_type_cycles(self) -> None:
-        """Detect and report cycles in value-type definitions.
+        """Find strongly connected layouts, then invalidate their by-value consumers."""
+        # Insertion order is the diagnostic tie-breaker, independent of imports and hash seeds.
+        graph: dict[SymbolKey, list[SymbolKey]] = {}
+        for module in sorted(self.module_envs):
+            env = self.module_envs[module]
+            for decl in env.module.decls:
+                if not isinstance(decl, (StructDecl, EnumDecl)):
+                    continue
+                symbol = env.locals.get(decl.name)
+                if symbol is None or symbol.node is not decl:
+                    continue
+                key = (module, decl.name)
+                if isinstance(decl, StructDecl):
+                    types = [field.type for field in self.struct_infos[key].fields]
+                else:
+                    types = [ty for variant in self.enum_infos[key].variants.values() for ty in variant.field_types]
+                graph[key] = [dep for ty in types if (dep := layout_key(ty)) is not None]
 
-        Value-type cycles (where A contains B and B contains A directly) create
-        infinite-size types and are prohibited. Pointers must be used to
-        break such cycles.
-        """
-        # dependency graph maps (module, type) to the set of (module, type) it depends on for value fields
-        graph: dict[SymbolKey, set[SymbolKey]] = {}
+        users = {key: [] for key in graph}
+        for key, deps in graph.items():
+            for dep in deps:
+                if dep in users:
+                    users[dep].append(key)
+                else:
+                    self.unavailable_layouts.add(key)
 
-        # Process all structs
-        for (mod_name, struct_name), struct_info in self.struct_infos.items():
-            key = (mod_name, struct_name)
-            deps = set()
+        # Kosaraju's two passes, with explicit stacks for long chains of legal layouts.
+        finished = []
+        seen = set()
+        for start in graph:
+            if start in seen:
+                continue
+            seen.add(start)
+            stack = [(start, iter(users[start]))]
+            while stack:
+                node, edges = stack[-1]
+                child = next(edges, None)
+                if child is None:
+                    finished.append(node)
+                    stack.pop()
+                elif child not in seen:
+                    seen.add(child)
+                    stack.append((child, iter(users[child])))
 
-            for field in struct_info.fields:
-                field_deps = self._extract_value_type_dependencies(field.type)
-                deps.update(field_deps)
+        components = {}
+        cyclic = set()
+        for root in reversed(finished):
+            if root in components:
+                continue
+            # Dependencies outside this component were already classified.
+            members = [root]
+            components[root] = root
+            unavailable = False
+            for node in members:
+                if node in self.unavailable_layouts:
+                    unavailable = True
+                for dep in graph[node]:
+                    if dep not in components and dep in graph:
+                        components[dep] = root
+                        members.append(dep)
+                    elif dep in self.unavailable_layouts:
+                        unavailable = True
+            if len(members) > 1 or root in graph[root]:
+                cyclic.add(root)
+                unavailable = True
+            if unavailable:
+                self.unavailable_layouts.update(members)
 
-            graph[key] = deps
+        for anchor in graph:
+            component = components[anchor]
+            if component not in cyclic:
+                continue
+            cyclic.remove(component)
+            path = _cycle_path(anchor, component, components, users)
+            description = " -> ".join(f"{module}::{name}" for module, name in path)
+            module, name = anchor
+            env = self.module_envs[module]
+            self._emit(diag_from_node(
+                kind="error",
+                message=f"[SIG-0040] Value-type cycle detected: {description}. Consider using pointers to break the cycle.",
+                module_name=module, filename=env.module.filename, node=env.locals[name].node,
+            ))
 
-        # Process all enums
-        for (mod_name, enum_name), enum_info in self.enum_infos.items():
-            key = (mod_name, enum_name)
-            deps = set()
+        for key, signature in self.func_types.items():
+            if any(layout_key(ty) in self.unavailable_layouts for ty in (*signature.params, signature.result)):
+                self.failed_functions.add(key)
 
-            for variant_info in enum_info.variants.values():
-                for field_type in variant_info.field_types:
-                    field_deps = self._extract_value_type_dependencies(field_type)
-                    deps.update(field_deps)
 
-            graph[key] = deps
+def layout_key(ty: Type) -> SymbolKey | None:
+    """Identify the nominal layout needed to store a value.
 
-        # Perform topological sort to detect cycles
-        from collections import deque
+    Args:
+        ty: Resolved field, parameter or result type.
 
-        in_degree = {node: len(graph[node]) for node in graph}
-        queue = deque([node for node, degree in in_degree.items() if degree == 0])
-        processed = []
+    Returns:
+        The inline layout key, or None for pointers and primitive values.
+    """
+    while isinstance(ty, NullableType):
+        ty = ty.inner
+    if isinstance(ty, (StructType, EnumType)):
+        return ty.module, ty.name
+    return None
 
-        while queue:
-            node = queue.popleft()
-            processed.append(node)
 
-            # Reduce in-degree of dependents
-            for dependent in graph:
-                if node in graph[dependent]:
-                    in_degree[dependent] -= 1
-                    if in_degree[dependent] == 0:
-                        queue.append(dependent)
+def _cycle_path(anchor: SymbolKey, component: SymbolKey, components: dict[SymbolKey, SymbolKey],
+                users: dict[SymbolKey, list[SymbolKey]]) -> list[SymbolKey]:
+    """Find a shortest real cycle through the reporting declaration.
 
-        # Check for cycles
-        if len(processed) != len(graph):
-            # Find nodes involved in cycle
-            unresolved = [node for node in graph if node not in processed]
+    Args:
+        anchor: Earliest declaration of the cyclic component.
+        component: Component identifier.
+        components: Component identifiers for all declarations.
+        users: Reverse edges in declaration order.
 
-            # Format cycle details for error message
-            cycle_parts = []
-            for node in unresolved[:3]:  # Limit to first 3 for readability
-                deps = [f"{m}::{n}" for m, n in graph.get(node, set()) if (m, n) in unresolved]
-                node_str = f"{node[0]}::{node[1]}"
-                if deps:
-                    cycle_parts.append(f"{node_str} depends on {', '.join(deps)}")
-
-            cycle_desc = "; ".join(cycle_parts)
-
-            # Find a struct or enum decl in the cycle to attach the diagnostic to
-            first_node = unresolved[0]
-            module = self.cu.modules.get(first_node[0])
-            target_decl = None
-
-            if module:
-                for decl in module.decls:
-                    if isinstance(decl, (StructDecl, EnumDecl)) and decl.name == first_node[1]:
-                        target_decl = decl
-                        break
-
-            self._emit(
-                diag_from_node(
-                    kind="error",
-                    message=(
-                        f"[SIG-0040] Value-type cycle detected: {cycle_desc}. "
-                        f"This creates infinite-size types. "
-                        f"Consider using pointers to break the cycle."
-                    ),
-                    module_name=first_node[0],
-                    filename=module.filename if module else None,
-                    node=target_decl
-                )
-            )
+    Returns:
+        A closed sequence of by-value dependencies.
+    """
+    queue = [anchor]
+    successor = {}
+    for node in queue:
+        for parent in users[node]:
+            if components[parent] != component or parent in successor:
+                continue
+            successor[parent] = node
+            if parent == anchor:
+                path = [anchor, node]
+                while path[-1] != anchor:
+                    path.append(successor[path[-1]])
+                return path
+            queue.append(parent)
+    raise AssertionError("cyclic component has no path back to its anchor")

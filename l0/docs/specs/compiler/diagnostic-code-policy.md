@@ -1,6 +1,6 @@
 # Diagnostic Code Policy
 
-Version: 2026-12-16
+Version: 2026-12-17
 
 Normative L0 Stage 1/Stage 2 supplement for compiler diagnostic-code assignment and reuse.
 
@@ -45,6 +45,26 @@ Non-equivalent examples:
 3. Family parity alone is insufficient; `TYP-*` or `ICE-*` similarity does not satisfy this policy.
 4. If no Stage 1 equivalent exists, Stage 2 MAY introduce a new code, provided it is unused across the repository.
 
+## Semantic recovery
+
+After a clean parse, both stages check each declaration using the facts available for that declaration. Any error still
+prevents code generation. Warnings alone permit it.
+
+- Report `RES-0010` on every duplicate module declaration. The first declaration determines the symbol kind. For
+  repeated module-level `let` bindings, retain the first successfully resolved or inferred type together with its own
+  initializer. Preserve earlier resolution errors. A mismatch in that initializer remains an error even if a later
+  declaration would type-check. If no type resolves, the binding is unavailable. Qualified and open imports see the same
+  selected declaration.
+- Skip a function body if its signature cannot resolve or needs an unavailable inline layout. Reserve `TYP-0002` for
+  unexpectedly missing internal signature state. A body error leaves its resolved signature usable by callers. For a
+  call without a usable signature, check the argument expressions independently and suppress checks requiring the
+  missing signature. An inferred local depending on an unavailable value retains its name for recovery.
+- Report `SIG-0020` at each participating alias. An expression naming an unresolved alias still receives `TYP-0270` at
+  the use. Separately, report `SIG-0040` once per cyclic strongly connected component of the inline layout graph. Struct
+  fields, enum payloads and nullable inline values contribute edges. Pointers end the dependency. Select the earliest
+  member by module name and then declaration order, and show a closed path through it. Incomplete layouts, cycles and
+  their inline dependents are unavailable. A declaration that only depends on a cycle gets no cycle report.
+
 ## Checking semantic diagnostics
 
 `make test-stage2` runs
@@ -52,7 +72,7 @@ Non-equivalent examples:
 from `l0/`. It compares both compilers on each top-level typing and semantics fixture. The comparison preserves repeated
 reports and checks the exit status, severity, code, source file, starting line and column, and visible caret width. For
 a multiline span, the CLI shows only the first line. The separate trigger and message tests cover code presence and
-selected wording.
+selected wording. The recovery fixtures also specify the expected diagnostics independently of both compilers.
 
 ## ICE Rule
 

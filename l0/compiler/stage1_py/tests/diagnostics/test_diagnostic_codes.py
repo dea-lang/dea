@@ -877,8 +877,21 @@ def test_unresolved_alias_in_function_body(analyze_single):
         type B = A;
         func foo() -> int { let x: int = 1 as A; return x; }
     """))
-    uses = [(d.line, d.column) for d in result.diagnostics if "[TYP-0270]" in d.message]
-    assert uses == [(4, 39)]
+    assert [(d.message.split()[0], d.line, d.column) for d in result.diagnostics] == [
+        ("[SIG-0020]", 2, 1), ("[SIG-0020]", 3, 1), ("[TYP-0270]", 4, 39)
+    ]
+
+
+def test_independent_signature_error(analyze_single):
+    """Skip only a function with an unusable signature, keeping other bodies available."""
+    result = analyze_single("main", dedent("""\
+        module main;
+        func broken(x: Missing) -> int { return "skip"; }
+        func bad() -> int { return "hello"; }
+    """))
+    assert [(d.message.split()[0], d.line, d.column, d.end_column) for d in result.diagnostics] == [
+        ("[SIG-0019]", 2, 16, 23), ("[TYP-0315]", 3, 28, 35)
+    ]
 
 
 @pytest.mark.parametrize("code", _all_codes())

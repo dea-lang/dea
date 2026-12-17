@@ -285,6 +285,19 @@ func etc_check_uncallable_args(self: ExpressionTypeChecker*, expr: ExprNode*) {
 }
 
 /**
+ * Preserve independent argument diagnostics when no result type can be inferred.
+ *
+ * @param self Expression checker state.
+ * @param expr Call or construction with an unavailable dependency.
+ * @return Null to suppress checks requiring the unavailable result.
+ */
+func etc_unavailable_call(self: ExpressionTypeChecker*, expr: ExprNode*) -> Type*? {
+    self.unavailable_uses = self.unavailable_uses + 1;
+    etc_check_uncallable_args(self, expr);
+    return null;
+}
+
+/**
  * Check one supplied argument against its corresponding parameter or field.
  *
  * @param self Expression checker state.
@@ -340,8 +353,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
     let target = etc_lookup_symbol(self, callee.text_value, callee.module_path, null);
     if (target == null) {
         if (callee.module_path == null && etc_is_rejected_local(self, callee.text_value)) {
-            self.rejected_function_uses = self.rejected_function_uses + 1;
-            etc_check_uncallable_args(self, expr);
+            return etc_unavailable_call(self, expr);
         } else if (callee.module_path == null &&
             nr_module_env_is_ambiguous(self.current_env as ModuleEnv*, callee.text_value)) {
             etc_diag_error(self, "TYP-0189", "ambiguous identifier '" + callee.text_value + "'", unit.path, expr.span);
@@ -359,7 +371,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
     let signatures = self.result.signatures as SignatureTables*;
     if (ord(sym.kind) == ord(SYM_FUNC)) {
         let signature = sig_lookup_func_type(signatures, sym.module_name, sym.name);
-        if (signature == null) return null;
+        if (signature == null) return etc_unavailable_call(self, expr);
         let fn = signature as Type*;
         etc_set_var_res(self, expr.expr_a, VAR_RES_MODULE);
         etc_set_expr_type(self, expr.expr_a, fn);
@@ -378,6 +390,10 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
         let resolved = etc_symbol_as_type(sym);
         if (resolved != null && ord((resolved as Type*).kind) == ord(TY_STRUCT)) {
             let ty = resolved as Type*;
+            if (!sig_layout_available(signatures, ty)) {
+                type_free(ty);
+                return etc_unavailable_call(self, expr);
+            }
             let info = sig_lookup_struct_info(signatures, ty.module_name, ty.name);
             if (info == null) return ty;
             let fields = (info as StructInfo*).fields;
@@ -396,6 +412,10 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
 
     if (ord(sym.kind) == ord(SYM_ENUM_VARIANT)) {
         let ty = type_new_enum(sym.module_name, sym.owner_name);
+        if (!sig_layout_available(signatures, ty)) {
+            type_free(ty);
+            return etc_unavailable_call(self, expr);
+        }
         let info = sig_lookup_enum_info(signatures, sym.module_name, sym.owner_name);
         if (info == null) return ty;
         let variant = etc_find_enum_variant_info(info as EnumInfo*, sym.name);
@@ -442,6 +462,11 @@ func etc_infer_field(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNo
     }
 
     if (ord(base_ty.kind) == ord(TY_STRUCT)) {
+        if (!sig_layout_available(self.result.signatures as SignatureTables*, base_ty)) {
+            type_free(l_ty);
+            self.unavailable_uses = self.unavailable_uses + 1;
+            return null;
+        }
         let info = sig_lookup_struct_info(self.result.signatures as SignatureTables*, base_ty.module_name, base_ty.name);
         if (info != null) {
             let fields = (info as StructInfo*).fields;
@@ -578,7 +603,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
             let local_ty: Type*? = null;
             if (expr.module_path == null && expr.name_qualifier == null) {
                 if (etc_is_rejected_local(self, expr.text_value)) {
-                    self.rejected_function_uses = self.rejected_function_uses + 1;
+                    self.unavailable_uses = self.unavailable_uses + 1;
                     return null;
                 }
                 local_ty = etc_lookup_local(self, expr.text_value);
@@ -612,7 +637,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                             etc_diag_error(self, "TYP-0151",
                                 "function '" + etc_nested_symbol_path_simple(expr) + "' cannot be used as a value in L0",
                                 unit.path, expr.span);
-                            self.rejected_function_uses = self.rejected_function_uses + 1;
+                            self.unavailable_uses = self.unavailable_uses + 1;
                         } else if (ord(s.kind) == ord(SYM_STRUCT) || ord(s.kind) == ord(SYM_ENUM) ||
                             ord(s.kind) == ord(SYM_TYPE_ALIAS)) {
                             etc_diag_error(self, "TYP-0151", "type name '" + expr.text_value + "' cannot be used as a value", unit.path, expr.span);
@@ -623,7 +648,10 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                 let variant = etc_find_enum_variant_info(enum_info as EnumInfo*, s.name);
                                 variant_has_fields = variant != null && vec_size((variant as EnumVariantInfo*).field_types) > 0;
                             }
-                            if (variant_has_fields) {
+                            if (ss_has((self.result.signatures as SignatureTables*).unavailable_layouts,
+                                sig_key(s.module_name, s.owner_name))) {
+                                self.unavailable_uses = self.unavailable_uses + 1;
+                            } else if (variant_has_fields) {
                                 etc_diag_error(self, "TYP-0152", "enum variant '" + expr.text_value + "' requires constructor arguments", unit.path, expr.span);
                             } else {
                                 etc_set_var_res(self, expr_id, VAR_RES_MODULE);
@@ -631,11 +659,11 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                             }
                         } else {
                             etc_set_var_res(self, expr_id, VAR_RES_MODULE);
-                            if (s.resolved_type != null) {
+                            let tables = self.result.signatures as SignatureTables*;
+                            if (s.resolved_type != null && sig_layout_available(tables, s.resolved_type as Type*)) {
                                 ty = type_clone(s.resolved_type as Type*);
                             } else if (ord(s.kind) == ord(SYM_LET)) {
-                                let lt = sig_lookup_let_type(self.result.signatures as SignatureTables*, s.module_name, s.name);
-                                if (lt != null) ty = type_clone(lt as Type*);
+                                self.unavailable_uses = self.unavailable_uses + 1;
                             }
                         }
                     } else {
@@ -724,6 +752,8 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     target_ref.pointer_depth == 0 &&
                     !target_ref.is_nullable) {
                     let s = sym as Symbol*;
+                    if (ss_has((self.result.signatures as SignatureTables*).unavailable_layouts,
+                        sig_key(s.module_name, s.owner_name))) return etc_unavailable_call(self, expr);
                     let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
                     if (enum_info != null) {
                         let variants = (enum_info as EnumInfo*).variants;
@@ -762,6 +792,10 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     let base_ty = etc_resolve_expr_type_ref(self, target_ref);
                     if (base_ty != null) {
                         let base = base_ty as Type*;
+                        if (!sig_layout_available(self.result.signatures as SignatureTables*, base)) {
+                            type_free(base);
+                            return etc_unavailable_call(self, expr);
+                        }
                         if (arg_count == 0 && ord(base.kind) != ord(TY_ENUM)) {
                             with (let visited = ss_create() => ss_free(visited)) {
                                 let failure = etc_default_failure(self.result.signatures as SignatureTables*, base, visited);

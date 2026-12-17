@@ -1,0 +1,17 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery_calls;
+
+import recovery.errors;
+
+func broken(x: Missing) -> int { return "skipped"; }
+func independent_error() -> int { return "wrong"; }
+func use() -> int {
+    let x = broken(unknown);
+    let y = x;
+    let z: string = independent_error();
+    return broken(y);
+}

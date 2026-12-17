@@ -28,6 +28,8 @@ class AnalysisResult:
         context: Cross-cutting compiler options and configuration.
         module_envs: Module-level symbol environments keyed by module name.
         func_types: Function signatures keyed by (module_name, decl_name).
+        failed_functions: Declarations with missing types or unavailable by-value layouts.
+        unavailable_layouts: Incomplete or cyclic layouts and their inline dependents.
         struct_infos: Struct definitions keyed by (module_name, decl_name).
         enum_infos: Enum definitions keyed by (module_name, decl_name).
         func_envs: Function scope information keyed by (module_name, decl_name).
@@ -46,6 +48,8 @@ class AnalysisResult:
 
     # Keys are (module_name, decl_name)
     func_types: dict[SymbolKey, FuncType] = field(default_factory=dict)
+    failed_functions: set[SymbolKey] = field(default_factory=set)
+    unavailable_layouts: set[SymbolKey] = field(default_factory=set)
     struct_infos: dict[SymbolKey, StructInfo] = field(default_factory=dict)
     enum_infos: dict[SymbolKey, EnumInfo] = field(default_factory=dict)
     func_envs: dict[SymbolKey, FunctionEnv] = field(default_factory=dict)

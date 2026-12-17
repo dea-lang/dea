@@ -762,18 +762,21 @@ func token_text_for_width(tok: Token) -> string {
 }
 
 /**
- * Compute the display width of a token for diagnostics.
+ * Measure one physical token spelling, including literal delimiters.
  *
  * @param tok Token to measure.
- * @return Width of the token text in bytes.
+ * @return Number of Unicode code points in the source spelling.
  */
 func token_width(tok: Token) -> int {
-    match (tok.token_type) {
-        TT_BYTE(t, v) => { return len_s(t) + 2; }
-        TT_STRING(t, v) => { return len_s(t) + 2; }
-        _ => {}
+    let text = token_text_for_width(tok);
+    let width = len_s(text);
+    if (tok_is_string(tok) || tok_is_byte(tok)) {
+        width = width + 2;
+        for (let i = 0; i < len_s(text); i = i + 1) {
+            if (us_is_utf8_continuation(char_at_s(text, i))) width = width - 1;
+        }
     }
-    return len_s(token_text_for_width(tok));
+    return width;
 }
 
 /**
@@ -796,20 +799,7 @@ func ps_span_start(self: ParserState*) -> Span {
  */
 func ps_extend_span(self: ParserState*, start: Span) -> Span {
     let here = ps_last(self);
-    // Match Stage 1 token text in code points. Parser errors still include literal delimiters.
-    let text = token_text_for_width(here);
-    let width = len_s(text);
-    if (tok_is_string(here)) {
-        for (let i = 0; i < len_s(text); i = i + 1) {
-            if (us_is_utf8_continuation(char_at_s(text, i))) width = width - 1;
-        }
-    }
-    return Span(
-        start.start_line,
-        start.start_column,
-        here.line,
-        here.column + width
-    );
+    return Span(start.start_line, start.start_column, here.line, here.column + token_width(here));
 }
 
 /**

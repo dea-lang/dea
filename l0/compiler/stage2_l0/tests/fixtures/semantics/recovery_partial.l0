@@ -1,0 +1,19 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery_partial;
+
+type A = B;
+type B = A;
+struct Broken { bad: Missing; }
+struct Parent { child: Broken?; }
+func invalid(x: Parent) -> int { return "skip"; }
+func alias_param(x: A) -> int { return "skip"; }
+func other() -> int {
+    let a = new Broken(one);
+    let b = Broken(two);
+    let c: int = 1 as A;
+    return c;
+}

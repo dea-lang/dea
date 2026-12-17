@@ -258,11 +258,13 @@ func tr_resolve_alias(tables: SignatureTables*, nr: NameResolution*, env: Module
 
     let key = tr_key(sym.module_name, sym.name);
     if (ss_has(seen, key)) {
+        if (ss_has(tables.reported_alias_cycles, key)) return null;
+        ss_add(tables.reported_alias_cycles, key);
         tr_diag_error(
             diags,
             "SIG-0020",
             "cyclic type alias involving '" + sym.name + "' in module '" + sym.module_name + "'",
-            env.module_ptr.filename,
+            (nr_env_find(nr, sym.module_name) as ModuleEnv*).module_ptr.filename,
             sym.span
         );
         return null;

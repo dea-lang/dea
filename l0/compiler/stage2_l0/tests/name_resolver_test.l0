@@ -146,7 +146,11 @@ func test_duplicate_top_level_reports_error() {
         let names = nr_resolve(state, diags);
 
         assert(!driver_has_errors(state), "expected no driver errors");
-        assert(has_diag_code(diags, "RES-0010"), "expected RES-0010 duplicate top-level diagnostic");
+        assert(diag_count(diags) == 1, "expected exactly one duplicate declaration");
+        let duplicate = diag_get(diags, 0);
+        assert(duplicate.code == "RES-0010" &&
+            duplicate.message == "duplicate top-level definition of 'item' in module 'dup_main'",
+            "expected the duplicate name and owning module");
 
         nr_free(names);
         driver_state_free(state);

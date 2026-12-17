@@ -172,6 +172,8 @@ class L0Driver:
         sr.resolve()
         result.diagnostics.extend(sr.diagnostics)
         result.func_types = sr.func_types
+        result.failed_functions = sr.failed_functions
+        result.unavailable_layouts = sr.unavailable_layouts
         result.struct_infos = sr.struct_infos
         result.enum_infos = sr.enum_infos
         result.let_types = sr.let_types

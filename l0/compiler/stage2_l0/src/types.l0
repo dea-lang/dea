@@ -6,6 +6,7 @@
 module types;
 
 import std.hashmap;
+import std.hashset;
 import std.string;
 import std.text;
 import std.vector;
@@ -88,6 +89,8 @@ struct SignatureTables {
     struct_infos: StringPtrMap*; // key -> StructInfo*
     enum_infos: StringPtrMap*;   // key -> EnumInfo*
     let_types: StringPtrMap*;    // key -> Type*
+    unavailable_layouts: StringSet*; // Incomplete, cyclic or transitively unusable by value.
+    reported_alias_cycles: StringSet*; // One diagnostic per participating alias.
 }
 
 /**
@@ -506,6 +509,8 @@ func sig_tables_free(self: SignatureTables*) {
             type_free(spm_slot_value(self.let_types, let_i) as Type*);
         }
     }
+    ss_free(self.unavailable_layouts);
+    ss_free(self.reported_alias_cycles);
     spm_free(self.func_types);
     spm_free(self.struct_infos);
     spm_free(self.enum_infos);

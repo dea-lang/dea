@@ -218,7 +218,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             self.next_stmt_unreachable = false;
         }
         ST_LET => {
-            let rejected_before = self.rejected_function_uses;
+            let rejected_before = self.unavailable_uses;
             let declare_local = false;
             if (stmt.type_ref != null) {
                 let ann_ty = etc_resolve_expr_type_ref(self, stmt.type_ref as TypeRef*);
@@ -253,12 +253,12 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         declare_local = true;
                     }
                     type_free(expr_ty);
-                } else if (self.rejected_function_uses == rejected_before) {
+                } else if (self.unavailable_uses == rejected_before) {
                     etc_diag_error(self, "TYP-0051", "initializer for '" + stmt.name + "' type mismatch",
                         unit.path, stmt.span);
                 }
             }
-            let rejected = !declare_local && self.rejected_function_uses != rejected_before;
+            let rejected = !declare_local && self.unavailable_uses != rejected_before;
             etc_check_local_declaration(self, stmt.name, stmt.span, rejected);
             if (declare_local) {
                 etc_alive_declare(self, stmt.name);
@@ -852,14 +852,13 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
  * @param env Function environment to check.
  */
 func etc_check_function(self: ExpressionTypeChecker*, env: FunctionEnv*) {
+    let sym = nr_module_env_local(self.current_env as ModuleEnv*, env.func_name);
+    if (!sig_is_declaration(sym, env.func_decl.span)) return;
+    let func_type = sig_lookup_func_type(self.result.signatures as SignatureTables*, env.module_name, env.func_name);
+    if (func_type == null) return;
     self.current_func = env;
     self.current_scope = env.root_scope;
     etc_alive_scope_push(self, env.root_scope);
-    let func_type = sig_lookup_func_type(self.result.signatures as SignatureTables*, env.module_name, env.func_name);
-    if (func_type == null) {
-        etc_alive_scope_pop(self);
-        return;
-    }
     self.current_ret_type = (func_type as Type*).result;
     let body_flow = etc_check_stmt(self, env.func_decl.body);
     if (!(env.func_decl as FuncDecl*).is_extern &&

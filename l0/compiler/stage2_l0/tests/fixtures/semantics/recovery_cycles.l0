@@ -1,0 +1,17 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery_cycles;
+
+struct Dependent { a: A; }
+struct A { b: B; }
+struct B { a: A; other: E; }
+struct C { c: C; }
+enum E { Wrap(b: B?); }
+enum F { Again(g: G); }
+struct G { f: F; }
+struct Legal { next: Legal*?; }
+func dependent(x: Dependent) -> int { return "skipped"; }
+func pointer(x: Dependent*) -> int { return "checked"; }

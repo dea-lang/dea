@@ -33,7 +33,7 @@ class _ParseSyncException(Exception):
 
 
 def token_len(tok: Token) -> int:
-    """Calculate the display length of a token.
+    """Measure the physical token spelling in source code points.
 
     Args:
         tok: The token to measure.
@@ -41,6 +41,8 @@ def token_len(tok: Token) -> int:
     Returns:
         The length of the token's text, accounting for literal quotes.
     """
+    if tok.end_column is not None:
+        return tok.end_column - tok.column
     if tok.kind in (TokenKind.STRING, TokenKind.BYTE):
         # Account for the quotes around string and byte literals
         return len(tok.text) + 2
@@ -268,7 +270,7 @@ class Parser:
             start.start_line,
             start.start_column,
             here.line,
-            here.column + len(here.text),
+            here.column + token_len(here),
         )
 
     def _get_dotted_module_name(self, first: Token) -> list[str]:

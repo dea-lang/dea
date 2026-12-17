@@ -219,3 +219,21 @@ def test_declaration_recovery_preserves_scope(broken, unclosed_body):
     assert has_error_code(parser.diagnostics, "PAR-9401")
     assert has_error_code(parser.diagnostics, "PAR-0123")
     assert [decl.name for decl in module.decls] == ["kept", "later"]
+
+
+@pytest.mark.parametrize("spelling", ['"hello"', '""', r'"a\"b"', '"è🌍"', '"a" + "è"', "'a'", r"'\u0041'", "-0042"])
+def test_complete_literal_span(analyze_single, spelling):
+    """Retain physical spelling through parsing and semantic diagnostics."""
+    prefix = "func bad() -> bool { return "
+    result = analyze_single("main", f"module main;\n{prefix}{spelling}; }}")
+    diag, = result.diagnostics
+    assert "[TYP-0315]" in diag.message
+    start = len(prefix) + 1
+    assert (diag.line, diag.column, diag.end_line, diag.end_column) == (2, start, 2, start + len(spelling))
+
+
+def test_parser_literal_span_counts_delimiters_once(analyze_single):
+    """Use code-point columns for quoted case-arm recovery tokens."""
+    result = analyze_single("main", 'module main;\nfunc f() { case (1) { 1 "è🌍" => 1; } }')
+    diag, = diags_for_code(result.diagnostics, "PAR-0235")
+    assert (diag.line, diag.column, diag.end_line, diag.end_column) == (2, 25, 2, 29)

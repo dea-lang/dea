@@ -15,6 +15,7 @@ import util.diag;
 import ast;
 import driver;
 import name_resolver;
+import signature_layouts;
 import symbols;
 import type_resolve;
 import types;
@@ -60,6 +61,20 @@ func sig_top_decl_span(top: TopLevelDecl*) -> Span {
         TD_TYPE_ALIAS => { return (top.data as TypeAliasDecl*).span; }
         TD_LET => { return (top.data as LetDecl*).span; }
     }
+}
+
+/**
+ * Match a declaration to its local symbol within the same module.
+ *
+ * @param sym Symbol selected by name lookup.
+ * @param span Candidate declaration span.
+ * @return True for the declaration whose signature is retained.
+ */
+func sig_is_declaration(sym: Symbol*?, span: Span) -> bool {
+    if (sym == null) return false;
+    let selected = (sym as Symbol*).span;
+    return selected.start_line == span.start_line && selected.start_column == span.start_column &&
+        selected.end_line == span.end_line && selected.end_column == span.end_column;
 }
 
 /**
@@ -163,7 +178,14 @@ func sig_lookup_func_type(self: SignatureTables*, module_name: string, name: str
     if (value == null) {
         return null;
     }
-    return value as Type*;
+    let fn = value as Type*;
+    if (ss_size(self.unavailable_layouts) == 0) return fn;
+    if (!sig_layout_available(self, fn.result as Type*)) return null;
+    let params = fn.params as VectorBase*;
+    for (let i = 0; i < vec_size(params); i = i + 1) {
+        if (!sig_layout_available(self, ptr_vec_get(params, i) as Type*)) return null;
+    }
+    return fn;
 }
 
 /**
@@ -220,7 +242,7 @@ func sig_lookup_let_type(self: SignatureTables*, module_name: string, name: stri
  * @return New signature tables.
  */
 func sig_make_tables() -> SignatureTables* {
-    return new SignatureTables(spm_create(), spm_create(), spm_create(), spm_create());
+    return new SignatureTables(spm_create(), spm_create(), spm_create(), spm_create(), ss_create(), ss_create());
 }
 
 /**
@@ -248,7 +270,8 @@ func sig_resolve_struct(tables: SignatureTables*, nr: NameResolution*, env: Modu
         }
 
         if (!ok) {
-            return;
+            // Retain resolved edges for cycle detection, but never consume a partial layout.
+            ss_add(tables.unavailable_layouts, sig_key(env.module_name, decl.name));
         }
 
         let info = new StructInfo(
@@ -302,7 +325,8 @@ func sig_resolve_enum(tables: SignatureTables*, nr: NameResolution*, env: Module
         }
 
         if (!ok) {
-            return;
+            // Retain resolved edges for cycle detection, but never consume a partial layout.
+            ss_add(tables.unavailable_layouts, sig_key(env.module_name, decl.name));
         }
 
         let info = new EnumInfo(
@@ -473,6 +497,8 @@ func sig_symbol_is_zero_field_enum_variant(sym: Symbol*) -> bool {
  */
 func sig_resolve_let(tables: SignatureTables*, nr: NameResolution*, env: ModuleEnv*, driver_state: DriverState*,
                      decl: LetDecl*, diags: DiagCollector*) {
+    let key = sig_key(env.module_name, decl.name);
+    if (spm_get(tables.let_types, key) != null) return;
     let let_type: Type*? = null;
     if (decl.type_ref != null) {
         with (let seen = ss_create() => ss_free(seen)) {
@@ -496,134 +522,64 @@ func sig_resolve_let(tables: SignatureTables*, nr: NameResolution*, env: ModuleE
         return;
     }
 
-    let key = sig_key(env.module_name, decl.name);
-    let previous = spm_get(tables.let_types, key);
-    if (previous != null) type_free(previous as Type*);
     spm_put(tables.let_types, key, let_type as void*);
     let sym_opt = nr_module_env_local(env, decl.name);
     if (sym_opt != null) {
         let sym = sym_opt as Symbol*;
+        sym.decl_ptr = decl as void*;
+        sym.span = decl.span;
         symbol_set_type_clone(sym, let_type as Type*);
     }
 }
 
 /**
- * Collect value-type dependencies referenced by a type.
+ * Check whether a value has a complete inline layout. Pointers terminate the dependency.
  *
- * @param ty Type to inspect.
- * @param out Set that receives fully qualified dependency keys.
+ * @param tables Signature tables after layout classification.
+ * @param ty Resolved value type.
+ * @return True when no unavailable layout is needed.
  */
-func sig_extract_dependencies(ty: Type*, out: StringSet*) {
-    if (ord(ty.kind) == ord(TY_POINTER)) {
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_NULLABLE)) {
-        let inner = ty.inner as Type*;
-        if (ord(inner.kind) == ord(TY_POINTER)) {
-            return;
-        }
-        sig_extract_dependencies(inner, out);
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_STRUCT) || ord(ty.kind) == ord(TY_ENUM)) {
-        ss_add(out, sig_key(ty.module_name, ty.name));
-    }
+func sig_layout_available(tables: SignatureTables*, ty: Type*) -> bool {
+    if (ss_size(tables.unavailable_layouts) == 0) return true;
+    if (ord(ty.kind) == ord(TY_NULLABLE)) return sig_layout_available(tables, ty.inner as Type*);
+    if (ord(ty.kind) != ord(TY_STRUCT) && ord(ty.kind) != ord(TY_ENUM)) return true;
+    return !ss_has(tables.unavailable_layouts, sig_key(ty.module_name, ty.name));
 }
 
 /**
- * Visit one value-type node in the cycle-detection graph.
+ * Classify inline dependencies and diagnose cycles in module and declaration order.
  *
- * @param tables Signature tables containing resolved struct and enum metadata.
- * @param key Fully qualified type key to visit.
- * @param visiting DFS stack set for cycle detection.
- * @param visited Set of nodes already proven acyclic.
- * @return `true` if this visit reaches a value-type cycle.
- */
-func sig_cycle_visit(tables: SignatureTables*, key: string, visiting: StringSet*, visited: StringSet*) -> bool {
-    if (ss_has(visited, key)) {
-        return false;
-    }
-    if (ss_has(visiting, key)) {
-        return true;
-    }
-
-    ss_add(visiting, key);
-
-    let struct_info = spm_get(tables.struct_infos, key);
-    if (struct_info != null) {
-        let info = struct_info as StructInfo*;
-        with (let deps = ss_create() => ss_free(deps)) {
-            for (let i = 0; i < vec_size(info.fields); i = i + 1) {
-                let field = ptr_vec_get(info.fields, i) as StructFieldInfo*;
-                sig_extract_dependencies(field.field_type, deps);
-            }
-            for (let dep_i = 0; dep_i < ss_capacity(deps); dep_i = dep_i + 1) {
-                if (!ss_slot_occupied(deps, dep_i)) {
-                    continue;
-                }
-                if (sig_cycle_visit(tables, ss_slot_key(deps, dep_i), visiting, visited)) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    let enum_info = spm_get(tables.enum_infos, key);
-    if (enum_info != null) {
-        let info2 = enum_info as EnumInfo*;
-        with (let deps2 = ss_create() => ss_free(deps2)) {
-            for (let i = 0; i < vec_size(info2.variants); i = i + 1) {
-                let variant = ptr_vec_get(info2.variants, i) as EnumVariantInfo*;
-                for (let j = 0; j < vec_size(variant.field_types); j = j + 1) {
-                    sig_extract_dependencies(ptr_vec_get(variant.field_types, j) as Type*, deps2);
-                }
-            }
-            for (let dep2_i = 0; dep2_i < ss_capacity(deps2); dep2_i = dep2_i + 1) {
-                if (!ss_slot_occupied(deps2, dep2_i)) {
-                    continue;
-                }
-                if (sig_cycle_visit(tables, ss_slot_key(deps2, dep2_i), visiting, visited)) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    ss_remove(visiting, key);
-    ss_add(visited, key);
-    return false;
-}
-
-/**
- * Report the first declaration that depends on a value-type cycle.
- *
- * Stage 1 visits structs in declaration order followed by enums. A dependency
- * path can reach the same cycle through several fields or declarations.
- *
- * @param tables Signature tables to inspect.
- * @param nr Module environments in resolution order.
- * @param diags Diagnostic collector.
+ * @param tables Signature tables retaining the unavailable layout keys.
+ * @param nr Name resolution containing the canonical declarations.
+ * @param diags Signature diagnostics.
  */
 func sig_detect_value_type_cycles(tables: SignatureTables*, nr: NameResolution*, diags: DiagCollector*) {
-    with (let visiting = ss_create() => ss_free(visiting),
-          let visited = ss_create() => ss_free(visited)) {
-        for (let pass = 0; pass < 2; pass = pass + 1) {
-            for (let i = 0; i < nr_env_count(nr); i = i + 1) {
-                let env = nr_env_get(nr, i);
-                let mod = env.module_ptr;
-                for (let j = 0; j < vec_size(mod.decls); j = j + 1) {
-                    let top = ptr_vec_get(mod.decls, j) as TopLevelDecl*;
-                    if (pass == 0 && ord(top.kind) != ord(TD_STRUCT)) continue;
-                    if (pass == 1 && ord(top.kind) != ord(TD_ENUM)) continue;
-                    let key = sig_key(env.module_name, sig_top_decl_name(top));
-                    if (sig_cycle_visit(tables, key, visiting, visited)) {
-                        sig_diag_error(diags, "SIG-0040",
-                            "Value-type cycle detected involving " + key + ". Consider using pointers to break the cycle.",
-                            mod.filename, sig_top_decl_span(top));
-                        return;
-                    }
-                }
+    with (let modules = sv_create(nr_env_count(nr)) => sv_free(modules),
+          let nodes = ptr_vec_create(16) => layout_nodes_free(nodes)) {
+        for (let i = 0; i < nr_env_count(nr); i = i + 1) {
+            sv_push(modules, nr_env_get(nr, i).module_name);
+        }
+        sv_sort(modules);
+        for (let i = 0; i < sv_size(modules); i = i + 1) {
+            let env = nr_env_find(nr, sv_get(modules, i)) as ModuleEnv*;
+            let mod = env.module_ptr;
+            for (let j = 0; j < vec_size(mod.decls); j = j + 1) {
+                let top = ptr_vec_get(mod.decls, j) as TopLevelDecl*;
+                if (ord(top.kind) != ord(TD_STRUCT) && ord(top.kind) != ord(TD_ENUM)) continue;
+                let name = sig_top_decl_name(top);
+                let sym = nr_module_env_local(env, name);
+                if (!sig_is_declaration(sym, sig_top_decl_span(top))) continue;
+                layout_add_node(nodes, sig_key(env.module_name, name), mod.filename, sig_top_decl_span(top));
             }
+        }
+        layout_classify(tables, nodes);
+        for (let i = 0; i < vec_size(nodes); i = i + 1) {
+            let node = ptr_vec_get(nodes, i) as LayoutNode*;
+            let root = node.component as LayoutNode*;
+            if (!root.cyclic) continue;
+            root.cyclic = false;
+            sig_diag_error(diags, "SIG-0040", "Value-type cycle detected: " + layout_cycle_path(node) +
+                ". Consider using pointers to break the cycle.", node.filename, node.span);
         }
     }
 }
@@ -648,16 +604,9 @@ func sig_resolve(driver_state: DriverState*, nr: NameResolution*, diags: DiagCol
             if (canonical_sym == null) {
                 continue;
             }
-            // Stage 1 checks the first initializer against the last resolved let type after a duplicate.
+            // Only a later let may supply the type and initializer of a failed let.
             let repeated_let = ord(top.kind) == ord(TD_LET) && ord((canonical_sym as Symbol*).kind) == ord(SYM_LET);
-            let canonical_span = (canonical_sym as Symbol*).span;
-            let top_span = sig_top_decl_span(top);
-            if (!repeated_let && (canonical_span.start_line != top_span.start_line ||
-                canonical_span.start_column != top_span.start_column ||
-                canonical_span.end_line != top_span.end_line ||
-                canonical_span.end_column != top_span.end_column)) {
-                continue;
-            }
+            if (!repeated_let && !sig_is_declaration(canonical_sym, sig_top_decl_span(top))) continue;
             match (top.kind) {
                 TD_STRUCT => {
                     sig_resolve_struct(tables, nr, env, top.data as StructDecl*, diags);

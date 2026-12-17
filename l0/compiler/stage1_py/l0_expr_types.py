@@ -12,6 +12,7 @@ from l0_check_flow import StatementFlow
 from l0_check_expr import ExpressionInference
 from l0_resolve import resolve_symbol
 from l0_symbols import SymbolKind
+from l0_signatures import layout_key
 from l0_types import NullableType, StructType, Type, format_type
 
 
@@ -51,13 +52,15 @@ class ExpressionTypeChecker:
         for env in self.state.module_envs.values():
             self.state._current_module = env.name
             for symbol in env.locals.values():
-                if isinstance(symbol.node, LetDecl) and symbol.type is not None:
+                if (isinstance(symbol.node, LetDecl) and symbol.type is not None
+                        and layout_key(symbol.type) not in self.state.analysis.unavailable_layouts):
                     self._check_top_level_initializer(symbol.node, symbol.type)
         self.state._current_module = None
 
         for key, func_env in self.state.func_envs.items():
-            if func_env.func.name not in self.state.module_envs[func_env.module_name].locals:
-                continue  # Name resolution already rejected the declaration.
+            symbol = self.state.module_envs[func_env.module_name].locals.get(func_env.func.name)
+            if symbol is None or symbol.node is not func_env.func or key in self.state.analysis.failed_functions:
+                continue
             func_type = self.state.func_types.get(key)
             if func_type is None:
                 # SignatureResolver should have produced this already

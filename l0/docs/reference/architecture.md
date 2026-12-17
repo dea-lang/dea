@@ -1,6 +1,6 @@
 # L0 Compiler Architecture
 
-Version: 2026-11-12
+Version: 2026-12-17
 
 This is the canonical architecture document for the current compiler pipeline. Stage 1 remains the reference
 implementation and Stage 2 mirrors the same pass structure through code generation and driver execution.
@@ -127,7 +127,9 @@ See [l0/README.md](../../README.md#install) for setup instructions, including Wi
 - Converts UTF-8 source text to `Token` list.
 - Uses `l0_types.py`'s `L0_PRIMITIVE_TYPES` as the shared Stage 1 authority for builtin token reservation, parser type
   lookahead, and semantic type construction. Native Stage 2 mirrors that authority in `builtin_types.l0`.
-- Tracks `line`/`column`; columns count Unicode code points.
+- Tracks one-based line and column coordinates in Unicode code points. Stage 1 retains the exclusive source column for
+  literals. Stage 2 keeps the original spelling alongside the decoded value and counts both quote delimiters. See
+  [l0/docs/specs/compiler/diagnostic-format.md](../specs/compiler/diagnostic-format.md#carets).
 - Handles keywords, literals, operators, punctuation, and comment skipping.
 - Wraps recoverable lexer diagnostics in `LEXER_ERROR` tokens with optional logical recovery tokens. Invalid-character
   runs (`LEX-0040`) have no recovery token and are skipped logically; malformed literals and integer diagnostics recover
@@ -157,7 +159,11 @@ See [l0/README.md](../../README.md#install) for setup instructions, including Wi
   - `struct_infos`
   - `enum_infos`
   - `let_types`
-- Detects alias cycles and value-type dependency cycles.
+- Keeps the selected module binding and its type together during duplicate recovery.
+- Detects alias recursion separately from by-value cycles. Both stages use an iterative implementation of Kosaraju's
+  algorithm to classify strongly connected components. Stage 2 builds its temporary graph in `signature_layouts.l0`. The
+  signature tables retain unavailable layout keys after graph cleanup. See
+  [l0/docs/decisions/0031-inline-layout-cycles.md](../decisions/0031-inline-layout-cycles.md).
 
 ### 2.5 Local Scope Resolver (`l0_locals.py`)
 
@@ -170,7 +176,9 @@ See [l0/README.md](../../README.md#install) for setup instructions, including Wi
 - Validates control-flow requirements (for example non-void return paths).
 - Tracks expression types in `AnalysisResult.expr_types`.
 - Records variable-resolution origin in `AnalysisResult.var_ref_resolution`.
-- Appends semantic diagnostics.
+- Continues checking independent initializers, functions and call arguments after semantic errors. The availability of
+  each signature and inline layout determines which checks can proceed. See
+  [l0/docs/specs/compiler/diagnostic-code-policy.md](../specs/compiler/diagnostic-code-policy.md#semantic-recovery).
 - `l0_expr_types.py` coordinates explicit `l0_check_*` collaborators; Stage 2 `expr_types.l0` coordinates `expr_types.*`
   modules. State owns lexical/liveness stacks and diagnostic replay. Lookup, compatibility, pattern validation, and
   expression liveness are lower-level responsibilities. Expression inference and statement/loop flow each retain their

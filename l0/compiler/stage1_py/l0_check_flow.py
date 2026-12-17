@@ -258,7 +258,7 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, LetStmt):
-            rejected_before = self.state._rejected_function_uses
+            rejected_before = self.state._unavailable_uses
             annot_ty = None  # type from annotation (if any)
             value_ty = None  # type from expression
 
@@ -267,6 +267,8 @@ class StatementFlow:
                 annot_ty = self.lookup._resolve_type_ref(stmt.type)
                 if annot_ty is None:  # error in type ref
                     self.state._error(stmt.type, f"[TYP-0040] cannot resolve type annotation for variable '{stmt.name}'")
+                    if self.state._unavailable_uses != rejected_before:
+                        self.lookup._declare_local(stmt.name, None, stmt)
                     return StmtFlow.FALLTHROUGH
                 if annot_ty is get_builtin_type("void"):
                     self.state._error(stmt, "[TYP-0050] variable cannot have type 'void'")
@@ -277,7 +279,7 @@ class StatementFlow:
                                             context_code="TYP-0310",
                                             context_descriptor=f"initializer for variable '{stmt.name}'")
                 if value_ty is None:
-                    if self.state._rejected_function_uses != rejected_before:
+                    if self.state._unavailable_uses != rejected_before:
                         self.lookup._declare_local(stmt.name, None, stmt)
                     return StmtFlow.FALLTHROUGH
 
@@ -292,7 +294,7 @@ class StatementFlow:
 
             # Type inference
             if value_ty is None:
-                if self.state._rejected_function_uses != rejected_before:
+                if self.state._unavailable_uses != rejected_before:
                     self.lookup._declare_local(stmt.name, None, stmt)
                 else:
                     self.state._error(stmt, f"[TYP-0051] initializer for '{stmt.name}' type mismatch")

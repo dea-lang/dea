@@ -853,14 +853,7 @@ func ls_read_valid_char_escape(self: LexerState*, single_byte: bool) -> EscapedC
                                                self.line, self.column, self.line, self.column);
                     return EscapedChar(cb_to_string(cb), 0);
                 }
-                // For single-byte character literals, convert to the \xHH form
-                let hex_str = int_to_string_base(char_value, 16);
-                cb_clear(cb);
-                cb_append_s(cb, "\\x");
-                if (char_value < 16) {
-                    cb_append(cb, '0'); // Pad with leading zero if needed
-                }
-                cb_append_s(cb, hex_str);
+                // Keep the source spelling for spans. C emission uses the decoded byte value.
             }
         }
         else if (is_octal_digit(c)) {

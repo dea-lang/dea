@@ -1,7 +1,7 @@
 # ADR-0009: Logical Lexer-Error Recovery Tokens and Code-Point Columns
 
 - Decision date: 2026-06-10
-- Last edited: 2026-08-24
+- Last edited: 2026-12-17
 - Status: Accepted
 
 ## Context
@@ -78,6 +78,7 @@ contract also does not require one identical physical token representation in ev
 
 ## Related Plans
 
+- [l0/work/plans/bug-fixes/closed/2026-12-16-semantic-error-recovery-and-literal-spans-noref.md](../../l0/work/plans/bug-fixes/closed/2026-12-16-semantic-error-recovery-and-literal-spans-noref.md)
 - [work/plans/bug-fixes/closed/2026-08-23-shared-lexer-recovery-expression-context-noref.md](../../work/plans/bug-fixes/closed/2026-08-23-shared-lexer-recovery-expression-context-noref.md):
   closed bug-fix plan that aligned signed-literal context with parser-visible recovery tokens
 - [work/plans/refactors/closed/2026-06-10-shared-lexer-error-recovery-tokens-and-codepoint-columns-noref.md](../../work/plans/refactors/closed/2026-06-10-shared-lexer-error-recovery-tokens-and-codepoint-columns-noref.md):

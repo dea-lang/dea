@@ -1,0 +1,15 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery_literals;
+
+func bad() -> int { return "hello"; }
+func empty() -> int { return ""; }
+func escaped() -> int { return "a\"b"; }
+func unicode() -> int { return "è🌍"; }
+func character() -> bool { return 'a'; }
+func escape_byte() -> bool { return '\u0041'; }
+func number() -> bool { return -0042; }
+func enclosing() -> int { return "a" + "è"; }

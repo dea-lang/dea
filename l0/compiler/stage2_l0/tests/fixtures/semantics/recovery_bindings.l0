@@ -1,0 +1,21 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery_bindings;
+
+import recovery.bindings;
+
+let first = 0;
+let first: string = "wrong";
+let first: bool = false;
+let missing: Absent = 0;
+let missing: Other = 0;
+let collides: int = 0;
+func collides() -> string { return 1; }
+
+func consume() -> int {
+    let v: int = missing;
+    return first + recovery.bindings::value;
+}

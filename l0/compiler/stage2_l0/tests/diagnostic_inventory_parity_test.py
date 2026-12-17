@@ -26,6 +26,63 @@ HEADER = re.compile(
 Inventory = Counter[tuple[str, str, str, int, int, int]]
 
 
+# Expected errors by file, line, code, column and width. A zero width denotes a whole declaration.
+RECOVERY_ERRORS = {
+    "recovery_literals": [
+        ("recovery_literals", line, "TYP-0315", column, width)
+        for line, (column, width) in enumerate(
+            [(28, 7), (30, 2), (32, 6), (32, 4), (35, 3), (37, 8), (32, 5), (34, 9)], 8
+        )
+    ],
+    "recovery_calls": [
+        ("recovery_calls", 10, "SIG-0019", 16, 7),
+        ("recovery_calls", 11, "TYP-0315", 42, 7),
+        ("recovery_calls", 13, "TYP-0159", 20, 7),
+        ("recovery_calls", 15, "TYP-0310", 21, 19),
+        ("recovery/errors", 8, "TYP-0315", 33, 5),
+    ],
+    "recovery_partial": [
+        ("recovery_partial", 8, "SIG-0020", 1, 0),
+        ("recovery_partial", 9, "SIG-0020", 1, 0),
+        ("recovery_partial", 10, "SIG-0019", 22, 7),
+        ("recovery_partial", 15, "TYP-0159", 24, 3),
+        ("recovery_partial", 16, "TYP-0159", 20, 3),
+        ("recovery_partial", 17, "TYP-0270", 23, 1),
+    ],
+    "recovery_cycles": [
+        *(("recovery_cycles", line, "SIG-0040", 1, 0) for line in (9, 11, 13)),
+        ("recovery_cycles", 17, "TYP-0315", 45, 9),
+    ],
+    "recovery_bindings": [
+        *(("recovery_bindings", line, "RES-0010", 1, 0) for line in (11, 12, 14, 16)),
+        *(("recovery/bindings", line, "RES-0010", 1, 0) for line in (9, 10, 12)),
+        ("recovery_bindings", 13, "SIG-0019", 14, 6),
+        ("recovery_bindings", 14, "SIG-0019", 14, 5),
+        ("recovery/bindings", 8, "SIG-0019", 12, 7),
+        ("recovery/bindings", 11, "SIG-0019", 15, 7),
+        ("recovery/bindings", 12, "TYP-0310", 1, 0),
+    ],
+}
+
+
+def recovery_inventory(fixture: Path) -> Inventory:
+    """Build the independent diagnostic expectations for a recovery fixture.
+
+    Args:
+        fixture: Entry module including any imported recovery examples.
+
+    Returns:
+        The exact expected error inventory with native path separators normalized.
+    """
+    counts = Counter()
+    for module, line, code, column, width in RECOVERY_ERRORS[fixture.stem]:
+        path = fixture.parent / f"{module}.l0"
+        if not width:
+            width = len(path.read_text(encoding="utf-8").splitlines()[line - 1])
+        counts[code, "error", path.as_posix(), line, column, width] += 1
+    return counts
+
+
 def inventory(stderr: str) -> Inventory:
     """Parse diagnostics, preserving repetitions and rendered underline widths.
 
@@ -105,6 +162,11 @@ def main() -> int:
             total += 1
             expected_status, expected = check(stage1, fixture)
             actual_status, actual = check(stage2, fixture)
+            if fixture.stem in RECOVERY_ERRORS:
+                required = recovery_inventory(fixture)
+                if expected != required:
+                    failures += 1
+                    print(f"{fixture.name}: missing {required - expected}, unexpected {expected - required}")
             if expected_status != actual_status or expected != actual:
                 failures += 1
                 print(f"{fixture.name}: Stage 1 exit {expected_status}, Stage 2 exit {actual_status}")

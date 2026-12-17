@@ -30,3 +30,6 @@
 | [0026](0026-stage2-semantic-result-and-pass-ordering.md)             | Stage 2 Semantic Result and Pass Ordering              | Accepted |
 | [0027](0027-public-c-runtime-header.md)                              | Public C Runtime Header                                | Accepted |
 | [0028](0028-module-scope-intrinsic-names.md)                         | Module-Scope Reservation of Intrinsic Names            | Accepted |
+| [0029](0029-duplicate-binding-recovery.md)                           | Duplicate Binding Recovery                             | Accepted |
+| [0030](0030-semantic-error-recovery.md)                              | Semantic Error Recovery by Dependency                  | Accepted |
+| [0031](0031-inline-layout-cycles.md)                                 | Inline Layout Cycle Diagnostics                        | Accepted |

@@ -121,7 +121,7 @@ func etc_warn_local_shadowing(self: ExpressionTypeChecker*, name: string, span: 
  * @param self Expression checker state.
  * @param name Local name being declared.
  * @param span Source span to report for diagnostics.
- * @param rejected Whether the initializer failed because of a function used as a value.
+ * @param rejected Whether a diagnosed dependency prevented typing the initializer.
  */
 func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span, rejected: bool) {
     let current = etc_decl_scope_current(self);
@@ -147,10 +147,10 @@ func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, spa
  *
  * @param self Expression checker state.
  * @param name Unqualified local name.
- * @return True when the binding already has a function-value diagnostic.
+ * @return True when the binding depends on an unavailable value.
  */
 func etc_is_rejected_local(self: ExpressionTypeChecker*, name: string) -> bool {
-    if (self.rejected_function_uses == 0 || self.decl_scopes == null) return false;
+    if (self.unavailable_uses == 0 || self.decl_scopes == null) return false;
     let scopes = self.decl_scopes as VectorBase*;
     for (let i = vec_size(scopes) - 1; i >= 0; i = i - 1) {
         let binding = sim_get(ptr_vec_get(scopes, i) as StringIntMap*, name);
@@ -341,6 +341,7 @@ func etc_diag_type_ref_failure(self: ExpressionTypeChecker*, tref: TypeRef*, fal
     if (sym != null) {
         let s = sym as Symbol*;
         if (ord(s.kind) == ord(SYM_TYPE_ALIAS)) {
+            self.unavailable_uses = self.unavailable_uses + 1;
             etc_diag_error(self, "TYP-0270", "type alias '" + tref.name + "' does not have a resolved type",
                 unit.path, span);
         } else if (ord(s.kind) != ord(SYM_STRUCT) && ord(s.kind) != ord(SYM_ENUM)) {

@@ -85,17 +85,9 @@ func etc_check_top_level_initializers(self: ExpressionTypeChecker*, root: Module
         }
         let decl = top.data as LetDecl*;
         let canonical_sym = nr_module_env_local(self.current_env as ModuleEnv*, decl.name);
-        if (canonical_sym != null) {
-            let canonical_span = (canonical_sym as Symbol*).span;
-            if (canonical_span.start_line != decl.span.start_line ||
-                canonical_span.start_column != decl.span.start_column ||
-                canonical_span.end_line != decl.span.end_line ||
-                canonical_span.end_column != decl.span.end_column) {
-                continue;
-            }
-        }
+        if (!sig_is_declaration(canonical_sym, decl.span)) continue;
         let expected = sig_lookup_let_type(sigs, root.name, decl.name);
-        if (expected == null) {
+        if (expected == null || !sig_layout_available(sigs, expected as Type*)) {
             continue;
         }
         if (type_is_builtin(expected as Type*, "void")) {

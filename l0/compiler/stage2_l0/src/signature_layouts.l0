@@ -1,0 +1,213 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+/** Classify inline type dependencies without recursing on the host stack. */
+module signature_layouts;
+
+import std.hashmap;
+import std.hashset;
+import std.vector;
+import ast;
+import type_resolve;
+import types;
+
+/**
+ * One nominal declaration in the temporary layout graph.
+ * Only the two edge vectors are owned. All links borrow nodes from the ordered node vector.
+ */
+struct LayoutNode {
+    key: string;
+    filename: string;
+    span: Span;
+    deps: VectorBase*;
+    users: VectorBase*;
+    cursor: int;
+    parent: LayoutNode*?;
+    component: LayoutNode*?;
+    cyclic: bool;
+    successor: LayoutNode*?;
+}
+
+/**
+ * Append a declaration in diagnostic order.
+ *
+ * @param nodes Owning vector of graph nodes.
+ * @param key Fully qualified declaration key.
+ * @param filename Source file of the declaration.
+ * @param span Complete declaration span.
+ */
+func layout_add_node(nodes: VectorBase*, key: string, filename: string, span: Span) {
+    let node = new LayoutNode(key, filename, span, ptr_vec_create(2), ptr_vec_create(2), -1, null, null, false, null);
+    ptr_vec_push(nodes, node as void*);
+}
+
+/**
+ * Release the temporary graph after reporting all cycles.
+ *
+ * @param nodes Owning vector of graph nodes.
+ */
+func layout_nodes_free(nodes: VectorBase*) {
+    for (let i = 0; i < vec_size(nodes); i = i + 1) {
+        let node = ptr_vec_get(nodes, i) as LayoutNode*;
+        vec_free(node.deps);
+        vec_free(node.users);
+        drop node;
+    }
+    vec_free(nodes);
+}
+
+/**
+ * Add both directions of an inline field or payload dependency.
+ *
+ * @param index Borrowed nodes keyed by nominal type.
+ * @param node Declaration containing the field.
+ * @param ty Resolved field type.
+ */
+func layout_edge(index: StringPtrMap*, node: LayoutNode*, ty: Type*) {
+    let inner = ty;
+    while (ord(inner.kind) == ord(TY_NULLABLE)) {
+        inner = inner.inner as Type*;
+    }
+    if (ord(inner.kind) != ord(TY_STRUCT) && ord(inner.kind) != ord(TY_ENUM)) return;
+    let dep = spm_get(index, tr_key(inner.module_name, inner.name)) as LayoutNode*;
+    ptr_vec_push(node.deps, dep as void*);
+    ptr_vec_push(dep.users, node as void*);
+}
+
+/**
+ * Build edges in declaration order, keeping the resolved fields of incomplete layouts.
+ *
+ * @param tables Signature metadata.
+ * @param nodes Ordered nominal declarations.
+ */
+func layout_edges(tables: SignatureTables*, nodes: VectorBase*) {
+    with (let index = spm_create() => spm_free(index)) {
+        for (let i = 0; i < vec_size(nodes); i = i + 1) {
+            let node = ptr_vec_get(nodes, i) as LayoutNode*;
+            spm_put(index, node.key, node as void*);
+        }
+        for (let i = 0; i < vec_size(nodes); i = i + 1) {
+            let node = ptr_vec_get(nodes, i) as LayoutNode*;
+            let info = spm_get(tables.struct_infos, node.key);
+            if (info != null) {
+                let fields = (info as StructInfo*).fields;
+                for (let j = 0; j < vec_size(fields); j = j + 1) {
+                    layout_edge(index, node, (ptr_vec_get(fields, j) as StructFieldInfo*).field_type);
+                }
+            } else {
+                let variants = (spm_get(tables.enum_infos, node.key) as EnumInfo*).variants;
+                for (let j = 0; j < vec_size(variants); j = j + 1) {
+                    let types = (ptr_vec_get(variants, j) as EnumVariantInfo*).field_types;
+                    for (let k = 0; k < vec_size(types); k = k + 1) {
+                        layout_edge(index, node, ptr_vec_get(types, k) as Type*);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Record depth-first finish order on the reverse graph. Parent links form the stack.
+ *
+ * @param nodes Ordered nominal declarations.
+ * @param finished Borrowed nodes in finish order.
+ */
+func layout_finish_order(nodes: VectorBase*, finished: VectorBase*) {
+    for (let i = 0; i < vec_size(nodes); i = i + 1) {
+        let start = ptr_vec_get(nodes, i) as LayoutNode*;
+        if (start.cursor >= 0) continue;
+        start.cursor = 0;
+        let current: LayoutNode*? = start;
+        while (current != null) {
+            let node = current as LayoutNode*;
+            if (node.cursor == vec_size(node.users)) {
+                ptr_vec_push(finished, node as void*);
+                current = node.parent;
+            } else {
+                let child = ptr_vec_get(node.users, node.cursor) as LayoutNode*;
+                node.cursor = node.cursor + 1;
+                if (child.cursor >= 0) continue;
+                child.cursor = 0;
+                child.parent = node;
+                current = child;
+            }
+        }
+    }
+}
+
+/**
+ * Identify strongly connected components in dependency-first order using Kosaraju's algorithm.
+ * A component is unusable if cyclic, incomplete or dependent on an unusable layout.
+ *
+ * @param tables Signature tables retaining the resulting unavailable layout keys.
+ * @param nodes Ordered nominal declarations.
+ */
+func layout_classify(tables: SignatureTables*, nodes: VectorBase*) {
+    layout_edges(tables, nodes);
+    with (let finished = ptr_vec_create(vec_size(nodes)) => vec_free(finished),
+          let members = ptr_vec_create(8) => vec_free(members)) {
+        layout_finish_order(nodes, finished);
+        for (let i = vec_size(finished) - 1; i >= 0; i = i - 1) {
+            let root = ptr_vec_get(finished, i) as LayoutNode*;
+            if (root.component != null) continue;
+            vec_clear(members);
+            root.component = root;
+            ptr_vec_push(members, root as void*);
+            let unavailable = false;
+            for (let j = 0; j < vec_size(members); j = j + 1) {
+                let node = ptr_vec_get(members, j) as LayoutNode*;
+                if (ss_has(tables.unavailable_layouts, node.key)) unavailable = true;
+                for (let k = 0; k < vec_size(node.deps); k = k + 1) {
+                    let dep = ptr_vec_get(node.deps, k) as LayoutNode*;
+                    if (dep.key == node.key) root.cyclic = true;
+                    if (dep.component == null) {
+                        dep.component = root;
+                        ptr_vec_push(members, dep as void*);
+                    } else if (ss_has(tables.unavailable_layouts, dep.key)) {
+                        unavailable = true;
+                    }
+                }
+            }
+            if (vec_size(members) > 1) root.cyclic = true;
+            if (root.cyclic || unavailable) {
+                for (let j = 0; j < vec_size(members); j = j + 1) {
+                    ss_add(tables.unavailable_layouts, (ptr_vec_get(members, j) as LayoutNode*).key);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Search reverse edges within one component for a shortest path back to the anchor.
+ *
+ * @param anchor First declaration of the cyclic component in diagnostic order.
+ * @return Closed chain of qualified names in forward dependency order.
+ */
+func layout_cycle_path(anchor: LayoutNode*) -> string {
+    with (let queue = ptr_vec_create(8) => vec_free(queue)) {
+        ptr_vec_push(queue, anchor as void*);
+        for (let i = 0; i < vec_size(queue); i = i + 1) {
+            let node = ptr_vec_get(queue, i) as LayoutNode*;
+            for (let j = 0; j < vec_size(node.users); j = j + 1) {
+                let user = ptr_vec_get(node.users, j) as LayoutNode*;
+                if (user.successor != null || (user.component as LayoutNode*).key != (anchor.component as LayoutNode*).key) continue;
+                user.successor = node;
+                if (user.key == anchor.key) {
+                    let path = anchor.key;
+                    let step = node;
+                    while (step.key != anchor.key) {
+                        path = path + " -> " + step.key;
+                        step = step.successor as LayoutNode*;
+                    }
+                    return path + " -> " + anchor.key;
+                }
+                ptr_vec_push(queue, user as void*);
+            }
+        }
+    }
+    return anchor.key;
+}

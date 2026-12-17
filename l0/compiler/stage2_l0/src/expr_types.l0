@@ -18,14 +18,11 @@ import expr_types.initializers;
 /**
  * Run expression and statement type checking for the analysis result.
  *
- * Resolved top-level initializers remain safe to check after an earlier
- * semantic error. Function bodies are checked only when this pass starts with
- * a clean diagnostic state.
+ * After a clean parse, each initializer and function checks its own prerequisites.
  *
  * @param result Analysis result to populate with expression types and diagnostics.
  */
 func expr_types_check(result: AnalysisResult*) {
-    let check_function_bodies = !analysis_has_errors(result);
     let checker = etc_create(result);
     
     for (let i = 0; i < driver_unit_count(result.driver_state); i = i + 1) {
@@ -43,10 +40,6 @@ func expr_types_check(result: AnalysisResult*) {
 
         etc_check_top_level_initializers(checker, root);
 
-        if (!check_function_bodies) {
-            continue;
-        }
-        
         let locals = result.locals_result as LocalsResult*;
         for (let j = 0; j < locals_env_count(locals); j = j + 1) {
             let env = locals_env_get(locals, j);

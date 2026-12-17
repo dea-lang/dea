@@ -1,0 +1,12 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module recovery.bindings;
+
+let value: Missing = "wrong";
+let value = 42;
+let value: string = "wrong";
+let mismatch: Missing = 0;
+let mismatch: string = 42;

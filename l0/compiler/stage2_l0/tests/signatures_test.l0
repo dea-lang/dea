@@ -124,7 +124,7 @@ func test_alias_cycle_reports_error() {
 }
 
 /**
- * Report a by-value cycle once at the first affected declaration.
+ * Report each cyclic component at its first member, skipping downstream declarations.
  */
 func test_value_cycle_reports_error() {
     let sp = make_paths();
@@ -136,8 +136,73 @@ func test_value_cycle_reports_error() {
         assert(diag.code == "SIG-0040" && diag.line == 11 && diag.column == 1,
             "expected the value-cycle diagnostic at the first struct");
         analysis_result_free(result);
+
+        let cycles = analysis_analyze_entry(sp, "recovery_cycles", cfg);
+        assert(analysis_diag_count(cycles) == 4, "expected three cycles and a checked pointer function");
+        let first = analysis_diag_get(cycles, 0);
+        let second = analysis_diag_get(cycles, 1);
+        let third = analysis_diag_get(cycles, 2);
+        assert(first.code == "SIG-0040" && first.line == 9, "expected the cycle at A");
+        assert(second.code == "SIG-0040" && second.line == 11, "expected the self-cycle at C");
+        assert(third.code == "SIG-0040" && third.line == 13, "expected the mixed cycle at F");
+        assert(analysis_diag_get(cycles, 3).line == 17, "a pointer does not require the pointee layout");
+        analysis_result_free(cycles);
     }
     sp_free(sp);
+}
+
+/**
+ * Exercise cleanup of partially resolved declarations and caller scopes.
+ */
+func test_recovery_dependencies() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let partial = analysis_analyze_entry(sp, "recovery_partial", cfg);
+        assert(analysis_diag_count(partial) == 6, "expected alias, layout and independent argument errors");
+        analysis_result_free(partial);
+
+        let calls = analysis_analyze_entry(sp, "recovery_calls", cfg);
+        assert(analysis_diag_count(calls) == 5, "expected only independent errors");
+        analysis_result_free(calls);
+
+        let bindings = analysis_analyze_entry(sp, "recovery_bindings", cfg);
+        assert(analysis_diag_count(bindings) == 12, "expected only real binding errors");
+        analysis_result_free(bindings);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check raw exclusive source coordinates before rendering.
+ *
+ * @param result Analysis of the literal fixture.
+ * @param index Diagnostic index in declaration order.
+ * @param start First column of the expression.
+ * @param end First column after the expression.
+ */
+func assert_span_at(result: AnalysisResult*, index: int, start: int, end: int) {
+    let diag = analysis_diag_get(result, index);
+    assert(diag.code == "TYP-0315" && diag.line == 8 + index && diag.line_end == diag.line &&
+        diag.column == start && diag.column_end == end, "incorrect literal span");
+}
+
+/**
+ * Check complete source spellings, including quotes and escapes.
+ */
+func test_literal_spans() {
+    with (let sp = make_paths() => sp_free(sp),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg,
+          let result = analysis_analyze_entry(sp, "recovery_literals", cfg) => analysis_result_free(result)) {
+        assert(analysis_diag_count(result) == 8, "expected eight literal mismatches");
+        assert_span_at(result, 0, 28, 35);
+        assert_span_at(result, 1, 30, 32);
+        assert_span_at(result, 2, 32, 38);
+        assert_span_at(result, 3, 32, 36);
+        assert_span_at(result, 4, 35, 38);
+        assert_span_at(result, 5, 37, 45);
+        assert_span_at(result, 6, 32, 37);
+        assert_span_at(result, 7, 34, 43);
+    }
 }
 
 /**
@@ -161,6 +226,8 @@ func main() {
     test_signature_tables_ok();
     test_alias_cycle_reports_error();
     test_value_cycle_reports_error();
+    test_literal_spans();
+    test_recovery_dependencies();
     test_infer_fail_reports_error();
     printl_s("signatures_test: all tests passed");
 }
