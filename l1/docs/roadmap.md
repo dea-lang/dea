@@ -513,6 +513,8 @@ file-watch design, and concurrency now belong to L2.
 
 ## Active standalone plans
 
+- Bug Fix [2026-12-17-premature-module-binding-reads-noref][binding-reads] covers premature reads of deferred module
+  bindings, including non-null object and function pointers observed during startup.
 - Feature [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] is the
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
   parity. It is meant to run after the main stdlib additions land and to be completed before declaring L1 stable;
@@ -526,6 +528,7 @@ design investigation. `implemented` means implementation is present but the plan
 
 | Readiness | Plan                                                                                               | Remaining gate                                         |
 | --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| ready     | [2026-12-17-premature-module-binding-reads-noref][binding-reads]                                   | Both startup failures have reproducible controls.      |
 | ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit. |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
@@ -626,6 +629,7 @@ update to be promoted to an initiative or plan:
 [arrays-unsafe]: ../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
 [artifact-graph]: ../work/plans/features/closed/2026-07-17-separate-compilation-artifact-layout-and-module-graph-noref.md
 [bigint-emission]: ../work/plans/bug-fixes/closed/2026-12-15-bigint-c-literal-emission-noref.md
+[binding-reads]: ../work/plans/bug-fixes/2026-12-17-premature-module-binding-reads-noref.md
 [bitwise-operators]: ../work/plans/features/closed/2026-04-18-l1-bitwise-operators-noref.md
 [blocking-networking]: ../../l2/work/initiatives/0001-blocking-networking.md
 [bootstrap-productization]: ../work/plans/tools/closed/2026-04-02-l1-bootstrap-productization-noref.md

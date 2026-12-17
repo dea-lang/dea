@@ -3,7 +3,7 @@
 ## Define the Dea safety model for L0 and L1
 
 - Date: 2026-12-17
-- Status: Draft
+- Status: In progress
 - Title: Specify existing safety guarantees, runtime checks and caller obligations for L0 and L1
 - Kind: Feature
 - Priority: High
@@ -17,9 +17,9 @@
 - Porting rule: State common guarantees once. Apply the same L0 contract to both stages and identify L1 extensions
   explicitly.
 - Target status:
-  - L0 Stage 1: Pending
-  - L0 Stage 2: Pending
-  - L1 canonical compiler: Pending
+  - L0 Stage 1: In Progress
+  - L0 Stage 2: In Progress
+  - L1 canonical compiler: In Progress
 - Modules:
   - `docs/specs/language/safety-model.md` and `docs/reference/safety.md` (planned)
   - `README.md`, `l0/README.md`, `l1/README.md`, `docs/README.md`
@@ -58,22 +58,378 @@ statement of the expected behavior.
 
 ## Guarantee inventory
 
-Start with a table in this plan. For each rule record the source contract, applicable levels, preconditions, observable
-result or failure, enforcement point, remaining caller obligations and a test or explicit coverage gap per target. Once
-the initial inventory is available, test development under
-[work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation] can proceed alongside the
-specification review.
+This inventory covers current L0 Stage 1, L0 Stage 2 and canonical L1 behavior. It is ready to inform the specification
+and [work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]. The table summarizes the
+evidence. The sections below identify the source, compiler, assertion and limit for each rule.
 
-| Area                          | Questions the specification must answer                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Arithmetic                    | Which overflows, shifts, divisions and conversions fail? How does L1 floating point differ?                   |
-| Initialization and optionals  | Which omitted values are valid? How do presence, injection, propagation and unwrapping behave?                |
-| Evaluation and cleanup        | Which operands execute, in what order, and which resources are released on early exit or partial acquisition? |
-| Ownership                     | Who releases heap objects, raw storage, strings, container elements and borrowed resources?                   |
-| Pointer access                | Which checks cover provenance, extent, alignment, writeability, release and allocation family?                |
-| L1 arrays and slices          | What is checked statically about backing storage and dynamically about bounds?                                |
-| Unsafe and foreign operations | Which contracts apply to raw indexing, unsafe calls, foreign lifetimes, registration and external code?       |
-| Failure behavior              | Which violations produce diagnostics, named runtime failures or outcomes outside the stated guarantees?       |
+| Area                          | Evidence already available                     | Main remaining check                              |
+| ----------------------------- | ---------------------------------------------- | ------------------------------------------------- |
+| Arithmetic                    | Negation and L1 shifts in all modes            | Direct division, remainder and narrowing failures |
+| Initialization and optionals  | Invalid defaults, widening and nested absence  | Dynamic empty unwraps                             |
+| Evaluation and cleanup        | Counters, early exits and LIFO cleanup         | Trace the same failed calls in Stage 2 and L1     |
+| Ownership                     | ARC traces, container cleanup and liveness     | Child pointers and native Stage 2 vector cases    |
+| Pointer access                | Tracked access failures and bounded quarantine | Stage 2 native checks beyond double drop          |
+| L1 arrays and slices          | Escape diagnostics and valid aliasing          | Exact bounds failure and evaluation count         |
+| Unsafe and foreign operations | Unsafe signatures and registration lifetime    | Invalid unregister and foreign reallocation       |
+| Failure behavior              | Diagnostic codes and selected named panics     | Distinguish runtime failures from unrelated exits |
+
+### Reading the evidence
+
+Static rules apply before native compilation. Pointer mode does not change arithmetic, optional, ARC or structured
+control-flow rules. Execution evidence refers to default checked programs unless other modes are named. Traces exercise
+checked programs. A generated-C check inspects text. An object check invokes the host compiler. An exit-only check can
+miss a failure for the wrong reason. A gap means no direct assertion was identified for that outcome. Only the focused
+selection at the end was rerun for this inventory.
+
+Resolve test names relative to the column's directory. Short names in the inventory refer to these suites.
+
+| Test      | L0 Stage 1                                   | L0 Stage 2                                | L1                                   |
+| --------- | -------------------------------------------- | ----------------------------------------- | ------------------------------------ |
+| Directory | `l0/compiler/stage1_py/tests/`               | `l0/compiler/stage2_l0/tests/`            | `l1/compiler/tests/`                 |
+| Types     | `type_checker/` and `integration/`           | `expr_types_test.l0`                      | `expr_types_test.l0`                 |
+| Driver    | Individual Python tests below                | `l0c_build_run_test.py`                   | `l1c_build_run_multi_cu_test.py`     |
+| ARC       | `backend/test_trace_arc.py`                  | `l0c_stage2_arc_trace_regression_test.py` | `l1c_arc_trace_regression_test.py`   |
+| Pointers  | `backend/test_runtime_pointer_validation.py` | See individual tests below                | `runtime_pointer_validation_test.py` |
+| CLI       | `cli/test_cli_mode_flags.py`                 | `cli_args_test.l0`                        | `cli_args_test.l0`                   |
+
+Shared L0 programs live in `l0/tests/fixtures/`. L1 programs live under `l1/compiler/tests/fixtures/`. A library or
+runtime harness gives evidence about that component only. A compiler trace measures the compiler process. A
+generated-program trace measures the compiled program.
+
+### Arithmetic and conversions
+
+Sources are [l0/docs/reference/design-decisions.md][l0-design] sections 4 and 7,
+[l1/docs/reference/design-decisions.md][l1-design] sections 9, 11, 12 and 15 and
+[docs/decisions/0028-integer-shift-boundaries.md][shifts]. The runtime arithmetic helpers in
+`l0/compiler/shared/runtime/l0_runtime.h` and `l1/compiler/shared/runtime/src/dea_rt_math.c` distinguish operator
+failures from library precondition failures.
+
+- **Negating a signed minimum fails.** Evaluate once. L0 promotes `byte` to `int`.
+
+  - **L0 Stage 1** `backend/test_codegen_overflow_and_control_flow.py` exercises all modes.
+  - **L0 Stage 2** `negation_runtime_test.py` exercises all modes.
+  - **L1** `integer_boundary_runtime_test.py` exercises signed domains and unsigned controls in all modes.
+
+- **Checked addition, subtraction and multiplication fail on unrepresentable results.**
+
+  - **L0 Stage 1** `backend/test_codegen_overflow_and_control_flow.py` checks addition failure.
+    `backend/test_codegen_advanced.py` checks emitted multiplication.
+  - **L0 Stage 2** `backend_test.l0` checks emitted addition. `mul_runtime_test.l0` checks failing exits.
+  - **L1** `mul_runtime_overflow_test.py` requires the multiplication failure message. Broader binary boundaries remain
+    partial.
+
+- **Integer `/` and `%` reject zero divisors and signed minimum with divisor -1.** None of the three suites directly
+  checks the runtime failure for these operators.
+
+  - **L0 Stage 1** `backend/test_codegen_basic.py` checks helper calls when C is available.
+    `backend/test_math_runtime.py` checks library preconditions.
+  - **L0 Stage 2** `math_test.l0` checks library calls.
+  - **L1** `math_runtime_compile_test.l0` checks library calls.
+
+- **Reject out-of-range constant integer casts.** Narrowing a dynamic integer must fail on overflow. A direct runtime
+  failure test is missing on all three targets.
+
+  - **L0 Stage 1** `integration/test_byte_type.py` checks `TYP-0700` and the emitted narrowing helper.
+  - **L0 Stage 2** The Types suite checks two `TYP-0700` casts.
+  - **L1** The Types suite checks constant ranges. `backend_test.l0` checks the emitted narrowing helper.
+
+- **L1 wide literal bases and padding must preserve values in expressions and dispatch.** `l1c_compile_only_test.py`
+  compiles `typing_large_int_ok`, compares retained C, links and runs `wide_literals`.
+
+- **L1 uses the common integer width after promotion.** Reject counts outside `[0, width)` and signed left overflow.
+  Preserve unsigned truncation and arithmetic signed right shift. `integer_boundary_runtime_test.py` checks values and
+  failure categories in all modes, with optional UBSan.
+
+- **L1 floating arithmetic is non-trapping on supported targets.** Preserve signed zero, infinities and NaNs. Reject
+  incompatible host options. `integer_boundary_runtime_test.py` checks signed zero. `l1c_lib_test.l0` runs
+  `real_classify_main`, rejects `-fno-signed-zeros` and builds `float_zero_div_main` without executing it.
+
+- **Converting an L1 `float` or `double` to `int` requires an explicit cast.** The Types suite accepts
+  `typing_float_ok`. In `l1c_lib_test.l0`, the generated C check for `float_ops_main` covers an in-range conversion from
+  `double` to `int`. The reviewed rules and tests leave the outcome for NaN, infinity and out-of-range values open.
+  Resolve that question during specification review before setting test expectations.
+
+### Initialization, optionals and evaluation
+
+Sources are [docs/decisions/0030-valid-default-initialization.md][defaults],
+[docs/specs/language/nullable-numeric-widening.md][widening],
+[docs/decisions/0031-expression-evaluation-order.md][order], [l0/docs/reference/design-decisions.md][l0-design] section
+4 and [l1/docs/reference/design-decisions.md][l1-design] sections 7.1, 9 and 10.1. Diagnostic meanings follow
+[docs/specs/compiler/diagnostic-code-catalog.md][catalog].
+
+- **Omitted storage needs a valid recursive default.** Initialize non-null pointers explicitly. An absent optional and
+  inactive enum payloads need no live pointee.
+
+  - **L0 Stage 1** `backend/test_codegen_constructors.py` blocks four invalid defaults before emission and runs valid
+    cases.
+  - **L0 Stage 2** The Driver suite checks four `TYP-0284` diagnostics, no C and `valid_defaults`.
+  - **L1** The Driver suite checks ten `TYP-0284` and eight `TYP-0819` diagnostics, including callable fields and
+    omitted array tails, and runs valid cases.
+
+- **Injecting a value adds a present layer.** Lifted numeric widening preserves each existing absence and evaluates the
+  source once.
+
+  - **L0 Stage 1** `integration/test_implicit_conversions.py` runs `widening` and `contextual_null`.
+  - **L0 Stage 2** The Driver suite runs both shared cases.
+  - **L1** `nullable_numeric_widening_test.py` checks implicit and explicit widening, nested layers and rejected
+    conversions. The Driver suite runs `contextual_null_main`.
+
+- **An implicit assignment cannot discard optionality.** Reject a provably null pointer unwrap. An explicit `as` unwrap
+  of a dynamically absent pointer or value must panic. Direct failure checks are missing on all three targets.
+
+  - **L0 Stage 1** `type_checker/test_expr_typechecker_casts_and_nullability.py` checks `TYP-0310` and `TYP-0701`.
+  - **L0 Stage 2** The Types suite checks both codes. ARC checks successful unwrap.
+  - **L1** The Types suite checks both codes. ARC checks successful unwrap.
+
+- **Evaluate eager operands once in written order, preserving earlier values across mutations.** Skip lazy operands and
+  stop at propagating `?`.
+
+  - **L0 Stage 1** `backend/test_codegen_semantics.py` checks C order. ARC runs `evaluation_order/main` and verifies
+    balance.
+  - **L0 Stage 2** The Driver suite runs `evaluation_order/main` including failed calls and constructors.
+  - **L1** The Driver suite runs the extended case including reordered names, an indirect callee, arrays and variadics.
+
+- **Propagation requires a nullable operand and compatible return.** A cleanup block must not read an uninitialized
+  header binding.
+
+  - **L0 Stage 1** `integration/test_semantics_matrix.py` and `integration/test_with_statement.py` check rejection.
+  - **L0 Stage 2** The Types suite checks `TYP-0250`, `TYP-0251` and `TYP-0156`.
+  - **L1** The Types suite checks the same three codes and nullable controls.
+
+The shared order probes expect `12` from two counter arguments, `-1` from subtraction, no increment from skipped
+operands and one cleanup on failed acquisition. The L1 reversed named call expects `21`. The two Driver suites check
+values and control flow. They do not measure outstanding references in those particular programs.
+
+### Cleanup and ownership
+
+Sources are [docs/decisions/0002-arc-ownership-model.md][arc],
+[docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md][flow],
+[l0/docs/decisions/0010-with-statement-cleanup.md][with], [docs/decisions/0032-string-vector-ownership.md][vectors] and
+the rules in [l0/docs/reference/ownership.md][l0-owners] and [l1/docs/reference/ownership.md][l1-owners].
+
+- **Reject reads after a tracked local is dropped, including across branches and loop backedges.** Callers must stop
+  using aliases when their owner releases the allocation.
+
+  - **L0 Stage 1** `type_checker/test_control_flow.py` checks `TYP-0150` and valid paths.
+  - **L0 Stage 2** The Types suite checks branch and loop diagnostics. ARC runs revival paths.
+  - **L1** The Types and ARC suites cover the same paths.
+
+- **Run inline cleanups in reverse acquisition order.** On fallthrough, `return`, `break` and `continue`, clean up
+  completed bindings. Header `?` skips later acquisitions. Abrupt cleanup can replace a pending exit.
+
+  - **L0 Stage 1** `integration/test_with_statement.py` runs partial headers, break, continue and return overrides.
+  - **L0 Stage 2** ARC checks header failure, LIFO order, overrides and loop exits.
+  - **L1** ARC checks the corresponding header, override and loop cases.
+
+- **ARC stabilizes incoming strings before replacement.** Parameters borrow until reassigned. Returning a borrowed value
+  must keep it alive.
+
+  - **L0 Stage 1** ARC checks copies, parameter reassignment, borrowed returns and optional unwrapping.
+  - **L0 Stage 2** ARC checks the same events and temporary cleanup.
+  - **L1** ARC checks borrowed returns, parameter reassignment, array self-assignment, nested copies and indexed
+    replacement.
+
+- **Release each `new` allocation once.** `drop` releases owned ARC fields and only active optional payloads. Dropping a
+  null pointer does nothing.
+
+  - **L0 Stage 1** `backend/test_trace_memory.py` checks object releases. ARC checks heap fields and
+    `nullable_ownership/drop`. The pointer suite runs `test_null_drop_is_noop`.
+  - **L0 Stage 2** ARC checks struct and active enum fields. `test_nullable_ownership` distinguishes two releases from
+    `noop-null`.
+  - **L1** ARC checks fields and optional payloads, including `noop-null` in `test_optional_drop_without_owned_payload`.
+
+- **Use `sv_*` for string slots.** Removing, clearing and destroying release live strings once. Never independently free
+  borrowed backing storage.
+
+  - **L0 Stage 1** ARC runs `string_vector/main`. `type_checker/test_expr_typechecker_calls.py` rejects generic cleanup.
+  - **L0 Stage 2** ARC checks reuse and rejects `vec_free` and `vec_clear` with `TYP-0312`.
+  - **L1** ARC checks reuse and both rejection cases.
+
+- **Vector indexing respects logical length.** `vec_push_bytes` must preserve the appended bytes when growth moves an
+  aliased source.
+
+  - **L0 Stage 1** `vector_logical_bounds_test.py` and `vector_aliasing_test.py` in the Stage 2 tree use the Stage 1
+    launcher.
+  - **L0 Stage 2** Neither vector test exercises the Stage 2 compiler.
+  - **L1** `vector_logical_bounds_test.py` checks non-element access. `vector_aliasing_test.py` covers checked and
+    unchecked growth.
+
+Copying a raw pointer creates no additional owner. The field tests do not independently prove a child remains usable
+after parent release. Raw byte moves, manual ARC calls and borrowed map values still require the library obligations in
+the ownership references. The vector tests do not establish those properties for other containers.
+
+### Pointer access, release and foreign storage
+
+Sources are [docs/decisions/0010-checked-runtime-pointer-access-validation.md][checks],
+[l0/docs/reference/design-decisions.md][l0-design] section 3 and [l1/docs/reference/design-decisions.md][l1-design]
+section 7. These checks assume single-threaded tracker access. Callers remain responsible for pointee type, lifetime,
+extent and external synchronization. Tracking an address cannot prove type identity or detect all reuse.
+
+- **Default checked.** Validate tracked base and interior access, range, alignment, release state and write permission.
+  The target-specific probes below exercise selected violations. A released record can identify a stale alias while
+  quarantined.
+
+- **Basic checks** (`--check-basic`). Keep exact-base tracking, null and alignment checks and checked release. A lookup
+  miss lacks the full interior range and ownership proof. The Stage 1 and L1 pointer suites check base use after free,
+  double drop, read-only string bases and derived drop. Stage 2 `c_emitter_test.l0` checks the mode define. Native Stage
+  2 access checks in basic mode remain a gap.
+
+- **Unchecked** (`--unchecked`). Disable pointer tracking. The caller must establish validity before access.
+  Registration arguments still require a valid extent. The Stage 1 and L1 pointer suites check invalid foreign extent
+  and valid byte-span operations. Stage 2 negation exercises the flag, with no corresponding pointer probe identified.
+
+- **Reject a misaligned, out-of-range or unregistered access before touching storage in full mode.**
+
+  - **L0 Stage 1** The pointer suite checks misalignment, derived range and unregistered access.
+  - **L0 Stage 2** `backend_test.l0` and `c_emitter_test.l0` inspect emitted checks. Native failures remain untested.
+  - **L1** The pointer suite checks negative and past-end indices, misalignment and unregistered reads.
+
+- **For non-null releases, `drop` requires the base of a live, sufficiently large `new` allocation.** Only raw
+  allocations permit `rt_free` or `rt_realloc`. Checked builds validate before field cleanup.
+
+  - **L0 Stage 1** The pointer suite checks wrong-family releases in both directions, derived drop and undersized drop.
+  - **L0 Stage 2** ARC checks double drop before repeated cleanup. `backend_test.l0` checks sized drop emission. Neither
+    checks a release with the wrong allocator.
+  - **L1** The pointer suite checks both families and undersized drop. ARC verifies double drop ordering.
+
+- **Exposed static and heap string bytes are read-only.** Keep the string alive for every use.
+
+  - **L0 Stage 1** The pointer suite checks reads, rejected writes and rejected drop.
+  - **L0 Stage 2** No direct native test identified for write protection.
+  - **L1** The pointer suite rejects both writes in basic mode. Add the same assertions in full mode.
+
+- **Full checks reject stale aliases while the allocation record is quarantined.** Detection after address reuse is
+  outside the guarantee.
+
+  - **L0 Stage 1** The pointer suite checks callee-side drop, cached source location, raw release and derived access.
+  - **L0 Stage 2** ARC checks stale double drop. Gap for stale reads.
+  - **L1** The pointer suite checks stale slice backing and basic exact-base access.
+
+- **Register foreign extent and permissions, then unregister before external release.** Registration never transfers
+  ownership. Checked modes accept identical registrations and reject conflicts and invalid unregistration. Basic mode
+  cannot guarantee detection of access after unregistration.
+
+  - **L0 Stage 1** The pointer suite checks duplicate and conflicting registrations, read-only writes, post-unregister
+    reads and forbidden free/drop.
+  - **L0 Stage 2** No generated foreign registration or lifetime probes identified.
+  - **L1** The pointer suite checks the same categories plus a basic-mode writable registration.
+
+Both L0 stages share one header runtime. Stage 1 `backend/test_runtime_alloc_tracker.py` and
+`backend/test_runtime_quarantine_asan.py` probe that runtime directly. L1 has `runtime_alloc_tracker_test.py` and
+`runtime_quarantine_asan_test.py`. These test retention limits and, when ASan is available, poisoning versus eviction.
+They cannot substitute for generated access tests. The basic-mode probes of stale interior pointers in both pointer
+suites characterize a tracking limitation. Never promise that a stale read will succeed or rely on allocator reuse.
+
+### Indexing, borrowed storage and unsafe calls
+
+Sources are [l0/docs/reference/design-decisions.md][l0-design] section 3.4,
+[l1/docs/reference/design-decisions.md][l1-design] sections 7 to 8.1 and
+[l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe]. Only the pointer-indexing comparison applies
+to L0.
+
+- **L0 rejects pointer indexing.** L1 requires an `unsafe func`, a sized non-null pointer and an `int` index. The caller
+  must establish the valid range. Stage 1 `type_checker/test_expr_typechecker_ops.py` and Stage 2
+  `l0c_stage2_pointer_indexing_reject_test.py` check `TYP-0212`. The L1 Types suite checks valid indexing and
+  `TYP-0210`, `TYP-0211` and `TYP-0213` through `TYP-0215`. The L1 pointer suite checks negative and past-end access in
+  full mode. The marker supplies no source-level bound.
+
+- **Unsafe function types remain distinct.** Ordinary functions may invoke them subject to their preconditions. The
+  Types suite accepts `typing_unsafe_func_ptr_ok` and checks four `TYP-0780` mismatches. Typing cannot prove foreign
+  code or callback preconditions.
+
+- **Require positive constant `int` array bounds.** Copy arrays by value, retaining nested ARC elements on copy and
+  releasing overwritten elements. The Types suite checks `TYP-0815` through `TYP-0817`. ARC checks nested copies, slot
+  replacement and loop exits. Check reverse destruction order independently of net trace balance.
+
+- **Index an array or slice only within its length.** Validate start and count before pointer arithmetic. A zero-length
+  slice at the end is valid. `l1c_lib_test.l0` runs `slice_main` and checks nonzero exits for `fixed_array_oob_main` and
+  `slice_oob_main`. `backend_test.l0` checks emitted bounds guards. Require the bounds diagnostic for negative and
+  past-end indices and invalid ranges in all modes. Check single evaluation of effectful base and index.
+
+- **Borrowed slices must not outlive their backing storage.** Copies share the backing. Wrappers cannot hide an escape.
+  `slice_lifetimes_test.l0` checks 33 `TYP-0818` cases across aliases, stores, joins, loops and cleanup, plus rejected
+  shapes. `l1c_compile_only_test.py` runs `slice_lifetime_ok`. `slice_trace_test.l0` runs traced backing arrays.
+  Preserve acceptance controls alongside rejections. Backing lifetime analysis does not prove raw pointee lifetime.
+
+### Library ownership beyond language values
+
+L1 adds the following obligations to the common ownership rules. See [l1/docs/reference/ownership.md][l1-owners] section
+6 and the file, temporary object and process contracts in [l1/docs/reference/design-decisions.md][l1-design]. Both L0
+stages are outside this group.
+
+- **Keep a byte buffer and callback context live through synchronous range access.** Invalid ranges fail before the
+  callback. Reported progress cannot exceed the range. `bytes_test.py` and `byte_buffer_range_action_test.py` check
+  logical bounds and callback counts in all modes. A callback retaining raw storage remains a caller violation.
+
+- **An owning file result has one destruction obligation.** Repeated close preserves the original outcome. Extracted
+  handles expire at destruction. `file_runtime_test.py` runs public, injected-failure and traced tests. Its checked
+  `expired_alias` probe requires a stale-access diagnostic.
+
+- **Borrow entropy output from its owning result.** Consume a temporary owner exactly once even when removal fails.
+  `entropy_runtime_test.py` checks allocation and stale access. `temp_runtime_test.py` traces normal and
+  injected-failure cleanup.
+
+- **A process result owns its child and newly created parent endpoints.** Supplied files and pipes retain their owners.
+  `process_runtime_test.py` exercises pipe closure, child waiting and result cleanup. Keep caller-owned handles distinct
+  in the guide.
+
+### Failure reporting and mode selection
+
+[docs/specs/compiler/cli-contract.md][cli] and
+[docs/decisions/0010-checked-runtime-pointer-access-validation.md][checks] separate compiler diagnostics, runtime
+failures and build profiles.
+
+- **Source rejection.** The Stage 2 directory's `diagnostic_inventory_parity_test.py` compares both L0 compilers'
+  statuses and diagnostic multisets, with independent expectations for recovery cases. Agreement alone can miss a common
+  regression. Stage 1 `backend/test_codegen_constructors.py` and both native Driver suites independently require
+  rejected defaults to produce no C. Both Driver suites check status 1 under both `--check` and `--gen`.
+- **Runtime failure.** The L0 header and `l1/compiler/shared/runtime/src/dea_rt_panic.c` print `Software Failure:` and
+  abort. A failed build, signal alone or sanitizer report cannot establish the expected failure category. The Stage 1
+  pointer suite checks the cached access line. The Stage 2 and L1 ARC double-drop cases assert the failure reason before
+  repeated field cleanup. Structured cleanup applies to language exits. Do not promise unwinding on process abort.
+- **Mode selection.** All three CLI suites check conflicting pointer modes and tracing options. The native compiler
+  executables' own basic-check defaults are exercised by `l0/tests/test_compiler_runtime_build_flags.py` and L1
+  `compiler_runtime_build_env_test.py`. Those settings do not select generated program modes. L1 requires runtime inputs
+  matching the generated C. Treat option parsing and build-environment tests separately from runtime probes.
+
+### Gaps for the validation plan
+
+Use [work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation] for the following work.
+These are coverage findings. They do not establish compiler defects.
+
+1. **All targets.** Exercise direct integer operators with runtime inputs, including zero divisors, signed minimum
+   divided or reduced by -1, binary overflow and out-of-range narrowing. Exercise absent value and pointer unwraps.
+   Require the specific failure message and adjacent valid controls in all three modes. The Stage 1
+   `test_codegen_arithmetic_expressions` case in `backend/test_codegen_basic.py` returns early if no C is produced.
+   Require successful generation independently.
+2. **L0 Stage 2.** Run native pointer and foreign-memory probes through the Stage 2 launcher. Start with base and
+   interior checks, wrong release families, string writes and unregistering a borrow. Port the vector bounds and
+   aliasing cases with the same compiler selection. For Stage 1 and L1 add invalid unregistration and forbidden foreign
+   reallocation checks. For L1 add full-mode string-byte write failures.
+3. **Ownership.** Trace the exact failed evaluation-order programs under Stage 2 and L1. Across targets, check that an
+   independently owned child survives dropping its parent and gets released once. Separate raw storage moves and
+   borrowed container values from ordinary ARC copy tests.
+4. **L1.** Strengthen the index and range failure checks above, verify reverse array destruction and execute floating
+   division by zero with explicit infinity and NaN checks. Keep raw-pointer violations out of modes that cannot diagnose
+   them.
+
+### Focused verification
+
+On 2026-12-17, macOS x86_64 with `/usr/bin/clang` (Apple Clang 17.0.0), the following existing tests passed. Use the
+shared virtual environment, select that compiler with `L0_CC`, `L1_CC` and `L1_RUNTIME_CC`, and run each selection from
+its level directory. Native checks used the existing development compilers.
+
+- L0 Stage 1 passed 52 pytest cases under `compiler/stage1_py/tests/backend/`. The selection comprised
+  `test_codegen_overflow_and_control_flow.py`, `test_runtime_pointer_validation.py`,
+  `test_trace_arc.py::test_evaluation_order_pending_owners` and the `test_invalid_defaults_stop_codegen` and
+  `test_valid_defaults_run` cases in `test_codegen_constructors.py`.
+- L0 Stage 2 passed `python compiler/stage2_l0/tests/negation_runtime_test.py` in default, basic and unchecked modes,
+  both natively and with UBSan.
+- L1 passed `python compiler/tests/nullable_numeric_widening_test.py` and
+  `python compiler/tests/runtime_pointer_validation_test.py`.
+
+The remaining evidence comes from inspection of existing assertions and fixtures. The full fixture compilation sweep and
+cross-platform validation remain part of the companion plan.
 
 ## Specification and guide
 
@@ -106,9 +462,19 @@ specification review.
   companion plan's links when either plan moves.
 
 [arc]: ../../../docs/decisions/0002-arc-ownership-model.md
+[catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
+[cli]: ../../../docs/specs/compiler/cli-contract.md
 [defaults]: ../../../docs/decisions/0030-valid-default-initialization.md
+[flow]: ../../../docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md
+[l0-design]: ../../../l0/docs/reference/design-decisions.md
+[l0-owners]: ../../../l0/docs/reference/ownership.md
+[l1-design]: ../../../l1/docs/reference/design-decisions.md
+[l1-owners]: ../../../l1/docs/reference/ownership.md
 [order]: ../../../docs/decisions/0031-expression-evaluation-order.md
+[shifts]: ../../../docs/decisions/0028-integer-shift-boundaries.md
 [unsafe]: ../../../l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md
 [validation]: ../tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md
 [vectors]: ../../../docs/decisions/0032-string-vector-ownership.md
+[widening]: ../../../docs/specs/language/nullable-numeric-widening.md
+[with]: ../../../l0/docs/decisions/0010-with-statement-cleanup.md
