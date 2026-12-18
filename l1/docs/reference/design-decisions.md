@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-15
+Version: 2026-12-18
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -148,6 +148,11 @@ Current bootstrap policy includes:
 - postfix pointer indexing syntax (`ptr[index]`) in expressions
 - explicit `new` / `drop` for heap object lifetime
 - ARC-managed `string`
+
+Mutable pointers are invariant because writing through one alias must preserve what every other alias can read. The
+compiler checks resolved pointee types before C emission. Runtime address checks alone cannot enforce this rule. See
+[l1/docs/reference/grammar.md][pointer-conversions] for examples and
+[docs/decisions/0033-mutable-pointer-invariance.md][pointer-decision] for the rationale.
 
 Equality operators (`==` and `!=`) on same-type pointer operands compare by reference identity. This contrasts with
 §16's explicit refusal of `string` identity equality, as heap pointers do not share string's potential for deduplication
@@ -913,6 +918,8 @@ See [l1/docs/decisions/0050-wide-time-and-monotonic-deadlines.md][time-width] an
 [nullable-widening]: ../../../docs/specs/language/nullable-numeric-widening.md
 [os-results]: ../decisions/0045-direct-os-errors-and-io-results.md
 [output-capture]: ../decisions/0068-explicit-child-output-capture.md
+[pointer-conversions]: grammar.md#mutable-pointer-conversions
+[pointer-decision]: ../../../docs/decisions/0033-mutable-pointer-invariance.md
 [process-ownership]: ../decisions/0066-shell-free-processes-and-pipe-ownership.md
 [stdlib-io-delivery]: ../decisions/0061-stdlib-first-io-delivery-boundary.md
 [temp-adr]: ../decisions/0065-secure-temporary-files-and-directories.md

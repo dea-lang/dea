@@ -204,19 +204,78 @@ Exact semantic rules (e.g. when `?` is allowed) are enforced in the type checker
 
 ### Mutable pointer conversions
 
-Assignment and explicit casts between typed pointers require identical pointee types after resolving aliases. This
-includes nominal identity and every nested pointer and optional layer. A pointer value can still gain an outer optional
-layer, as in `let p: int*? = existing_ptr;`.
+**Copying a value can convert it. Copying an address leaves the stored value unchanged.** Every writable typed alias
+must agree on the type of the object it points to. This rule is called *invariance*.
 
-For example, given `type Ptr = int*;` and `type Maybe = Ptr?;`, a `Ptr*` cannot become a `Maybe*`. That would allow a
-write of `null` into a non-null slot. Use `let copy: Maybe = *slot;` to make an independent optional value, or declare
-the original slot as `Maybe*` if it must accept null. Likewise, widen a byte with `let n: int = *bytes;` instead of
-converting a `byte*` to an `int*`.
+For example, if `bytes` has type `byte*`, then `let n: int = *bytes;` reads a byte and widens the copy. Assigning
+`bytes` to an `int*` would let a caller write an entire integer into the byte's storage.
 
-A direct conversion between `T*` and `void*` passes an address without changing storage. For example, a caller can pass
-an `int**` as `void*` and recover the same `int**`. Neither direction between `int**` and `void**` is implicit or
-available through a direct cast. Before dereferencing a recovered pointer, the caller must ensure that the storage is
-live, suitably aligned, large enough and valid for the recovered type. Conversion transfers no ownership.
+#### Why an optional pointer slot is different
+
+This program intentionally fails to compile. The compiler rejects the declaration of `writable` with `TYP-0310`, even if
+the following store is removed.
+
+```text
+module slotprobe;
+
+type Ptr = int*;
+type Maybe = Ptr?;
+
+func main() -> int {
+    let n = new int(7);
+    let slot = new Ptr(n);
+    let writable: Maybe* = slot;  // Rejected here.
+    *writable = null;
+    drop slot;
+    drop n;
+    return 0;
+}
+```
+
+Both pointers would refer to the same slot. Through `writable`, storing `null` would be legal. Through `slot`, reading
+`*slot` would still promise a non-null `int*`. Even fully checked execution could miss this violation. The slot is live,
+writable, aligned and large enough for a pointer. Address checks cannot tell whether that pointer may be null.
+
+To make an independent optional copy, replace the declaration and store with these two lines:
+
+```text
+    let copy: Maybe = *slot;
+    copy = null;
+```
+
+Clearing `copy` leaves `*slot` pointing to `n`. If the slot itself must accept null, allocate it with
+`let slot = new Maybe(n);` so every alias sees the same optional type.
+
+#### Conversion rules
+
+Assignments and explicit casts between typed pointers require identical pointee types after resolving aliases. Equality
+includes nominal type identity and every nested pointer and optional layer. The table uses `Ptr` and `Maybe` from the
+example above.
+
+| From     | To       | Allowed? | Reason                                                             |
+| -------- | -------- | -------- | ------------------------------------------------------------------ |
+| `byte`   | `int`    | Yes      | The copied value widens.                                           |
+| `byte*`  | `int*`   | No       | The stored numeric types differ.                                   |
+| `int*`   | `int*?`  | Yes      | The copy of the pointer gains an outer optional layer.             |
+| `Ptr*`   | `int**`  | Yes      | The alias resolves to the same type.                               |
+| `Ptr*`   | `Maybe*` | No       | Only the destination slot would accept null.                       |
+| `int**`  | `void*`  | Yes      | The address passes directly to a raw pointer.                      |
+| `void*`  | `int**`  | Yes      | The caller must establish that the address is valid for this type. |
+| `int**`  | `void**` | No       | The stored pointer types differ.                                   |
+| `void**` | `int**`  | No       | The same restriction applies in reverse.                           |
+
+#### The raw pointer boundary
+
+The `void*` exception applies only to the address being converted. A `void**` points to a slot that stores a `void*`, so
+the exception does not apply to that slot's contents.
+
+For example, with the original `slot` above, `let raw: void* = slot;` followed by `let restored: Ptr* = raw;` recovers
+the original type. Going through `void*` also lets code bypass the static check: the compiler would accept
+`let wrong: Maybe* = raw;` even though writing null through it would violate the original slot's contract.
+
+Before dereferencing a recovered pointer, ensure the storage is live, suitably aligned, large enough and valid for the
+recovered type. A raw conversion transfers no ownership. See
+[l0/docs/reference/ownership.md](ownership.md#raw-and-foreign-memory-boundaries).
 
 ## 5. Blocks and statements
 

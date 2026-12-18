@@ -1,6 +1,6 @@
 # L0 Ownership and Memory Management Reference
 
-Version: 2026-12-16
+Version: 2026-12-18
 
 This document describes how ownership works in L0 today, covering:
 
@@ -84,6 +84,10 @@ Between drop begin and finish, the compiler releases ARC data owned by the point
 **Rule of thumb:** if your struct owns child pointers, clean them up yourself before `drop`.
 
 ### Raw and foreign memory boundaries
+
+Passing a pointer through `void*` leaves its owner and release method unchanged. Recovering a different type can bypass
+the compiler's checks on writable aliases. Even a live allocation of the right size can hold the wrong type. For
+examples and the conversion rules, see [l0/docs/reference/grammar.md][pointer-conversions].
 
 Raw allocations and `new` allocations are intentionally different ownership families. Use `rt_free`/`rt_realloc` only
 for pointers returned by `rt_alloc`, `rt_calloc`, or `rt_realloc`; use `drop` only for pointers returned by `new`.
@@ -366,3 +370,5 @@ Repro-style checks:
 ./scripts/l0c -Rp compiler/stage2_l0/tests -Rs compiler/shared/l0/stdlib --gen -o /tmp/map_test.c map_test
 ./scripts/l0c -Rp compiler/stage2_l0/tests -Rs compiler/shared/l0/stdlib --gen -o /tmp/hashmap_test.c hashmap_test
 ```
+
+[pointer-conversions]: grammar.md#mutable-pointer-conversions

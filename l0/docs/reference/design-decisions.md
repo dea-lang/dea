@@ -1,6 +1,6 @@
 # L0 Language and Runtime Design Decisions
 
-Version: 2026-11-27
+Version: 2026-12-18
 
 This document records rationale and policy decisions.
 
@@ -54,6 +54,11 @@ Current L0 model includes:
 - pointer types (`T*`, nullable `T*?`),
 - dereference (`*expr`),
 - field access with pointer auto-deref behavior (`ptr.field`).
+
+Mutable pointers are invariant because writing through one alias must preserve what every other alias can read. The
+compiler checks resolved pointee types before C emission. Runtime address checks alone cannot enforce this rule. See
+[l0/docs/reference/grammar.md][pointer-conversions] for examples and
+[docs/decisions/0033-mutable-pointer-invariance.md][pointer-decision] for the rationale.
 
 ### 3.2 No address-of operator
 
@@ -306,3 +311,6 @@ language equality or the separate compiler and object-metadata fingerprint paths
 
 The shared contract is recorded in
 [ADR-0021](../../../docs/decisions/0021-runtime-hash-semantic-domains-and-stability.md).
+
+[pointer-conversions]: grammar.md#mutable-pointer-conversions
+[pointer-decision]: ../../../docs/decisions/0033-mutable-pointer-invariance.md

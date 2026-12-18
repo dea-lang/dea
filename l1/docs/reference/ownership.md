@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-12-16
+Version: 2026-12-18
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -92,6 +92,10 @@ An optional pointer payload borrows its pointee. Dropping a slot containing an `
 pointed-to integer with its original owner.
 
 ### Raw and foreign memory boundaries
+
+Passing a pointer through `void*` leaves its owner and release method unchanged. Recovering a different type can bypass
+the compiler's checks on writable aliases. Even a live allocation of the right size can hold the wrong type. For
+examples and the conversion rules, see [l1/docs/reference/grammar.md][pointer-conversions].
 
 Use `rt_free`/`rt_realloc` only for pointers returned by the raw allocation family, and use `drop` only for pointers
 returned by `new`. Cross-family release is a checked-runtime error.
@@ -368,3 +372,4 @@ Primary implementation references:
 - `compiler/shared/runtime/include/dea_rt.h`
 
 [design-decisions]: design-decisions.md
+[pointer-conversions]: grammar.md#mutable-pointer-conversions
