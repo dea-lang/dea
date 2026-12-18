@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-17
+Version: 2026-12-18
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -307,6 +307,22 @@ valid, but `void?` and `void?*` are rejected because `void` is not a value objec
 A trailing `...` is accepted only on the final function declaration or function-type parameter. `name: T...` gives
 `name` the effective callee-side type `T[]`, while the variadic marker remains part of the function type identity.
 Variadic `extern func` declarations are rejected; this syntax defines L1 variadics, not C ABI varargs.
+
+### Mutable pointer conversions
+
+Assignment and explicit casts between typed pointers require identical pointee types after resolving aliases. This
+includes nominal identity and every nested pointer and optional layer. In L1 it also includes array lengths and complete
+function signatures. A pointer value can still gain an outer optional layer, as in `let p: int*? = existing_ptr;`.
+
+For example, given `type Ptr = int*;` and `type Maybe = Ptr?;`, a `Ptr*` cannot become a `Maybe*`. That would allow a
+write of `null` into a non-null slot. Use `let copy: Maybe = *slot;` to make an independent optional value, or declare
+the original slot as `Maybe*` if it must accept null. Likewise, widen a byte with `let n: int = *bytes;` instead of
+converting a `byte*` to an `int*`.
+
+A direct conversion between `T*` and `void*` passes an address without changing storage. For example, a caller can pass
+an `int**` as `void*` and recover the same `int**`. Neither direction between `int**` and `void**` is implicit or
+available through a direct cast. Before dereferencing a recovered pointer, the caller must ensure that the storage is
+live, suitably aligned, large enough and valid for the recovered type. Conversion transfers no ownership.
 
 ## 5. Blocks and statements
 

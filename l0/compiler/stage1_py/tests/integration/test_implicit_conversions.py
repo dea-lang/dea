@@ -19,6 +19,7 @@ At the following conversion sites:
 #  SPDX-License-Identifier: MIT OR Apache-2.0
 #  Copyright (c) 2026 gwz
 
+import re
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ from conftest import has_error_code
 from l0_ast import FuncDecl, ReturnStmt
 from l0_backend import Backend
 from l0_driver import L0Driver
+from l0c import main
 from l0_types import BuiltinType
 
 
@@ -620,6 +622,29 @@ def test_contextual_null(tmp_path, write_l0_file, search_paths, compile_and_run)
 
     invalid = (fixtures / "invalid.l0").read_text(encoding="utf-8")
     analyze_and_expect_error(tmp_path, write_l0_file, search_paths, "invalid", invalid, "TYP-0310")
+
+
+def test_pointer_invariance(tmp_path, write_l0_file, search_paths, compile_and_run, capsys):
+    """Check diagnostic locations before emission and execute the legal round trip."""
+    fixtures = Path(__file__).resolve().parents[4] / "tests/fixtures/pointer_invariance"
+    source = (fixtures / "accepted.l0").read_text(encoding="utf-8")
+    generated = generate_c(tmp_path, write_l0_file, search_paths, "accepted", source)
+    success, _, stderr = compile_and_run(generated, tmp_path, strict_c99=True)
+    assert success, stderr
+    capsys.readouterr()
+    rejected = fixtures / "rejected.l0"
+    expected = sorted(
+        (str(line), code)
+        for line, text in enumerate(rejected.read_text(encoding="utf-8").splitlines(), 1)
+        for code in re.findall(r"TYP-\d+", text)
+    )
+    for mode in ("--check", "--gen"):
+        with pytest.raises(SystemExit) as failure:
+            main([mode, str(rejected)])
+        output = capsys.readouterr()
+        assert failure.value.code == 1 and not output.out, output
+        actual = re.findall(r":(\d+):\d+\(rejected\): error: \[(TYP-\d+)\]", output.err)
+        assert expected and sorted(actual) == expected, output.err
 
 
 def test_lifted_widening_executes(tmp_path, write_l0_file, search_paths, compile_and_run):

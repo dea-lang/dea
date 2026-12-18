@@ -1,0 +1,66 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module rejected;
+
+type Ptr = int*;
+type Maybe = Ptr?;
+struct Box { value: Ptr; }
+struct Twin { value: Ptr; }
+enum Item { Link(value: Ptr); }
+
+/**
+ * Accept only an integer pointer.
+ *
+ * @param p Integer storage.
+ */
+func accept(p: Ptr) {}
+
+/**
+ * Reject incompatible aliases even without a store.
+ *
+ * @param slot Non-null pointer storage.
+ * @param b Byte storage.
+ * @param raw Raw pointer storage.
+ * @param box_ptr Nominally distinct storage.
+ * @return Invalid pointer conversion.
+ */
+func rejected(slot: Ptr*, b: byte*, raw: void**, box_ptr: Box*) -> Ptr {
+    let writable: Maybe* = slot; // TYP-0310
+    let number: int* = b; // TYP-0310
+    let erased: void** = slot; // TYP-0310
+    let restored: Ptr* = raw; // TYP-0310
+    let outer: Ptr? = b; // TYP-0310
+    let converted = slot as Maybe*; // TYP-0230 TYP-0051
+    let nested = slot as void**; // TYP-0230 TYP-0051
+    let twin: Twin* = box_ptr; // TYP-0310
+    let maybe_byte: byte*? = b;
+    let unwrapped = maybe_byte as Ptr; // TYP-0230 TYP-0051
+    let target = *slot;
+    target = b; // TYP-0311
+    accept(b); // TYP-0312
+    let box = Box(b); // TYP-0313
+    let item = Link(b); // TYP-0314
+    let heap = new Ptr(b); // TYP-0286
+    let record = new Box(b); // TYP-0316
+    return b; // TYP-0315
+}
+
+type Callback = func(int) -> int;
+type Other = func(long) -> int;
+
+/**
+ * Check the complete stored type.
+ *
+ * @param p Integer storage.
+ * @param row Fixed array storage.
+ * @param callback Function pointer storage.
+ */
+func extended(p: int*, row: int[2]*, callback: Callback*) {
+    let wide: long* = p; // TYP-0310
+    let longer: int[3]* = row; // TYP-0310
+    let other: Other* = callback; // TYP-0310
+    let optional: Callback?* = callback; // TYP-0310
+}

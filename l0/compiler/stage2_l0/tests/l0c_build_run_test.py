@@ -349,6 +349,22 @@ def main() -> int:
         widening = REPO_ROOT / "tests" / "fixtures" / "nullable_widening" / "widening.l0"
         run([l0c, "--run", native_path(widening)])
         run([l0c, "--run", native_path(REPO_ROOT / "tests/fixtures/evaluation_order/main.l0")])
+        pointers = REPO_ROOT / "tests/fixtures/pointer_invariance"
+        run([l0c, "--run", native_path(pointers / "accepted.l0")])
+        invalid_pointer = pointers / "rejected.l0"
+        expected = sorted(
+            (str(line), code)
+            for line, text in enumerate(invalid_pointer.read_text(encoding="utf-8").splitlines(), 1)
+            for code in re.findall(r"TYP-\d+", text)
+        )
+        for mode in ("--check", "--gen"):
+            result = run([l0c, mode, native_path(invalid_pointer)], expected_returncode=1)
+            if result.stdout:
+                raise ToolTestFailure(f"{mode}: emitted output for incompatible pointers")
+            actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
+            if not expected or sorted(actual) != expected:
+                raise ToolTestFailure(f"{mode}: unexpected pointer diagnostics: {result.stderr}")
+
         defaults = REPO_ROOT / "tests/fixtures/default_initialization"
         run([l0c, "--run", native_path(defaults / "valid_defaults.l0")])
         for mode in ("--check", "--gen"):

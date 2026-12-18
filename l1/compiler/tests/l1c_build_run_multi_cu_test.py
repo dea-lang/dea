@@ -530,6 +530,24 @@ def main() -> int:
         executed = run(compiler_command(compiler, cc, "--run", ordering, "main"), cwd=root, env=env)
         require_status(executed, 0, "source order for eager operands and propagation")
 
+        pointers = DRIVER_FIXTURES.parent / "pointer_invariance"
+        executed = run(compiler_command(compiler, cc, "--run", pointers, "accepted"), cwd=root, env=env)
+        require_status(executed, 0, "exact pointer aliases and raw round trip")
+        invalid_pointer = pointers / "rejected.l1"
+        expected = sorted(
+            (str(line), code)
+            for line, text in enumerate(invalid_pointer.read_text(encoding="utf-8").splitlines(), 1)
+            for code in re.findall(r"TYP-\d+", text)
+        )
+        for mode in ("--check", "--gen"):
+            result = run([compiler, mode, invalid_pointer], cwd=root, env=env)
+            require_status(result, 1, "incompatible writable aliases")
+            if result.stdout:
+                raise MultiCuFailure(f"{mode}: emitted output for incompatible pointers")
+            actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
+            if not expected or sorted(actual) != expected:
+                raise MultiCuFailure(f"{mode}: unexpected pointer diagnostics: {result.stderr}")
+
         defaults = DRIVER_FIXTURES.parent / "default_initialization"
         executed = run(compiler_command(compiler, cc, "--run", defaults, "valid_defaults"), cwd=root, env=env)
         require_status(executed, 0, "valid aggregate defaults and explicit pointer initializers")

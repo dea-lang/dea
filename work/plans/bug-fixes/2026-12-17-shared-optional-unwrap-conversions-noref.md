@@ -36,7 +36,7 @@
 - Related:
   - [l0/docs/decisions/0007-nullability-and-casts.md][casts]
   - [docs/specs/language/nullable-numeric-widening.md][widening]
-  - [work/plans/bug-fixes/2026-12-17-shared-mutable-pointer-invariance-noref.md][pointers]
+  - [work/plans/bug-fixes/closed/2026-12-17-shared-mutable-pointer-invariance-noref.md][pointers]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety]
 - Repro: Generate C and run `optionprobe` and `numprobe` below with each compiler.
 
@@ -124,6 +124,6 @@ and floating-point conversion policy unchanged. L2 is outside this plan.
 
 [casts]: ../../../l0/docs/decisions/0007-nullability-and-casts.md
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
-[pointers]: 2026-12-17-shared-mutable-pointer-invariance-noref.md
+[pointers]: closed/2026-12-17-shared-mutable-pointer-invariance-noref.md
 [safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
 [widening]: ../../../docs/specs/language/nullable-numeric-widening.md

@@ -11,7 +11,7 @@ class TypeCompatibility:
     """Assignment, cast, and scalar type-compatibility rules."""
 
 
-    def _can_assign(self, target: Type, source: Type, *, allow_promotion=False, lift_numeric=True) -> bool:
+    def _can_assign(self, target: Type, source: Type, *, allow_promotion=False) -> bool:
         """Check if 'source' type can be assigned to 'target' type."""
         # Exact match
         if self._types_equal(target, source):
@@ -22,7 +22,7 @@ class TypeCompatibility:
             if isinstance(target, NullableType):
                 return True
 
-        if (lift_numeric or not isinstance(source, NullableType)) and is_numeric_widening(target, source):
+        if is_numeric_widening(target, source):
             return True
 
         # Checked narrowing for built-in types (int -> byte) in casts
@@ -33,7 +33,7 @@ class TypeCompatibility:
 
         # Allow widening non-nullable to nullable promotion (T -> T?)
         if isinstance(target, NullableType):
-            if self._can_assign(target.inner, source, lift_numeric=lift_numeric):
+            if self._can_assign(target.inner, source):
                 return True
 
         # Nullable to non-nullable demotion (T? -> T) only if allowed (e.g., in casts)
@@ -44,14 +44,11 @@ class TypeCompatibility:
         # Preserve existing pointer-niche compatibility for nullable pointers.
         if (isinstance(target, NullableType) and isinstance(target.inner, PointerType)
                 and isinstance(source, NullableType) and isinstance(source.inner, PointerType)):
-            return self._can_assign(target.inner, source.inner, lift_numeric=False)
+            return self._can_assign(target.inner, source.inner)
 
-        # Recursive checks for Pointer types
+        # Exact matches were handled above. A writable alias cannot convert stored values.
         if isinstance(source, PointerType) and isinstance(target, PointerType):
-            # T1* -> T2* if T1 -> T2 or T2 is void or T1 is void
-            if self._is_void(target.inner) or self._is_void(source.inner):
-                return True
-            return self._can_assign(target.inner, source.inner, lift_numeric=False)
+            return self._is_void(target.inner) or self._is_void(source.inner)
 
         return False
 

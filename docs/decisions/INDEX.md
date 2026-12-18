@@ -34,3 +34,4 @@
 | [0030](0030-valid-default-initialization.md)                                      | Valid Default Initialization                                        | Accepted               |
 | [0031](0031-expression-evaluation-order.md)                                       | Expression Evaluation Order                                         | Accepted               |
 | [0032](0032-string-vector-ownership.md)                                           | String Vector Ownership                                             | Accepted               |
+| [0033](0033-mutable-pointer-invariance.md)                                        | Mutable Pointer Invariance                                          | Accepted               |
