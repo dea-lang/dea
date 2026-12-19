@@ -35,3 +35,4 @@
 | [0031](0031-expression-evaluation-order.md)                                       | Expression Evaluation Order                                         | Accepted               |
 | [0032](0032-string-vector-ownership.md)                                           | String Vector Ownership                                             | Accepted               |
 | [0033](0033-mutable-pointer-invariance.md)                                        | Mutable Pointer Invariance                                          | Accepted               |
+| [0034](0034-optional-unwrap-before-payload-conversion.md)                         | Optional Unwrap Before Payload Conversion                           | Accepted               |

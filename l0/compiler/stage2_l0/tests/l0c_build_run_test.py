@@ -365,6 +365,32 @@ def main() -> int:
             if not expected or sorted(actual) != expected:
                 raise ToolTestFailure(f"{mode}: unexpected pointer diagnostics: {result.stderr}")
 
+        unwrap = REPO_ROOT / "tests/fixtures/optional_unwrap_cast"
+        run([l0c, "--run", native_path(unwrap / "present.l0")])
+        for name in ("absent_ptr", "absent_numeric"):
+            for runtime_mode in ((), ("--check-basic",), ("--unchecked",)):
+                result = run(
+                    [l0c, "--run", *runtime_mode, native_path(unwrap / f"{name}.l0")],
+                    expected_returncode=None,
+                )
+                if result.returncode == 0 or "unwrap of empty optional" not in result.stderr:
+                    raise ToolTestFailure(f"{name} {runtime_mode}: missing unwrap failure: {result.stderr}")
+        invalid_unwrap = unwrap / "invalid.l0"
+        expected_unwrap = sorted(
+            (str(line), code)
+            for line, text in enumerate(invalid_unwrap.read_text(encoding="utf-8").splitlines(), 1)
+            for code in re.findall(r"TYP-\d+", text)
+        )
+        for mode in ("--check", "--gen"):
+            output_file = work_dir / "invalid_unwrap.c"
+            args = [l0c, mode]
+            if mode == "--gen":
+                args.extend(["-o", native_path(output_file)])
+            result = run([*args, native_path(invalid_unwrap)], expected_returncode=1)
+            actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
+            if result.stdout or output_file.exists() or not expected_unwrap or sorted(actual) != expected_unwrap:
+                raise ToolTestFailure(f"{mode}: unexpected unwrap diagnostics: {result.stderr}")
+
         defaults = REPO_ROOT / "tests/fixtures/default_initialization"
         run([l0c, "--run", native_path(defaults / "valid_defaults.l0")])
         for mode in ("--check", "--gen"):

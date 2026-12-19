@@ -715,7 +715,7 @@ class ExpressionInference:
                 isinstance(expr_ty, NullableType)
                 and isinstance(expr_ty.inner, PointerType)
                 and isinstance(target_ty, PointerType)
-                and self.compat._types_equal(target_ty, expr_ty.inner)
+                and self.compat._can_assign(target_ty, expr_ty.inner)
                 and self.compat._is_const_null_for_explicit_cast(expr.expr)
         ):
             return self.state._error(

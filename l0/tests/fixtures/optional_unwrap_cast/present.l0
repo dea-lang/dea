@@ -1,0 +1,34 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module present;
+
+let calls: int = 0;
+
+func counted() -> byte? {
+    calls = calls + 1;
+    return 'A';
+}
+
+func main() -> int {
+    let n = new int(7);
+    let maybe: int*? = n;
+    let raw: void* = maybe as void*;
+    let restored: int* = raw;
+    *restored = 9;
+    if (*n != 9) return 1;
+    let exact = maybe as int*;
+    *exact = 11;
+    if (*n != 11) return 2;
+    let widened: int = counted() as int;
+    if (widened != 65 || calls != 1) return 3;
+    let lifted: int? = counted() as int?;
+    if (lifted == null || (lifted as int) != 65 || calls != 2) return 4;
+    let absent: byte? = null;
+    let absent_lifted: int? = absent as int?;
+    if (absent_lifted != null) return 5;
+    drop n;
+    return 0;
+}

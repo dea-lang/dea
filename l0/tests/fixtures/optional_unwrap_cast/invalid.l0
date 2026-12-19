@@ -1,0 +1,12 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module invalid;
+
+func bad(p: int*?, b: byte?) {
+    let wrong = p as byte*; // TYP-0230 TYP-0051
+    let wrong_value = b as int*; // TYP-0230 TYP-0051
+    let constant = (null as int*?) as void*; // TYP-0701 TYP-0051
+}

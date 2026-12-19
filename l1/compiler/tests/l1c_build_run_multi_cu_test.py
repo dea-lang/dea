@@ -548,6 +548,33 @@ def main() -> int:
             if not expected or sorted(actual) != expected:
                 raise MultiCuFailure(f"{mode}: unexpected pointer diagnostics: {result.stderr}")
 
+        unwrap = DRIVER_FIXTURES.parent / "optional_unwrap_cast"
+        executed = run(compiler_command(compiler, cc, "--run", unwrap, "present"), cwd=root, env=env)
+        require_status(executed, 0, "present optional unwrap conversions")
+        for name in ("absent_ptr", "absent_numeric", "absent_callback"):
+            for runtime_mode in ((), ("--check-basic",), ("--unchecked",)):
+                result = run(
+                    compiler_command(compiler, cc, "--run", unwrap, name, *runtime_mode), cwd=root, env=env,
+                )
+                if result.returncode == 0 or "unwrap of empty optional" not in result.stderr:
+                    raise MultiCuFailure(f"{name} {runtime_mode}: missing unwrap failure: {result.stderr}")
+        invalid_unwrap = unwrap / "invalid.l1"
+        expected_unwrap = sorted(
+            (str(line), code)
+            for line, text in enumerate(invalid_unwrap.read_text(encoding="utf-8").splitlines(), 1)
+            for code in re.findall(r"TYP-\d+", text)
+        )
+        for mode in ("--check", "--gen"):
+            output_file = root / "invalid_unwrap.c"
+            args = [compiler, mode]
+            if mode == "--gen":
+                args.extend(["-o", output_file])
+            result = run([*args, invalid_unwrap], cwd=root, env=env)
+            require_status(result, 1, "invalid optional unwrap conversions")
+            actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
+            if result.stdout or output_file.exists() or not expected_unwrap or sorted(actual) != expected_unwrap:
+                raise MultiCuFailure(f"{mode}: unexpected unwrap diagnostics: {result.stderr}")
+
         defaults = DRIVER_FIXTURES.parent / "default_initialization"
         executed = run(compiler_command(compiler, cc, "--run", defaults, "valid_defaults"), cwd=root, env=env)
         require_status(executed, 0, "valid aggregate defaults and explicit pointer initializers")

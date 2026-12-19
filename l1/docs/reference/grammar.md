@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-18
+Version: 2026-12-19
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -385,6 +385,20 @@ the original type. Going through `void*` also lets code bypass the static check:
 Before dereferencing a recovered pointer, ensure the storage is live, suitably aligned, large enough and valid for the
 recovered type. A raw conversion transfers no ownership. See
 [l1/docs/reference/ownership.md](ownership.md#raw-and-foreign-memory-boundaries).
+
+### Explicit optional unwrap with conversion
+
+An explicit cast from `T?` to a non-optional type removes one optional layer. The compiler checks presence before
+extracting the payload and applying any permitted implicit conversion. For example, `byte? as int` unwraps and widens a
+present byte, while `int*? as void*` unwraps and converts a present pointer to a raw pointer. An absent operand fails
+with `unwrap of empty optional` in every runtime mode. The operand is evaluated once. The same presence check applies to
+optional function pointers.
+
+A cast from `byte?` to `int?` keeps the optional layer. It widens a present byte and preserves absence. Converting a
+`T?` value to a non-optional destination never silently turns absence into a value, including at the raw pointer
+boundary. Only conversions allowed for the extracted payload are available after an unwrap. Incompatible pointer types
+still follow the mutable pointer rules above. The compiler reports `TYP-0701` for a provably empty pointer or function
+pointer unwrap and `TYP-0230` for an invalid payload conversion.
 
 ## 5. Blocks and statements
 

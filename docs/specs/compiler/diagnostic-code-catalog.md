@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-12-15
+Version: 2026-12-19
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -598,7 +598,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0319` | All     | Internal default code for widening-context type mismatches                                             |
 | `TYP-0360` | L1+     | Cannot assign to const binding                                                                         |
 | `TYP-0700` | All     | Compile-time integer value is outside the target integer type range                                    |
-| `TYP-0701` | All     | Explicit nullable-pointer-to-pointer cast is provably null at compile time                             |
+| `TYP-0701` | All     | Explicit cast unwrapping a provably null pointer or function pointer optional                          |
 | `TYP-0702` | All     | Integer literal outside `int` requires a contextual integer type                                       |
 | `TYP-0703` | All     | Integer literal outside `int` cannot be used in this contextual type                                   |
 | `TYP-0740` | L1+     | Variadic call is missing required fixed-prefix arguments                                               |

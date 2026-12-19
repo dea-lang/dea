@@ -946,13 +946,18 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 }
 
                 if (src_ty != null && ord((src_ty as Type*).kind) == ord(TY_NULLABLE) &&
-                    type_equals(((src_ty as Type*).inner as Type*), dst_ty as Type*)) {
+                    ord((dst_ty as Type*).kind) != ord(TY_NULLABLE)) {
+                    let src_inner = (src_ty as Type*).inner as Type*;
+                    let c_payload = "";
                     if (cem_is_niche_nullable(src_ty as Type*)) {
-                        return cem_emit_unwrap_ptr(c_dst, c_inner, type_format(src_ty as Type*));
+                        c_payload = cem_emit_unwrap_ptr(cem_emit_type(src_inner), c_inner, type_format(src_ty as Type*));
+                    } else {
+                        let tmp = cem_fresh_tmp(self.emitter, "unwrap");
+                        cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), tmp, c_inner);
+                        c_payload = cem_emit_unwrap_opt(cem_emit_type(src_ty as Type*), tmp, type_format(src_ty as Type*));
                     }
-                    let tmp = cem_fresh_tmp(self.emitter, "unwrap");
-                    cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), tmp, c_inner);
-                    return cem_emit_unwrap_opt(cem_emit_type(src_ty as Type*), tmp, type_format(src_ty as Type*));
+                    if (type_equals(src_inner, dst_ty as Type*)) return c_payload;
+                    return cem_emit_cast(c_dst, c_payload);
                 }
 
                 return cem_emit_cast(c_dst, c_inner);

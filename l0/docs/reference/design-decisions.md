@@ -1,6 +1,6 @@
 # L0 Language and Runtime Design Decisions
 
-Version: 2026-12-18
+Version: 2026-12-19
 
 This document records rationale and policy decisions.
 
@@ -171,6 +171,11 @@ Important intent:
 - narrowing and unwrapping require explicit handling,
 - invalid casts are compile-time errors,
 - runtime checks are used for defined-failure cases (panic), not UB.
+
+An explicit cast may remove one optional layer and then apply a legal implicit conversion to its payload. The presence
+check runs before payload conversion, so an absent `byte? as int` or `int*? as void*` fails with
+`unwrap of empty optional`. See [l0/docs/reference/grammar.md](grammar.md#explicit-optional-unwrap-with-conversion) and
+[docs/decisions/0034-optional-unwrap-before-payload-conversion.md](../../../docs/decisions/0034-optional-unwrap-before-payload-conversion.md).
 
 ### 4.3 Null propagation operator
 

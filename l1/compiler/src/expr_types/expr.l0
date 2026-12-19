@@ -1438,9 +1438,11 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                     unit.path, expr.span);
                             }
                         } else if (ord((src_ty as Type*).kind) == ord(TY_NULLABLE) &&
-                            ord(((src_ty as Type*).inner as Type*).kind) == ord(TY_POINTER) &&
-                            ord((target_ty as Type*).kind) == ord(TY_POINTER) &&
-                            etc_types_equal((target_ty as Type*), ((src_ty as Type*).inner as Type*)) &&
+                            (ord(((src_ty as Type*).inner as Type*).kind) == ord(TY_POINTER) ||
+                             ord(((src_ty as Type*).inner as Type*).kind) == ord(TY_FUNC)) &&
+                            (ord((target_ty as Type*).kind) == ord(TY_POINTER) ||
+                             ord((target_ty as Type*).kind) == ord(TY_FUNC)) &&
+                            etc_can_assign(self, (target_ty as Type*), ((src_ty as Type*).inner as Type*)) &&
                             etc_cast_is_const_null(self, expr.expr_a)) {
                             etc_diag_error(self, "TYP-0701",
                                 "explicit cast from '" + type_format(src_ty as Type*) + "' to '" + type_format(target_ty as Type*) + "' is null at compile time",

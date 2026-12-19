@@ -32,7 +32,7 @@
   - [docs/specs/language/nullable-numeric-widening.md][widening]
   - [docs/decisions/0030-valid-default-initialization.md][defaults]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety]
-  - [work/plans/bug-fixes/2026-12-17-shared-optional-unwrap-conversions-noref.md][unwrap]
+  - [work/plans/bug-fixes/closed/2026-12-17-shared-optional-unwrap-conversions-noref.md][unwrap]
 - Repro: Run `slotprobe` below in default checked mode with each compiler.
 
 ## Summary
@@ -119,5 +119,5 @@ not add a new raw pointer API or extend work to L2.
 [catalog]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [defaults]: ../../../../docs/decisions/0030-valid-default-initialization.md
 [safety]: ../../features/2026-12-17-shared-language-safety-model-noref.md
-[unwrap]: ../2026-12-17-shared-optional-unwrap-conversions-noref.md
+[unwrap]: 2026-12-17-shared-optional-unwrap-conversions-noref.md
 [widening]: ../../../../docs/specs/language/nullable-numeric-widening.md

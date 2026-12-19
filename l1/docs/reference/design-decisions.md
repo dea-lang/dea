@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-18
+Version: 2026-12-19
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -332,8 +332,8 @@ Current policy:
 - integer casts may target nullable integer types directly when the same cast to the nullable inner type is valid; for
   example, `0 as ulong?` and `9999999999 as long?` are accepted and apply the same range-checking behavior as
   `0 as ulong` and `9999999999 as long` before wrapping
-- the current nullable-integer cast rule unwraps exactly one nullable layer and is scoped to builtin integer payload
-  types; it does not yet mean that every implicit widening conversion composes with `as`
+- an explicit cast may remove exactly one nullable layer and then apply a legal implicit payload conversion, including
+  numeric widening and direct conversion between a typed pointer and `void*`; presence is checked before conversion
 - `expr?` is the null-propagation operator
 
 Nested nullable types are preserved. `T??` is distinct from `T?` and can represent outer null, outer present with inner
@@ -363,6 +363,10 @@ C uses wrapper representations rather than exposing host-specific niche assumpti
 L1 lifts each implicit integer widening and `float` to `double` through matching nullable layers. An absent `byte?`
 converts to an absent `int?`. Conversion of that same value to `int??` adds a present outer layer. The corresponding
 `as` cast preserves the same states. See [docs/specs/language/nullable-numeric-widening.md][nullable-widening].
+
+An absent `byte? as int`, `int*? as void*`, or optional function pointer unwrap fails with `unwrap of empty optional`.
+See [l1/docs/reference/grammar.md](grammar.md#explicit-optional-unwrap-with-conversion) and
+[docs/decisions/0034-optional-unwrap-before-payload-conversion.md](../../../docs/decisions/0034-optional-unwrap-before-payload-conversion.md).
 
 Future direction: broaden the cast rule so `expr as U` is valid whenever there is an explicit cast target `V` for the
 operand and `V` can be implicitly widened to `U`. That would make the current integer-to-optional-integer behavior one

@@ -1799,9 +1799,14 @@ class Lowering:
                     return self.state.emitter.types.emit_some_value_for_nullable(dst_ty, retained)
                 return self.convert._convert_expr_with_expected_type(c_inner, src_ty, dst_ty)
 
-            # Checked unwrap cast (T? -> T): emit a runtime check + abort on empty.
-            if isinstance(src_ty, NullableType) and dst_ty == src_ty.inner:
-                return self.convert._emit_unwrap(c_dst, c_inner, src_ty)
+            # Check presence before converting the extracted payload.
+            if isinstance(src_ty, NullableType) and not isinstance(dst_ty, NullableType):
+                c_payload = self.convert._emit_unwrap(
+                    self.state.emitter.types.emit_type(src_ty.inner), c_inner, src_ty
+                )
+                if dst_ty == src_ty.inner:
+                    return c_payload
+                return self.state.emitter.values.emit_cast(c_dst, c_payload)
 
             # Default: plain C cast
             return self.state.emitter.values.emit_cast(c_dst, c_inner)
