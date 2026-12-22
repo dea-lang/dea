@@ -1,6 +1,6 @@
 # L1 Compiler Architecture
 
-Version: 2026-11-12
+Version: 2026-12-22
 
 This is the canonical architecture document for the current Dea/L1 bootstrap compiler.
 
@@ -322,6 +322,9 @@ those implementation files.
 - Validates return-path and cleanup-path requirements.
 - Enforces imported opaque layout visibility at the common expression-result boundary, preserving pointer-only handles
   while suppressing or deduplicating diagnostics during loop fixed-point and repeated ordinary inference.
+- After typing a module, `expr_types/startup.l0` classifies module bindings and checks each deferred initializer. A
+  worklist follows local calls and possible callbacks until no new functions are reachable. The backend consumes the
+  resulting storage classification. The pending binding set and call paths exist only during analysis.
 - Produces semantic diagnostics without crashing the compiler.
 
 ### 2.7 Interface Projection (`interface_projection.l0`, `interface_emitter.l0`, `interface_fingerprint.l0`, `interface_literal.l0`, `interface_order.l0`, `module_interface.l0`, `mi_utils.l0`)

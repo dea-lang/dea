@@ -662,7 +662,7 @@ func etc_expr_contains_unqualified_local_ref(self: ExpressionTypeChecker*, expr_
  *     `sv_free`, or `null` when parameter names are unavailable.
  */
 func etc_get_call_param_names(self: ExpressionTypeChecker*, callee: ExprNode*) -> StringVector*? {
-    if (ord(callee.kind) == ord(EX_VAR_REF)) {
+    if (ord(callee.kind) == ord(EX_VAR_REF) && !etc_expr_is_unqualified_local_ref(self, callee)) {
         let sym = etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
         if (sym != null && ord((sym as Symbol*).kind) == ord(SYM_FUNC)) {
             let decl_ptr = (sym as Symbol*).decl_ptr;

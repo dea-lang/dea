@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-19
+Version: 2026-12-22
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -709,6 +709,33 @@ Rationale:
 - requiring an explicit type keeps the accepted constant subset deterministic during bootstrap and avoids depending on a
   broader compile-time evaluator, which is not yet a priority for L1
 
+### Availability during module initialization
+
+Direct storage initializers, including folded constants, are available throughout startup. Imported modules finish
+before the importing module starts. Deferred initializers execute once in declaration order. A deferred binding becomes
+readable only after its own initializer has finished and stored its value. This applies to every type, including a zero
+scalar or an absent optional. A plain assignment does not complete the initializer.
+
+For example, the following declarations fail with `TYP-0055` on the read of `later`. The diagnostic reports
+`seen -> observe -> later`. Moving the declaration of `later` above `seen` makes the call legal.
+
+```text
+let seen: int = observe();
+let later: int = seed();
+func observe() -> int { return later; }
+func seed() -> int { return 7; }
+```
+
+The check follows reachable local calls, including recursion and evaluated arguments. Reading a field or indexed element
+evaluates its base. Forming a function value does not execute its body. A skipped short-circuit operand, a branch proven
+dead by flow analysis, a `sizeof` operand and the array operand of fixed-size `len` do not execute.
+
+Indirect calls require a known compatible function value and a bound on possible targets. The compiler considers all
+function values formed so far, including during the current initializer. It conservatively rejects indirect calls when
+an imported value or opaque result could have supplied an unknown callback. This includes pointers and nominal
+aggregates. Move such work after initialization or use a direct call with provable reads. See
+[l1/docs/reference/separate-compilation.md][startup-reentry] for callback and foreign code obligations.
+
 ## 18. Comparison Operator Scope
 
 The grammar admits `==`, `!=`, `<`, `<=`, `>`, `>=` between any operand types. The type checker intentionally restricts
@@ -925,6 +952,7 @@ See [l1/docs/decisions/0050-wide-time-and-monotonic-deadlines.md][time-width] an
 [pointer-conversions]: grammar.md#mutable-pointer-conversions
 [pointer-decision]: ../../../docs/decisions/0033-mutable-pointer-invariance.md
 [process-ownership]: ../decisions/0066-shell-free-processes-and-pipe-ownership.md
+[startup-reentry]: separate-compilation.md#startup-reentry
 [stdlib-io-delivery]: ../decisions/0061-stdlib-first-io-delivery-boundary.md
 [temp-adr]: ../decisions/0065-secure-temporary-files-and-directories.md
 [time-sleep]: ../decisions/0051-explicit-sleep-interruption-and-restart.md

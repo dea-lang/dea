@@ -1,0 +1,390 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module expr_types.startup;
+
+import std.hashmap;
+import std.hashset;
+import std.vector;
+import ast;
+import dea_prelude;
+import driver.state;
+import expr_types.convert;
+import expr_types.lookup;
+import expr_types.patterns;
+import expr_types.state;
+import expr_types.stmt;
+import locals;
+import name_resolver.state;
+import sem_context;
+import signatures.tables;
+import symbols;
+import type_resolve.const_value;
+import type_resolve.ref;
+import types;
+
+/**
+ * Classify typed initializers once for both startup analysis and C emission.
+ * A constructor is direct only if each of its components is direct. A lifted
+ * conversion inspecting a nullable source needs a runtime tag check.
+ *
+ * @param checker Checker for the declaring module.
+ * @param ctx Constant evaluator shared by the module's declarations.
+ * @param id Initializer or component expression.
+ * @param expected Destination type of this component.
+ * @return True for a direct storage initializer.
+ */
+func startup_static(checker: ExpressionTypeChecker*, ctx: ConstEvalContext*, id: ExprId, expected: Type*) -> bool {
+    let arena = (checker.current_unit as DriverUnit*).parse_result.expr_arena;
+    let bare = etc_unwrap_paren_expr_id(checker, id);
+    let expr = expr_arena_get(arena, bare);
+    if (ord(expected.kind) == ord(TY_NULLABLE)) {
+        let natural = spm_get(checker.result.expr_types, etc_key(checker.current_module, id));
+        if (natural != null && ord((natural as Type*).kind) == ord(TY_NULLABLE) &&
+            type_numeric_widening_injections(expected, natural as Type*) >= 0) {
+            return false;
+        }
+    }
+    if (etc_bigint_expr_text(checker, bare) != null) return true;
+    let value = tr_const_eval_expr(ctx, checker.current_env as ModuleEnv*, bare);
+    if (value != null) {
+        tr_const_value_free(value as ConstValue*);
+        return true;
+    }
+    if (ord(expr.kind) == ord(EX_VAR_REF)) {
+        return ord(expected.kind) == ord(TY_ENUM) && etc_try_resolve_enum_variant_symbol(checker, expr) != null;
+    }
+    if (ord(expr.kind) == ord(EX_ARRAY_LITERAL) && ord(expected.kind) == ord(TY_ARRAY)) {
+        let elems = expr.ids as VectorBase*;
+        for (let i = 0; i < vec_size(elems); i = i + 1) {
+            if (!startup_static(checker, ctx, id_vec_get(elems, i), expected.inner as Type*)) return false;
+        }
+        return true;
+    }
+    if (ord(expr.kind) != ord(EX_CALL)) return false;
+    let callee = expr_arena_get(arena, expr.expr_a);
+    if (ord(callee.kind) != ord(EX_VAR_REF)) return false;
+    let target = etc_lookup_symbol(checker, callee.text_value, callee.module_path, callee.name_qualifier);
+    if (target == null) return false;
+    let sym = target as Symbol*;
+    if (ord(expected.kind) == ord(TY_STRUCT) &&
+        (ord(sym.kind) == ord(SYM_STRUCT) || ord(sym.kind) == ord(SYM_TYPE_ALIAS))) {
+        let info = sig_lookup_struct_info(ctx.tables, expected.module_name, expected.name) as StructInfo*;
+        for (let j = 0; j < vec_size(info.fields); j = j + 1) {
+            let field = ptr_vec_get(info.fields, j) as StructFieldInfo*;
+            if (!startup_static(checker, ctx, id_vec_get(expr.ids as VectorBase*, j), field.field_type)) return false;
+        }
+        return true;
+    }
+    if (ord(expected.kind) == ord(TY_ENUM) && ord(sym.kind) == ord(SYM_ENUM_VARIANT)) {
+        let info = sig_lookup_enum_info(ctx.tables, expected.module_name, expected.name) as EnumInfo*;
+        let variant = etc_find_enum_variant_info(info, sym.name) as EnumVariantInfo*;
+        for (let k = 0; k < vec_size(variant.field_types); k = k + 1) {
+            let field_ty = ptr_vec_get(variant.field_types, k) as Type*;
+            if (!startup_static(checker, ctx, id_vec_get(expr.ids as VectorBase*, k), field_ty)) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Each deferred initializer has a fresh call graph traversal. Function values
+ * survive across traversals because earlier code may have published them.
+ */
+struct StartupCheck {
+    checker: ExpressionTypeChecker*;
+    arena: ExprArena*;
+    pending: StringSet*;
+    addresses: VectorBase*; // Borrowed function symbols in discovery order.
+    addressed: StringSet*;
+    visited: StringSet*;
+    work: VectorBase*; // Owned StartupCall records.
+    boundary: string?;
+    opaque_source: string?; // A provider can supply a callable without taking its address here.
+    indirect: VectorBase*; // Owned StartupCall records for indirect calls.
+}
+
+/**
+ * One reachable function body or unresolved indirect call site.
+ */
+struct StartupCall {
+    body: StmtId;
+    path: string;
+    site: ExprId;
+}
+
+/**
+ * Resolve a variable using the exact local/module choice from typing.
+ *
+ * @param self Current startup traversal.
+ * @param id Unparenthesized expression.
+ * @return Borrowed module symbol, or null for a local or computed expression.
+ */
+func startup_symbol(self: StartupCheck*, id: ExprId) -> Symbol*? {
+    let expr = expr_arena_get(self.arena, id);
+    if (ord(expr.kind) != ord(EX_VAR_REF)) return null;
+    let checker = self.checker;
+    let res = analysis_get_var_ref_resolution(checker.result, checker.current_module, id);
+    if (res != null && (res as int) == ord(VAR_RES_LOCAL)) return null;
+    return etc_lookup_symbol(checker, expr.text_value, expr.module_path, expr.name_qualifier);
+}
+
+/**
+ * Conservatively treat opaque aggregates and references as possible callback
+ * sources. A matching local signature cannot identify a provider's result.
+ *
+ * @param ty Resolved type received from outside the module.
+ * @return True when the value could introduce an unknown function pointer.
+ */
+func startup_may_carry_callback(ty: Type*?) -> bool {
+    if (ty == null) return true;
+    let value = ty as Type*;
+    if (ord(value.kind) == ord(TY_ARRAY) || ord(value.kind) == ord(TY_NULLABLE)) {
+        return startup_may_carry_callback(value.inner);
+    }
+    return ord(value.kind) != ord(TY_BUILTIN);
+}
+
+/**
+ * Schedule each reachable local body once, including recursive groups.
+ *
+ * @param self Current startup traversal.
+ * @param sym Resolved function.
+ * @param path Call chain to the caller.
+ */
+func startup_call(self: StartupCheck*, sym: Symbol*, path: string) {
+    if (sym.module_name != self.checker.current_module || sym.is_extern || sym.decl_ptr == null) {
+        // A provider cannot import this module. It or foreign code may still
+        // invoke any callback made available so far, even through shared state.
+        let name = sym.module_name + "::" + sym.name;
+        if (self.boundary == null) self.boundary = path + " -> " + name;
+        let ty = sig_lookup_func_type(self.checker.result.signatures as SignatureTables*, sym.module_name, sym.name);
+        if (ty == null || startup_may_carry_callback((ty as Type*).result)) self.opaque_source = name;
+        return;
+    }
+    if (!ss_add(self.visited, sym.name)) return;
+    let decl = sym.decl_ptr as FuncDecl*;
+    ptr_vec_push(self.work, new StartupCall(decl.body, path + " -> " + sym.name, -1) as void*);
+}
+
+/**
+ * Visit evaluated operands, distinguishing calls from taking a function value.
+ *
+ * @param self Current startup traversal.
+ * @param id Expression to inspect, or a negative absent id.
+ * @param path Call chain from the initializer.
+ */
+func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
+    if (id < 0) return;
+    let checker = self.checker;
+    let expr = expr_arena_get(self.arena, id);
+    if (ord(expr.kind) == ord(EX_VAR_REF)) {
+        let target = startup_symbol(self, id);
+        if (target == null) return;
+        let sym = target as Symbol*;
+        if (ord(sym.kind) == ord(SYM_LET) && sym.module_name == checker.current_module &&
+            ss_has(self.pending, sym.name)) {
+            etc_diag_error(checker, "TYP-0055", "premature module binding read during initialization: " +
+                path + " -> " + sym.name, (checker.current_unit as DriverUnit*).path, expr.span);
+        }
+        if (ord(sym.kind) == ord(SYM_LET) && sym.module_name != checker.current_module &&
+            startup_may_carry_callback(sym.resolved_type)) {
+            self.opaque_source = sym.module_name + "::" + sym.name;
+        }
+        if (ord(sym.kind) == ord(SYM_FUNC) && ss_add(self.addressed, sym.module_name + "::" + sym.name)) {
+            ptr_vec_push(self.addresses, sym as void*);
+        }
+        return;
+    }
+    if (ord(expr.kind) == ord(EX_CALL)) {
+        let target = startup_symbol(self, etc_unwrap_paren_expr_id(checker, expr.expr_a));
+        if (dea_is_intrinsic_symbol(target, "sizeof")) return;
+        if (dea_is_intrinsic_symbol(target, "len")) {
+            let arg = id_vec_get(expr.ids as VectorBase*, 0);
+            let ty = spm_get(checker.result.expr_types, etc_key(checker.current_module, arg));
+            if (ty != null && ord((ty as Type*).kind) == ord(TY_ARRAY)) return;
+        }
+        if (target == null || ord((target as Symbol*).kind) == ord(SYM_LET)) {
+            startup_expr(self, expr.expr_a, path);
+            ptr_vec_push(self.indirect, new StartupCall(-1, path + " -> indirect call", id) as void*);
+        } else if (!dea_is_symbol(target) && ord((target as Symbol*).kind) == ord(SYM_FUNC)) {
+            startup_call(self, target as Symbol*, path);
+        }
+    } else {
+        startup_expr(self, expr.expr_a, path);
+        if (ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
+            let left = etc_const_bool_flow(checker, expr.expr_a);
+            if ((expr.text_value == "&&" && ord(left) == ord(CONST_BOOL_FALSE)) ||
+                (expr.text_value == "||" && ord(left) == ord(CONST_BOOL_TRUE))) return;
+        }
+        startup_expr(self, expr.expr_b, path);
+        startup_expr(self, expr.expr_c, path);
+    }
+    if (expr.ids != null) {
+        let args = expr.ids as VectorBase*;
+        for (let i = 0; i < vec_size(args); i = i + 1) {
+            startup_expr(self, id_vec_get(args, i), path);
+        }
+    }
+}
+
+/**
+ * Collect possible startup reads and calls, including loop steps and cleanup.
+ * A plain store does not evaluate the destination binding or complete its
+ * initializer. Field, index and dereference destinations evaluate their bases.
+ *
+ * @param self Current startup traversal.
+ * @param id Statement in this module, or a negative absent id.
+ * @param path Call chain from the initializer.
+ */
+func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
+    if (id < 0) return;
+    let checker = self.checker;
+    let locals = checker.result.locals_result as LocalsResult*;
+    if (sim_has(locals.dead_statements, etc_key(checker.current_module, id))) return;
+    let stmt = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, id);
+    if (ord(stmt.kind) != ord(ST_ASSIGN) ||
+        ord(expr_arena_get(self.arena, etc_unwrap_paren_expr_id(checker, stmt.expr_a)).kind) != ord(EX_VAR_REF)) {
+        startup_expr(self, stmt.expr_a, path);
+    }
+    startup_expr(self, stmt.expr_b, path);
+    if (stmt.ids != null) {
+        let ids = stmt.ids as VectorBase*;
+        for (let i = 0; i < vec_size(ids); i = i + 1) {
+            startup_stmt(self, id_vec_get(ids, i), path);
+        }
+    }
+    if (stmt.match_arms != null) {
+        let arms = stmt.match_arms as VectorBase*;
+        for (let i = 0; i < vec_size(arms); i = i + 1) {
+            let arm = ptr_vec_get(arms, i) as MatchArm*;
+            if (!arm.redundant_wildcard) startup_stmt(self, arm.body, path);
+        }
+    }
+    if (stmt.case_arms != null) {
+        let arms = stmt.case_arms as VectorBase*;
+        for (let i = 0; i < vec_size(arms); i = i + 1) {
+            startup_stmt(self, (ptr_vec_get(arms, i) as CaseArm*).body, path);
+        }
+    }
+    if (stmt.case_else != null) startup_stmt(self, (stmt.case_else as CaseElse*).body, path);
+    if (stmt.with_items != null) {
+        let items = stmt.with_items as VectorBase*;
+        for (let i = 0; i < vec_size(items); i = i + 1) {
+            let item = ptr_vec_get(items, i) as WithItem*;
+            startup_stmt(self, item.init, path);
+            if (item.has_cleanup) startup_stmt(self, item.cleanup_stmt, path);
+        }
+    }
+    startup_stmt(self, stmt.stmt_a, path);
+    startup_stmt(self, stmt.stmt_b, path);
+    startup_stmt(self, stmt.stmt_c, path);
+}
+
+/**
+ * Release a traversal's call paths while retaining the vector capacity.
+ *
+ * @param calls Owned call records.
+ */
+func startup_clear_calls(calls: VectorBase*) {
+    for (let i = 0; i < vec_size(calls); i = i + 1) {
+        let call = ptr_vec_get(calls, i) as StartupCall*;
+        drop call;
+    }
+    vec_clear(calls);
+}
+
+/**
+ * Reach a fixed point over direct calls, retained addresses and reentry.
+ * An indirect call may itself cross a module boundary. Include every locally
+ * materialized callback even if its signature differs from the outer call.
+ *
+ * @param self Current startup traversal.
+ * @param decl Deferred binding whose initializer is about to execute.
+ */
+func startup_check_initializer(self: StartupCheck*, decl: LetDecl*) {
+    let checker = self.checker;
+    ss_clear(self.visited);
+    self.boundary = null;
+    startup_expr(self, decl.value, decl.name);
+    let next = 0;
+    let callback = 0;
+    while (true) {
+        while (next < vec_size(self.work)) {
+            let call = ptr_vec_get(self.work, next) as StartupCall*;
+            startup_stmt(self, call.body, call.path);
+            next = next + 1;
+        }
+        if (self.boundary == null && vec_size(self.indirect) > 0) {
+            self.boundary = (ptr_vec_get(self.indirect, 0) as StartupCall*).path;
+        }
+        if (self.boundary == null || callback == vec_size(self.addresses)) break;
+        let sym = ptr_vec_get(self.addresses, callback) as Symbol*;
+        startup_call(self, sym, self.boundary as string);
+        callback = callback + 1;
+    }
+    for (let i = 0; i < vec_size(self.indirect); i = i + 1) {
+        let call = ptr_vec_get(self.indirect, i) as StartupCall*;
+        let expr = expr_arena_get(self.arena, call.site);
+        let ty = spm_get(checker.result.expr_types, etc_key(checker.current_module, expr.expr_a));
+        let known = false;
+        for (let j = 0; j < vec_size(self.addresses); j = j + 1) {
+            let sym = ptr_vec_get(self.addresses, j) as Symbol*;
+            if (ty != null && type_equals(ty as Type*, sym.resolved_type)) {
+                known = true;
+                break;
+            }
+        }
+        if (!known || self.opaque_source != null) {
+            let reason = " (unknown target)";
+            if (self.opaque_source != null) reason = " (possible target from " + (self.opaque_source as string) + ")";
+            etc_diag_error(checker, "TYP-0055", "cannot prove indirect call safe during initialization: " +
+                call.path + reason, (checker.current_unit as DriverUnit*).path, expr.span);
+        }
+    }
+    startup_clear_calls(self.work);
+    startup_clear_calls(self.indirect);
+    ss_remove(self.pending, decl.name);
+}
+
+/**
+ * Validate the deferred initializer sequence after all bodies have been typed.
+ *
+ * @param checker Checker with the declaring module selected.
+ * @param root Typed source module.
+ */
+func etc_check_startup(checker: ExpressionTypeChecker*, root: Module*) {
+    let sigs = checker.result.signatures as SignatureTables*;
+    with (let pending = ss_create() => ss_free(pending),
+          let ctx = tr_const_eval_context_create(checker.result.driver_state, sigs,
+              checker.result.names as NameResolution*, checker.result.diags) => tr_const_eval_context_free(ctx)) {
+        for (let i = 0; i < vec_size(root.decls); i = i + 1) {
+            let top = ptr_vec_get(root.decls, i) as TopLevelDecl*;
+            if (ord(top.kind) != ord(TD_LET)) continue;
+            let decl = top.data as LetDecl*;
+            if (decl.is_const) continue;
+            let ty = sig_lookup_let_type(sigs, root.name, decl.name) as Type*;
+            decl.is_deferred = !startup_static(checker, ctx, decl.value, ty);
+            if (decl.is_deferred) ss_add(pending, decl.name);
+        }
+        if (ss_size(pending) == 0) return;
+        with (let addresses = ptr_vec_create(4) => vec_free(addresses),
+              let addressed = ss_create() => ss_free(addressed),
+              let visited = ss_create() => ss_free(visited),
+              let work = ptr_vec_create(4) => vec_free(work),
+              let indirect = ptr_vec_create(4) => vec_free(indirect)) {
+            let check = new StartupCheck(checker, (checker.current_unit as DriverUnit*).parse_result.expr_arena,
+                pending, addresses, addressed, visited, work, null, null, indirect);
+            for (let j = 0; j < vec_size(root.decls); j = j + 1) {
+                let top = ptr_vec_get(root.decls, j) as TopLevelDecl*;
+                if (ord(top.kind) != ord(TD_LET)) continue;
+                let decl = top.data as LetDecl*;
+                if (decl.is_deferred) startup_check_initializer(check, decl);
+            }
+            drop check;
+        }
+    }
+}

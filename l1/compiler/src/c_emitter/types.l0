@@ -160,7 +160,7 @@ func cem_emit_zero_initializer(let_type: Type*) -> string {
     if (type_is_builtin(let_type, "void")) {
         return cem_ice_string("[ICE-1360] cannot zero-initialize void storage");
     }
-    if (ord(let_type.kind) == ord(TY_STRUCT) || ord(let_type.kind) == ord(TY_ENUM)) {
+    if (ord(let_type.kind) == ord(TY_STRUCT) || ord(let_type.kind) == ord(TY_ENUM) || ord(let_type.kind) == ord(TY_ARRAY)) {
         return "{0}";
     }
     if (ord(let_type.kind) == ord(TY_POINTER)) {

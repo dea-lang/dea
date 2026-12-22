@@ -1,6 +1,6 @@
 # L1 Separate Compilation, Build, Run, and Standalone Linking
 
-Version: 2026-11-25
+Version: 2026-12-22
 
 This document describes the implemented Dea/L1 canonical compiler path from per-module generated C and one-module
 compilation to an interface-authoritative executable. It is the current behavioral reference for `l1c --gen`,
@@ -243,6 +243,19 @@ return the normalized I5entry status
 
 Only the selected entry bridge is declared and called. Module-local lifecycle functions act only on storage owned by
 their translation unit; they do not call dependency lifecycle functions themselves.
+
+### Startup reentry
+
+Initialization checks use the same rule for source and interface providers. A completed dependency may invoke any
+callback formed by the starting module so far, including through previously stored or shared state. The compiler checks
+those possible paths against the pending bindings of the starting module. An interface needs no additional effect
+records. The link step relies on providers compiled under this rule. Rebuild older objects to check their own
+initializers.
+
+Foreign calls have the same possible callback effects, regardless of name or parameter count. Native implementations
+must respect the lifecycle order. They may invoke Dea callbacks supplied to them, including retained callbacks, but must
+not bypass that boundary by looking up functions or storage of unfinished modules, calling lifecycle symbols or
+synthesizing function pointers. The compiler cannot verify native code against these obligations.
 
 ## 6. Wrapper Compilation and Final Host Link
 

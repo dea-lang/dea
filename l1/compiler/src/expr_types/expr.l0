@@ -1260,7 +1260,10 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                     unit.path, expr.span);
                 return null;
             }
-            let local_ty = etc_lookup_local(self, expr.text_value);
+            let local_ty: Type*? = null;
+            if (expr.module_path == null && expr.name_qualifier == null) {
+                local_ty = etc_lookup_local(self, expr.text_value);
+            }
             if (local_ty != null) {
                 if (etc_is_guarded_cleanup_header_local(self, expr.text_value)) {
                     etc_diag_error(

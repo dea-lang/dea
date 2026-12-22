@@ -269,7 +269,7 @@ func ps_parse_top_level_let(self: ParserState*) -> LetDecl*? {
         let value = ps_parse_expr(self)?;
         ps_expect(self, ord(TT_SEMI), "PAR-0083", "expected ';' after let declaration")?;
 
-        let result = new LetDecl(token_ident_text(name_tok) as string, type_ref, value, false, ps_extend_span(self, start));
+        let result = new LetDecl(token_ident_text(name_tok) as string, type_ref, value, false, false, ps_extend_span(self, start));
         type_ref = null;
         return result;
     }
@@ -292,7 +292,7 @@ func ps_parse_top_level_const(self: ParserState*) -> LetDecl*? {
         let value = ps_parse_expr(self)?;
         ps_expect(self, ord(TT_SEMI), "PAR-0262", "expected ';' after const declaration")?;
 
-        let result = new LetDecl(token_ident_text(name_tok) as string, type_ref, value, true, ps_extend_span(self, start));
+        let result = new LetDecl(token_ident_text(name_tok) as string, type_ref, value, true, false, ps_extend_span(self, start));
         type_ref = null;
         return result;
     }

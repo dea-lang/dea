@@ -968,8 +968,8 @@ func test_emitter_top_level_forms_match_stage1_shape() {
     let extern_decl = new FuncDecl("puts", extern_params, cet_builtin_type_ref("void"), invalid_stmt_id(), true, false, span_here(1,
         1));
     let extern_type = type_new_func(extern_param_types, type_builtin_void(), false);
-    let let_decl = new LetDecl("answer", cet_builtin_type_ref("int"), invalid_expr_id(), false, span_here(1, 1));
-    let const_decl = new LetDecl("limit", cet_builtin_type_ref("int"), invalid_expr_id(), true, span_here(1, 1));
+    let let_decl = new LetDecl("answer", cet_builtin_type_ref("int"), invalid_expr_id(), false, false, span_here(1, 1));
+    let const_decl = new LetDecl("limit", cet_builtin_type_ref("int"), invalid_expr_id(), true, false, span_here(1, 1));
     let let_type = type_builtin_int();
     let result = cet_empty_analysis_result();
     result.signatures = sig_make_tables();

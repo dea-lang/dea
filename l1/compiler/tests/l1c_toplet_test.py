@@ -525,6 +525,165 @@ def test_drop_toplet_pointer_diagnostic(artifact_dir: Path) -> None:
     )
 
 
+def test_startup_reads(artifact_dir: Path) -> None:
+    """Check transitive reads before lowering, including both non-null pointer cases.
+
+    Args:
+        artifact_dir: Per-run source and diagnostic directory.
+
+    Raises:
+        TopletFailure: If an unsafe program passes or a control fails.
+    """
+    for name, ty, setup, maker, cleanup in [
+        ("object", "Box*", "struct Box { x: int; }", "new Box(7)", "let owner = later; drop owner;"),
+        ("function", "func() -> int", "func value() -> int { return 7; }", "value", ""),
+    ]:
+        optional = f"({ty})?" if name == "function" else f"{ty}?"
+        first = f"let seen: {optional} = observe();"
+        second = f"let later: {ty} = choose();"
+        program = f"""
+            module main;
+            {setup}
+            {first}
+            {second}
+            func choose() -> {ty} {{ return {maker}; }}
+            func observe() -> {optional} {{ return later; }}
+            func main() -> int {{
+                let missing = seen == null;
+                {cleanup}
+                if (missing) {{ return 42; }}
+                return 0;
+            }}
+        """
+        for mode in ("--check", "--gen", "--compile"):
+            case = f"{name}_{mode[2:]}"
+            output = artifact_dir / f"{case}.o"
+            args = ["-o", str(output), "--keep-c"] if mode == "--compile" else []
+            rc, stdout, stderr = run_compiler(case, program, artifact_dir, mode, *args)
+            assert_true(rc == 1 and "[TYP-0055]" in stderr and "seen -> observe -> later" in stderr,
+                        f"{case}: wrong startup diagnostic\n{stderr}", artifact_dir)
+            assert_true(not stdout and not any(output.with_suffix(suffix).exists() for suffix in (".c", ".o", ".l1m")),
+                        f"{case}: premature read produced output", artifact_dir)
+        run_ok(f"{name}_reordered", 0, program.replace(first, "").replace(second, second + first), artifact_dir)
+
+    failures = {
+        "self": ("let seen: int = seen;", "seen -> seen"),
+        "forward": ("let seen: int = later;", "seen -> later"),
+        "cycle": ("""let seen: int = one(1);
+                     func one(n: int) -> int { return two(n); }
+                     func two(n: int) -> int { if (n == 0) { return later; } return one(n - 1); }""",
+                  "seen -> one -> two -> later"),
+        "reentry": ("""let seen: int = one();
+                       func one() -> int { return two(); }
+                       func two() -> int { return seen; }""", "seen -> one -> two -> seen"),
+        "arg": ("""let seen: int = identity(read());
+                   func identity(n: int) -> int { return n; }""", "seen -> read -> later"),
+        "field": ("""struct Box { x: int; }
+                     let seen: int = box.x;
+                     let box: Box = Box(seed());""", "seen -> box"),
+        "index": ("let seen: int = xs[0]; let xs: int[1] = [seed()];", "seen -> xs"),
+        "store_read": ("""let seen: int = write();
+                          func write() -> int { later = 1; return later; }""", "seen -> write -> later"),
+        "update": ("""let seen: int = update();
+                      func update() -> int { later = later + 1; return 0; }""", "seen -> update -> later"),
+        "cleanup": ("""let seen: int = enter();
+                       func touch(x: int) {}
+                       func enter() -> int { with (let x = 1 => touch(later)) { return x; } }""",
+                    "seen -> enter -> later"),
+        "shadow_const": ("""const NEVER: bool = false;
+                            let seen: bool = observe(true);
+                            func observe(NEVER: bool) -> bool { return NEVER && later > 0; }""",
+                         "seen -> observe -> later"),
+        "indirect": ("""let seen: int = invoke(read);
+                        func invoke(f: func() -> int) -> int { return f(); }""", "indirect call -> read -> later"),
+        "mixed": ("""let seen: int = choose(true)();
+                     func choose(ok: bool) -> func() -> int { if (ok) { return seed; } return read; }""",
+                  "indirect call -> read -> later"),
+        "foreign": ("""extern func invoke(f: func() -> int) -> int;
+                       let seen: int = invoke(read);""", "invoke -> read -> later"),
+        "unknown": ("""extern func unknown() -> func() -> int;
+                       let unrelated: func() -> int = seed;
+                       let seen: int = unknown()();""", "cannot prove indirect call safe"),
+    }
+    for case, (body, reason) in failures.items():
+        program = f"""
+            module main;
+            {body}
+            let later: int = seed();
+            func seed() -> int {{ return 7; }}
+            func read() -> int {{ return later; }}
+            func main() -> int {{ return 0; }}
+        """
+        rc, _, stderr = run_compiler(case, program, artifact_dir, "--check")
+        assert_true(rc == 1 and "[TYP-0055]" in stderr and reason in stderr, f"{case}: {stderr}", artifact_dir)
+
+
+def test_startup_controls(artifact_dir: Path) -> None:
+    """Exercise direct storage, lazy evaluation, address taking and ordinary calls.
+
+    Args:
+        artifact_dir: Per-run source and diagnostic directory.
+
+    Raises:
+        TopletFailure: If the accepted program fails to run or leaks resources.
+    """
+    source = """
+        module main;
+        import std.string;
+        let calls: int = 0;
+        let seen: int = prepare();
+        let initial: int = recurse(2);
+        func recurse(n: int) -> int {
+            if (n == 0) { return seen; }
+            return recurse(n - 1);
+        }
+        let saved: func() -> int = read;
+        let size: int = sizeof(read());
+        let length: int = len(values);
+        let skipped: bool = false && read() > 0;
+        let later: int = seed();
+        let values: int[2] = [read(), 8];
+        let earlier: int = invoke(saved);
+        let text: string = concat_s("a", "b");
+        let zero: int = 1 - 1;
+        let empty: int? = null;
+        func prepare() -> int {
+            if (false) { return read(); }
+            while (false) { return later; }
+            for (let i = 0; false; i = later) { return later; }
+            if (false && read() > 0) { return later; }
+            later = 3;
+            if (empty == null) { return zero; }
+            return 1;
+        }
+        func seed() -> int { calls = calls + 1; return 7; }
+        func read() -> int { return later; }
+        func invoke(f: func() -> int) -> int { return f(); }
+        func main() -> int {
+            if (calls != 1 || initial != 0 || seen != 0 || size <= 0 || length != 2 || skipped) { return 1; }
+            if (read() != 7 || values[0] != 7 || earlier != 7 || text != "ab") { return 2; }
+            return 0;
+        }
+    """
+    run_trace_ok("startup_controls", 0, source, artifact_dir)
+    run_check_error("shadow_named_call", "[TYP-0760]", """
+        module main;
+        let seen: int = observe();
+        func target(x: int) -> int { return x; }
+        func other(y: int) -> int { return y; }
+        func observe() -> int { let target = other; return target(x: 7); }
+    """, artifact_dir)
+    run_ok("startup_shadow", 7, """
+        module main;
+        let seen: int = observe();
+        let later: int = seed();
+        func seed() -> int { return 7; }
+        func read() -> int { return later; }
+        func observe() -> int { let read = seed; return read(); }
+        func main() -> int { return seen; }
+    """, artifact_dir)
+
+
 def main() -> int:
     """Program entrypoint."""
 
@@ -532,6 +691,8 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_startup_reads,
+        test_startup_controls,
         test_execute_toplet_case_extended,
         test_reject_toplet_case_real_integer_arm,
         test_generate_toplet_case_always_false_unsigned,

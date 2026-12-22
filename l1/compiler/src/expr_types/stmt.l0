@@ -14,6 +14,7 @@ import ast;
 import driver.state;
 import locals;
 import name_resolver.state;
+import sem_context;
 import signatures.tables;
 import symbols;
 import type_resolve.const_value;
@@ -235,7 +236,10 @@ func etc_const_bool_flow_eval(self: ExpressionTypeChecker*, ctx: ConstEvalContex
             return CONST_BOOL_UNKNOWN;
         }
         EX_VAR_REF => {
-            if (etc_expr_is_unqualified_local_ref(self, expr)) {
+            // Startup revisits typed operands after local scopes have been popped.
+            let resolution = analysis_get_var_ref_resolution(self.result, self.current_module, expr_id);
+            if ((resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) ||
+                etc_expr_is_unqualified_local_ref(self, expr)) {
                 return CONST_BOOL_UNKNOWN;
             }
         }
@@ -312,6 +316,11 @@ func etc_check_dead_const_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) ->
  * @param update Optional `for` update statement id.
  */
 func etc_check_dead_const_loop_parts(self: ExpressionTypeChecker*, body: StmtId, update: StmtId) {
+    if (self.result.locals_result != null) {
+        let dead = (self.result.locals_result as LocalsResult*).dead_statements;
+        sim_put(dead, etc_key(self.current_module, body), 1);
+        if (update >= 0) sim_put(dead, etc_key(self.current_module, update), 1);
+    }
     let saved_alive: VectorBase*? = null;
     if (self.alive_scopes != null) {
         saved_alive = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
@@ -376,6 +385,10 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         ord(flow) == ord(FLOW_RETURNS) ||
                         ord(flow) == ord(FLOW_STOPS) ||
                         self.next_stmt_unreachable;
+                    if (ord(flow) != ord(FLOW_FALLTHROUGH) && self.result.locals_result != null) {
+                        sim_put((self.result.locals_result as LocalsResult*).dead_statements,
+                            etc_key(self.current_module, id_vec_get(ids, i)), 1);
+                    }
                     let saved_alive_for_unreachable: VectorBase*? = null;
                     let saved_capture = self.loop_flow_capture_stack;
                     if (unreachable_before_stmt && self.alive_scopes != null) {

@@ -13,6 +13,7 @@ import name_resolver.query;
 import name_resolver.state;
 import sem_context;
 import expr_types.liveness;
+import expr_types.startup;
 import expr_types.state;
 import expr_types.stmt;
 
@@ -54,6 +55,9 @@ func expr_types_check(result: AnalysisResult*) {
             if (env.module_name == checker.current_module) {
                 etc_check_function(checker, env);
             }
+        }
+        if (!analysis_has_errors(result)) {
+            etc_check_startup(checker, root);
         }
     }
 

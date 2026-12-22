@@ -479,6 +479,27 @@ func test_backend_generate_top_level_consts() {
 }
 
 /**
+ * Reject a reachable callback before generating any module output.
+ */
+func test_startup_callback_read() {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources),
+          let lines = sv_create(6) => sv_free(lines)) {
+        sv_push(filenames, "startup.l1");
+        sv_push(lines, "module startup;");
+        sv_push(lines, "let first: int = invoke(read);");
+        sv_push(lines, "let later: int = seed();");
+        sv_push(lines, "func invoke(f: func() -> int) -> int { return f(); }");
+        sv_push(lines, "func read() -> int { return later; }");
+        sv_push(lines, "func seed() -> int { return 7; }");
+        sv_push(sources, bt_source(lines));
+        let result = bt_analyze_sources("startup", filenames, sources);
+        assert(bt_diag_code_count(result, "TYP-0055") == 1, "expected one premature callback read");
+        analysis_result_free(result);
+    }
+}
+
+/**
  * Tests module output owns definitions and lifecycle work for exactly one source module.
  */
 func test_backend_generate_module_isolates_definitions_and_lifecycle() {
@@ -494,6 +515,7 @@ func test_backend_generate_module_isolates_definitions_and_lifecycle() {
         sv_push(dep_lines, "module demo.dep;");
         sv_push(dep_lines, "export BASE, get_base;");
         sv_push(dep_lines, "let BASE: int = seed();");
+        sv_push(dep_lines, "let copy: int = get_base();");
         sv_push(dep_lines, "let dep_text: string = \"dep\";");
         sv_push(dep_lines, "func seed() -> int { return 20; }");
         sv_push(dep_lines, "func get_base() -> int { return BASE; }");
@@ -610,6 +632,11 @@ func test_backend_generate_module_isolates_definitions_and_lifecycle() {
             "provider output should define its private function as static");
         assert(contains_s(dep_generated, "\ndea_int __deaM4demo3depN8get_baseF0i(void)\n{"),
             "provider output should define its exported function externally");
+        assert(contains_s(dep_generated, "__deaM4demo3depN4copy = __deaM4demo3depN8get_baseF0i();"),
+            "startup should call the same exported getter directly");
+        assert(contains_s(dep_generated,
+            "dea_int __deaM4demo3depN8get_baseF0i(void)\n{\n    return __deaM4demo3depN4BASE;\n}"),
+            "ordinary reads must remain unguarded before optimization");
         assert(!contains_s(dep_generated, "static dea_int __deaM4demo3depN8get_baseF0i(void)\n{"),
             "provider exported function must not become static");
         assert(!contains_s(dep_generated, "__deaM4demo4mainN6ANSWER"),
@@ -3013,6 +3040,7 @@ func main() {
     test_analysis_has_arc_data_for_struct_and_nullable_pointer();
     test_backend_generate_types_and_top_level_lets();
     test_backend_generate_top_level_consts();
+    test_startup_callback_read();
     test_backend_generate_module_isolates_definitions_and_lifecycle();
     test_backend_generate_module_noop_lifecycle_without_entry();
     test_backend_generate_module_hides_imported_opaque_layouts();

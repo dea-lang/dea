@@ -112,14 +112,11 @@ func be_emit_let_declarations(self: Backend*) {
                 cem_emit_external_let_declaration(self.emitter, root.name, decl.name, let_type as Type*, decl.is_const);
                 continue;
             }
-            let c_init = be_try_emit_let_initializer(self, decl.value, let_type as Type*);
-            if (c_init != null) {
-                cem_emit_let_declaration(self.emitter, root.name, decl, let_type as Type*, c_init as string,
+            if (!decl.is_deferred) {
+                let c_init = be_emit_let_initializer(self, decl.value, let_type as Type*);
+                cem_emit_let_declaration(self.emitter, root.name, decl, let_type as Type*, c_init,
                     be_is_symbol_exported(self, root.name, decl.name));
             } else {
-                if (decl.is_const) {
-                    be_ice("[ICE-1181] unsupported top-level let initializer");
-                }
                 cem_emit_zero_initialized_let_declaration(self.emitter, root.name, decl, let_type as Type*,
                     be_is_symbol_exported(self, root.name, decl.name));
             }
@@ -195,17 +192,14 @@ func be_emit_module_lifecycle_functions(self: Backend*, root: Module*) {
             continue;
         }
         let decl = top.data as LetDecl*;
-        if (decl.is_const) {
+        if (!decl.is_deferred) {
             continue;
         }
         let let_type = sig_lookup_let_type(self.result.signatures as SignatureTables*, root.name, decl.name);
         if (let_type == null) {
             be_ice("[ICE-1151] missing Let type for " + root.name + "." + decl.name);
         }
-        let c_init = be_try_emit_let_initializer(self, decl.value, let_type as Type*);
-        if (c_init == null) {
-            be_emit_deferred_top_level_let_assignment(self, root.name, decl, let_type as Type*);
-        }
+        be_emit_deferred_top_level_let_assignment(self, root.name, decl, let_type as Type*);
     }
     cem_emit_function_definition_footer(self.emitter);
 

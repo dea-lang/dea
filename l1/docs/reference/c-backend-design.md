@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-16
+Version: 2026-12-22
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -383,6 +383,16 @@ Every module translation unit defines an external `void I4init(void)` and `void 
 that module's deferred top-level initialization in established within-module order. `I4fini` performs only that module's
 ARC-managed top-level cleanup. Either body has no work when the module has no corresponding initialization or cleanup,
 and neither function calls another module's lifecycle entry point.
+
+Expression checking records `LetDecl.is_deferred` once. The declaration emitter uses it to select a direct C initializer
+or zeroed storage, and the lifecycle emitter uses it to select exactly the assignments for `I4init`. Deferred array
+wrappers use aggregate zero initialization. The deferred assignment evaluates its source once and preserves the existing
+ARC replacement and finalization rules. A local callable that shadows a module function uses the resolved local value
+for indirect dispatch.
+
+Analysis rejects premature reads before C emission. Accepted functions use ordinary reads and calls in every runtime
+mode, including when a helper runs both during initialization and after entry. No runtime progress flag, guard, wrapper
+or extra parameter is needed.
 
 A module with a resolved, zero-parameter, non-extern source `main` definition also emits external `int I5entry(void)`,
 even when source `main` is non-exported and therefore `static`. The bridge calls the source definition inside the same

@@ -448,6 +448,76 @@ def check_wildcard_fallbacks(compiler: Path, cc: str, env: dict[str, str], root:
             require_status(executed, 0, name)
 
 
+def check_startup_callbacks(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
+    """Check startup with provider source and with only its interface and object.
+
+    Args:
+        compiler: L1 compiler launcher.
+        cc: Host C compiler.
+        env: Isolated test environment.
+        root: Per-run temporary directory.
+
+    Raises:
+        MultiCuFailure: If callback safety or successful execution differs.
+    """
+    sources = root / "startup"
+    sources.mkdir()
+    artifacts = root / "startup-artifacts"
+    provider = sources / "provider.l1"
+    provider.write_text(textwrap.dedent("""
+        module provider;
+        export *;
+        let base: int = seed();
+        let saved: func() -> int = seed;
+        func seed() -> int { return 20; }
+        func retain(f: func() -> int) -> int { saved = f; return base; }
+        func invoke() -> int { return saved(); }
+    """), encoding="utf-8")
+    provider_object = compile_module(compiler, cc, env, sources, artifacts, "provider")
+    client = sources / "main.l1"
+    unsafe = textwrap.dedent("""
+        module main;
+        import provider;
+        let first: int = register();
+        func register() -> int {
+            let retain = seed;
+            return provider::retain(read);
+        }
+        let seen: int = provider::invoke();
+        let later: int = seed();
+        func seed() -> int { return 3; }
+        func read() -> int { return later; }
+        func main() -> int { return first + seen; }
+    """)
+    safe = unsafe.replace("let later: int = seed();", "").replace("let first:", "let later: int = seed(); let first:")
+    for interface_only in (False, True):
+        inputs: list[str | Path] = []
+        if interface_only:
+            provider.unlink()
+            inputs = ["-I", artifacts]
+        client.write_text(unsafe, encoding="utf-8")
+        modes = ("--gen", "--compile") if interface_only else ("--check", "--gen")
+        for mode in modes:
+            output = root / "invalid-startup.o"
+            options = ["-o", output, "--keep-c"] if mode == "--compile" else []
+            result = run([compiler, mode, "-Rp", sources, *inputs, *options, "main"], cwd=root, env=env)
+            require_status(result, 1, f"startup callback {mode}, interface={interface_only}")
+            if (result.stderr.count("[TYP-0055]") != 2 or result.stdout
+                    or "first -> register -> provider::retain -> read -> later" not in result.stderr
+                    or "seen -> provider::invoke -> read -> later" not in result.stderr
+                    or any(output.with_suffix(suffix).exists() for suffix in (".o", ".c", ".l1m"))):
+                raise MultiCuFailure(f"wrong startup rejection for {mode}: {result.stderr}")
+        client.write_text(safe, encoding="utf-8")
+        result = run(compiler_command(compiler, cc, "--run", sources, "main", *inputs), cwd=root, env=env)
+        require_status(result, 23, "startup callback after initialization")
+    obj = compile_module(compiler, cc, env, sources, artifacts, "main", interface_root=artifacts)
+    executable = root / ("startup.exe" if os.name == "nt" else "startup-app")
+    linked = run([compiler, "--link", obj, provider_object, *native_driver_args(compiler, cc, source=False),
+                  "--c-compiler", cc, "-o", executable], cwd=root, env=env)
+    require_status(linked, 0, "link startup callback control")
+    require_status(run([executable], cwd=root, env=env), 23, "linked startup callback")
+
+
 def check_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
     """Run the same callback client against source and a compiled provider.
 
@@ -521,6 +591,7 @@ def main() -> int:
         env.pop("TEMP", None)
         env.pop("TMP", None)
 
+        check_startup_callbacks(compiler, cc, env, root)
         check_callback_interfaces(compiler, cc, env, root)
         check_field_names(compiler, cc, env, root)
         check_explicit_entry(compiler, cc, env, root)

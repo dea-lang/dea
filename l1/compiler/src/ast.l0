@@ -274,6 +274,7 @@ struct LetDecl {
     type_ref: TypeRef*?;
     value: ExprId;
     is_const: bool;
+    is_deferred: bool; // Set by expression checking, consumed by module lowering.
     span: Span;
 }
 

@@ -987,7 +987,11 @@ func be_emit_call(self: Backend*, expr_id: ExprId) -> string {
     let callee = expr_arena_get(be_current_expr_arena(self), expr.expr_a);
     let callee_sym: Symbol*? = null;
 
-    if (ord(callee.kind) == ord(EX_VAR_REF)) {
+    // A shadowing local is an indirect call, even if a module function
+    // has the same spelling. Follow the binding used by startup analysis.
+    let resolution = analysis_get_var_ref_resolution(self.result, self.current_module as string, expr.expr_a);
+    if (ord(callee.kind) == ord(EX_VAR_REF) &&
+        (resolution == null || (resolution as int) != ord(VAR_RES_LOCAL))) {
         callee_sym = be_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
 
         if (dea_is_intrinsic_symbol(callee_sym, "sizeof") && expr.ids != null && vec_size(expr.ids as VectorBase*) == 1) {

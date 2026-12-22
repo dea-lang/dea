@@ -854,6 +854,13 @@
     }
   },
   {
+    "code": "TYP-0055",
+    "target": "main",
+    "files": {
+      "main.l1": "6d6f64756c65206d61696e3b0a6c6574206561726c793a20696e74203d206561726c793b0a"
+    }
+  },
+  {
     "code": "TYP-0060",
     "target": "main",
     "files": {
