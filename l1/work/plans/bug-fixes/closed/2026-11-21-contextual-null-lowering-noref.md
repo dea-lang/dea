@@ -30,9 +30,9 @@ Comparisons recognize a grouped null on either side. Explicit nullable casts sup
 calls through function pointers supply the declared parameter types.
 
 Single-value allocation already passed its resolved pointee type to the owned initializer after the numeric widening
-work in [work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md][widening]. Direct `new S(null)`
-worked before this fix. The native regression covers direct, grouped and typed absent initializers and checks that an
-initializer with a side effect executes once.
+work in [work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md][widening]. Direct
+`new S(null)` worked before this fix. The native regression covers direct, grouped and typed absent initializers and
+checks that an initializer with a side effect executes once.
 
 ## ADR Impact
 
@@ -64,4 +64,4 @@ make test-compiler TESTS="expr_types_test backend_test l1c_build_run_multi_cu_te
 [l0-nullable]: ../../../../../l0/work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md
 [nullability]: ../../../../docs/reference/design-decisions.md
 [suffixes]: ../../../../docs/decisions/0012-ordered-type-suffix-constructors.md
-[widening]: ../../../../../work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md
+[widening]: ../../../../../work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md

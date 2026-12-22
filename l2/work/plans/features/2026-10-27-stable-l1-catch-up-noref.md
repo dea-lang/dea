@@ -33,9 +33,12 @@ its named release or dated baseline, and explicitly starts the L2 development ph
 The virtual rebase means reviewing and porting the accumulated compiler, runtime, stdlib, support, and regression
 changes into L2-owned sources while retaining L2's independent lineage and bootstrap contract. Preserve Git history.
 
-For lifted nullable numeric widening, consult the L2 target in
-[work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md][widening] when recording the delta. That
-shared plan owns L2 implementation and validation of ADR-0029.
+Resolve the L2 clock-width bootstrap mismatch during catch-up: confirm the selected L1 toolchain's
+`std.time.WallTime.sec` type, preserve its full width through the workspace and transaction identity helpers, and test a
+workspace collision at 2147483648 seconds. Then follow
+[l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][widening] for L2 implementation and validation of
+ADR-0029 with L2-owned target programs. Record widening as a deferred delta in the catch-up inventory until that plan is
+completed.
 
 Schedule the L2 wildcard fallback port after this catch-up. The accepted rule, remaining diagnostic retirement and
 level-owned verification matrix are in
@@ -87,4 +90,4 @@ or IFF implementation, self-hosting, release productization, tags, remote writes
 [diagnostics]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [independent-compiler]: ../../../docs/decisions/0001-independent-canonical-compiler.md
 [roadmap]: ../../../docs/roadmap.md
-[widening]: ../../../../work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md
+[widening]: 2026-12-22-nullable-numeric-widening-noref.md

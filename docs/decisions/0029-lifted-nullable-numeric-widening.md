@@ -1,7 +1,7 @@
 # ADR-0029: Lifted Implicit Nullable Numeric Widening
 
 - Decision date: 2026-11-25
-- Last edited: 2026-11-25
+- Last edited: 2026-12-22
 - Status: Accepted
 
 ## Context
@@ -33,11 +33,13 @@ absence. Applying injection last gives a unique result even for an absent source
 Each compiler must implement the same value semantics using its own destination representations. Reordering a checker
 branch alone cannot make generated code correct. An implicit conversion may never remove a nullable layer. Numeric
 operators, nullable equality, and the range of other explicit casts continue to follow each level's existing rules. The
-linked implementation plan tracks conformance separately from acceptance of this decision.
+linked implementation plans track conformance separately from acceptance of this decision.
 
 ## Related Plans
 
-- [work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md][implementation] owns compiler conformance.
+- [work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md][l0-l1-plan] records completed L0 and
+  L1 conformance and the explicit L2 deferral.
+- [l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][l2-plan] owns remaining L2 conformance.
 - [l0/work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md][l0-plan] identified the
   original stage discrepancy.
 - [l1/work/plans/features/closed/2026-05-11-ordered-type-suffix-constructors-noref.md][suffixes] established the
@@ -48,8 +50,9 @@ linked implementation plan tracks conformance separately from acceptance of this
 - [docs/specs/language/nullable-numeric-widening.md][spec]
 - [l0/docs/decisions/0007-nullability-and-casts.md][l0-nullability]
 
-[implementation]: ../../work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md
+[l0-l1-plan]: ../../work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md
 [l0-nullability]: ../../l0/docs/decisions/0007-nullability-and-casts.md
 [l0-plan]: ../../l0/work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md
+[l2-plan]: ../../l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md
 [spec]: ../specs/language/nullable-numeric-widening.md
 [suffixes]: ../../l1/work/plans/features/closed/2026-05-11-ordered-type-suffix-constructors-noref.md

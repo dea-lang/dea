@@ -61,8 +61,8 @@ Stage 1 backend type comparison now uses semantic dataclass equality, including 
 cover reflexivity, separately constructed signatures with nested nullable pointer parameters, and unequal parameters and
 results. Stage 2 compares its own independently allocated types in the backend test.
 
-The original numeric widening finding is tracked in
-[work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md][widening].
+The original numeric widening finding was completed for L0 under
+[work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md][widening].
 
 ## ADR Impact
 
@@ -103,4 +103,4 @@ for case in argument drop; do
 done
 ```
 
-[widening]: ../../../../../work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md
+[widening]: ../../../../../work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md

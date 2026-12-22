@@ -1,10 +1,11 @@
 # Nullable numeric widening
 
-Version: 2026-11-25
+Version: 2026-12-22
 
 This is the Dea-wide language contract. Each level supplies its own numeric types, type-based implicit widening pairs
-and supported nullable depths. Compiler conformance is tracked in
-[work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md][plan].
+and supported nullable depths. Completed L0 and L1 conformance is recorded in
+[work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md][l0-l1-plan]. The deferred L2 port is
+tracked in [l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][l2-plan].
 
 ## Conversion of a value
 
@@ -55,4 +56,5 @@ retain their own definitions. This rule grants no covariance to pointers, arrays
 The decision and rationale are recorded in [docs/decisions/0029-lifted-nullable-numeric-widening.md][adr].
 
 [adr]: ../../decisions/0029-lifted-nullable-numeric-widening.md
-[plan]: ../../../work/plans/features/2026-11-25-shared-nullable-numeric-widening-noref.md
+[l0-l1-plan]: ../../../work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md
+[l2-plan]: ../../../l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md
