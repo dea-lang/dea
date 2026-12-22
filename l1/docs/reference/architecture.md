@@ -322,10 +322,133 @@ those implementation files.
 - Validates return-path and cleanup-path requirements.
 - Enforces imported opaque layout visibility at the common expression-result boundary, preserving pointer-only handles
   while suppressing or deduplicating diagnostics during loop fixed-point and repeated ordinary inference.
-- After typing a module, `expr_types/startup.l0` classifies module bindings and checks each deferred initializer. A
-  worklist follows local calls and possible callbacks until no new functions are reachable. The backend consumes the
-  resulting storage classification. The pending binding set and call paths exist only during analysis.
+- Checks module binding availability after typing the initializers and function bodies.
 - Produces semantic diagnostics without crashing the compiler.
+
+#### 2.6.1 Module binding availability during startup
+
+A deferred binding has storage before it has a value. For example, an early read of a non-null pointer can expose zeroed
+storage and silently produce absence when converted to an optional. The checker must establish that every possible read
+occurs after the binding becomes available, including reads through helpers and callbacks.
+
+[l1/compiler/src/expr_types/startup.l0][startup] performs this check before lowering.
+
+1. **Classify storage once.** `startup_static` recognizes direct initializers, including folded constants and aggregates
+   whose components are all direct. Dependencies have finished initialization and direct bindings are available when the
+   module starts. `etc_check_startup` records `LetDecl.is_deferred` and puts every deferred binding in a pending set.
+2. **Check each deferred initializer in declaration order.** The current binding and all later deferred bindings are
+   pending. Follow evaluated arguments, local calls, loop steps and cleanup. Exclude statements proven dead,
+   short-circuited operands, `sizeof` operands and the array operand of fixed-size `len`. A plain assignment to a
+   binding neither reads it nor completes its initialization. Field and index operations evaluate their bases.
+3. **Follow possible callbacks.** Taking a function as a value records a candidate without calling it. Retain those
+   candidates across initializers because a dependency may have saved a callback. An indirect, imported or foreign call
+   makes every candidate reachable for this check, including candidates discovered in their bodies. Drain the worklist
+   until no new bodies or candidates remain. Each local body is visited at most once per initializer, so the analysis
+   terminates even for mutually recursive functions.
+4. **Check reads and indirect targets.** A read of a pending binding produces `TYP-0055` with a path from the
+   initializer. An indirect call also needs at least one candidate of the right type and no possible unknown source.
+   Signature matching alone cannot rule out reentry through another callback. An imported binding or opaque call result
+   that might contain a function value can prevent this proof for the rest of the module's startup.
+5. **Advance after the initializer's own store.** Remove only that binding from the pending set. Start the next
+   traversal with a fresh set of visited bodies. The same helper can be unsafe before the store and safe afterwards.
+
+For example, if `seen` calls `read` while `later` is still pending, the path is `seen -> read -> later`. Moving the
+declaration of `later` before `seen` makes that read legal. The compiler preserves source order because initializers can
+have observable effects.
+
+The backend uses `is_deferred` for both the C storage declaration and the assignments in `I4init`. The worklist, pending
+set and call paths exist only in the compiler. There are no runtime readiness checks, flags, extra parameters or startup
+copies of helpers. A helper called during initialization and again from `main` uses the same ordinary load. See
+[l1/docs/decisions/0069-module-binding-availability.md][availability].
+
+#### 2.6.2 Why safe initializers can be rejected
+
+The path in `TYP-0055` describes what the checker considers possible. The following four programs would each return 7,
+but the checker cannot establish that they are safe.
+
+**A. The caller knows the branch.** The checker visits `pick` without propagating `ok = true`. It reports
+`seen -> pick -> later` even though this call returns before the read. With `pick(false)` the read would be real.
+
+```text
+module branch;
+let seen: int = pick(true);
+let later: int = seed();
+func pick(ok: bool) -> int {
+    if (ok) { return 7; }
+    return later;
+}
+func seed() -> int { return 42; }
+func main() -> int { return seen; }
+```
+
+**B. Two functions have the same signature.** Only `seed` reaches `f`, but initializing `saved` put `read` in the
+module's candidate set. The checker reports `seen -> apply -> indirect call -> read -> later` for both `apply(seed)` and
+the unsafe `apply(read)`.
+
+```text
+module parked;
+let saved: func() -> int = read;
+let seen: int = apply(seed);
+let later: int = seed();
+func seed() -> int { return 7; }
+func read() -> int { return later; }
+func apply(f: func() -> int) -> int { return f(); }
+func main() -> int { return seen; }
+```
+
+The next two clients use the same provider. L1 applies the same rules whether it sees the provider's source or only its
+`.l1m` interface.
+
+```text
+module provider;
+export *;
+let saved: func() -> int = fallback;
+func fallback() -> int { return 0; }
+func keep(f: func() -> int) -> int { saved = f; return 7; }
+func invoke() -> int { return saved(); }
+struct Box { value: int; }
+func make() -> Box { return Box(42); }
+```
+
+**C. A provider saves a callback for later.** The path `seen -> provider::keep -> read -> later` assumes `keep` could
+invoke `read` immediately. Here the first invocation happens in `main`. Accepting registration would require a guarantee
+about `keep` that its signature cannot express. Calling `provider::invoke()` before `later` initializes would still be
+unsafe, even though `invoke` takes no arguments.
+
+```text
+module client;
+import provider;
+let seen: int = provider::keep(read);
+let later: int = seed();
+func seed() -> int { return 7; }
+func read() -> int { return later; }
+func main() -> int { return provider::invoke(); }
+```
+
+**D. An unrelated result might carry a callback.** `Box` contains only an integer and `f` comes from `seed`. The checker
+treats nominal aggregates as possible callback sources without inspecting their fields. It reports
+`cannot prove indirect call safe` at `f()` and names `provider::make` as a possible source, even though no value flows
+from `box` to `f`.
+
+```text
+module boxed;
+import provider;
+let box: provider::Box = provider::make();
+let f: func() -> int = seed;
+let seen: int = f();
+func seed() -> int { return 7; }
+func main() -> int { return seen; }
+```
+
+**What a more precise proof would need.** In A, constant propagation across the call could establish `ok = true`. In B,
+flow-sensitive points-to analysis could keep `saved = {read}` separate from `f = {seed}`. In D, inspection of the public
+fields of `Box` could rule out a callback. All three facts could be discarded before lowering. In C, the client would
+need a reliable distinction between invoking a callback now, retaining it and invoking a retained callback later. The
+current interface carries no such effect summary.
+
+Acyclic imports prevent a dependency from importing the starting module. Foreign code must respect lifecycle order and
+reenter only through callbacks supplied by Dea. These assumptions bound the possible paths back into the module. See
+[l1/docs/decisions/0070-startup-reentry.md][reentry] and [l1/docs/reference/separate-compilation.md][startup-reentry].
 
 ### 2.7 Interface Projection (`interface_projection.l0`, `interface_emitter.l0`, `interface_fingerprint.l0`, `interface_literal.l0`, `interface_order.l0`, `module_interface.l0`, `mi_utils.l0`)
 
@@ -533,5 +656,9 @@ public runtime or standard library.
 - `--compile`, `--link`, `--build`, `--run`, and `--prepare-stdlib` require a host C99 toolchain.
 - Local bootstrap builds use `../l0/build/dea/bin/l0c-stage2` by default unless overridden with `L1_BOOTSTRAP_L0C`.
 
+[availability]: ../decisions/0069-module-binding-availability.md
 [dependency-discovery]: dependency-discovery.md
 [explicit-profiles]: explicit-profiles.md
+[reentry]: ../decisions/0070-startup-reentry.md
+[startup]: ../../compiler/src/expr_types/startup.l0
+[startup-reentry]: separate-compilation.md#startup-reentry

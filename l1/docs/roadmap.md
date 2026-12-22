@@ -517,6 +517,9 @@ file-watch design, and concurrency now belong to L2.
 
 ## Active standalone plans
 
+- Feature [2026-12-22-startup-analysis-precision-noref][startup-precision] proposes to reduce false positives in
+  `TYP-0055` by inspecting visible aggregate layouts, propagating constant arguments and tracking indirect call targets,
+  with zero runtime overhead.
 - Feature [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] is the
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
   parity. It is meant to run after the main stdlib additions land and to be completed before declaring L1 stable;
@@ -528,9 +531,10 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                         |
-| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit. |
+| Readiness | Plan                                                                                               | Remaining gate                                          |
+| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available. |
+| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.  |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -734,6 +738,7 @@ update to be promoted to an initiative or plan:
 [stage1-source-decomposition]: ../work/plans/refactors/closed/2026-07-08-stage1-source-decomposition-noref.md
 [stage2-native-review]: ../work/plans/refactors/closed/2026-09-28-stage2-native-source-review-noref.md
 [stage2-self-hosting]: ../../work/plans/features/closed/2026-07-11-shared-l1-stage2-self-hosting-port-noref.md
+[startup-precision]: ../work/plans/features/2026-12-22-startup-analysis-precision-noref.md
 [stdlib-coverage]: ../work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md
 [stdlib-preparation]: ../work/plans/features/closed/2026-09-07-stdlib-runtime-preparation-and-cache-noref.md
 [string-concat]: ../work/plans/features/closed/2026-04-22-string-concatenation-operator-noref.md
