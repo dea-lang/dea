@@ -7,7 +7,7 @@
 import shutil
 import sys
 
-from test_runner_common import MONOREPO_ROOT, REPO_ROOT, TESTS_DIR, require_repo_stage2_test_env
+from test_runner_common import MONOREPO_ROOT, REPO_ROOT, TESTS_DIR, require_repo_stage2_test_env, resolve_job_count
 
 sys.path.insert(0, str(MONOREPO_ROOT / "scripts"))
 sys.path.insert(0, str(TESTS_DIR))
@@ -30,7 +30,12 @@ def main() -> int:
         Target(label, command, env, cc, env.get("L0_CFLAGS", "").split(), REPO_ROOT / "compiler/shared/runtime", [])
         for label, command in tools
     ]
-    return run(targets, TESTS_DIR / "fixtures", ".l0")
+    try:
+        jobs = resolve_job_count()
+    except ValueError as exc:
+        print(f"run_native_fixtures.py: {exc}", file=sys.stderr)
+        return 2
+    return run(targets, TESTS_DIR / "fixtures", ".l0", jobs=jobs)
 
 
 if __name__ == "__main__":

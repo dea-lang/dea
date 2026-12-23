@@ -6,7 +6,7 @@
 
 import sys
 
-from test_runner_common import MONOREPO_ROOT, TESTS_DIR, require_repo_test_env
+from test_runner_common import MONOREPO_ROOT, TESTS_DIR, require_repo_test_env, resolve_job_count
 
 sys.path.insert(0, str(MONOREPO_ROOT / "scripts"))
 sys.path.insert(0, str(TESTS_DIR))
@@ -22,7 +22,12 @@ def main() -> int:
     cc = resolve_host_c_compiler()
     target = Target("L1", [str(compiler)], env, cc, env.get("L1_CFLAGS", "").split(),
                     build / "include", native_driver_args(compiler, cc))
-    return run([target], TESTS_DIR / "fixtures", ".l1")
+    try:
+        jobs = resolve_job_count()
+    except ValueError as exc:
+        print(f"run_native_fixtures.py: {exc}", file=sys.stderr)
+        return 2
+    return run([target], TESTS_DIR / "fixtures", ".l1", jobs=jobs)
 
 
 if __name__ == "__main__":

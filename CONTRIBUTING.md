@@ -156,6 +156,12 @@ make test-native-fixtures FIXTURE=runtime_checks
 make test-native-fixtures FIXTURE=typing/slice_lifetime_ok.l1 FULL=1  # from l1/
 ```
 
+Independent fixtures run in parallel. Each level defaults to one worker per CPU, up to 12 workers. Set `L0_TEST_JOBS` or
+`L1_TEST_JOBS` to a positive integer to override the limit. For example, run
+`L1_TEST_JOBS=1 make test-native-fixtures FULL=1` from `l1/` for a serial sweep. The two L0 stages run in turn. Each
+target shares its worker limit across module checks and runtime modes. Consumers wait for their local providers, and
+failures appear in inventory order. Each mode runs in a private directory.
+
 Selectors on this standalone target accept a module name or a path relative to `fixtures/`. A focused run includes local
 providers. Add `FULL=1` to run a selected executable in all three modes. To repeat just one L0 stage after building, run
 `../.venv/bin/python compiler/stage2_l0/scripts/run_native_fixtures.py --target L0-stage2 --fixture ok_main` from `l0/`

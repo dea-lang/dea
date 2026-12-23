@@ -3,12 +3,14 @@
 
 """Exercise the shared native compiler gate with synthetic level-owned fixtures."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Barrier, Event
 
 import pytest
 
@@ -174,6 +176,7 @@ def test_wrong_category_or_termination(target: native.Target, tmp_path: Path) ->
                           status=3, panic="division by zero")
 
 
+@pytest.mark.parametrize("jobs", [1, 3])
 @pytest.mark.parametrize(("options", "expected", "probes"), [
     ([], 3, False),
     (["--full"], 5, True),
@@ -181,7 +184,7 @@ def test_wrong_category_or_termination(target: native.Target, tmp_path: Path) ->
     (["--full", "--fixture", "entry"], 3, False),
     (["--fixture", "runtime_checks"], 0, True),
 ])
-def test_gate_scope(tree: Path, target: native.Target, monkeypatch, options, expected, probes) -> None:
+def test_gate_scope(tree: Path, target: native.Target, monkeypatch, options, expected, probes, jobs) -> None:
     """Keep the fast and focused selections independent of the exhaustive gate."""
     visited = []
     runtime = []
@@ -194,16 +197,16 @@ def test_gate_scope(tree: Path, target: native.Target, monkeypatch, options, exp
         visited.append(case.name)
         return 0
 
-    def record_runtime(tool, fixtures, scratch, suffix):
+    def record_runtime(pool, tool, fixtures, scratch, suffix):
         """Record whether the separate behavioral suite ran."""
         runtime.append(tool.label)
-        return 0
+        return []
 
     monkeypatch.setattr(sys, "argv", ["native", *options])
     monkeypatch.setattr(native, "check_case", record_case)
-    monkeypatch.setattr(native, "check_runtime", record_runtime)
-    assert native.run([replace(target, cc=sys.executable)], tree, ".l1") == 0
-    assert len(visited) == expected
+    monkeypatch.setattr(native, "submit_runtime", record_runtime)
+    assert native.run([replace(target, cc=sys.executable)], tree, ".l1", jobs=jobs) == 0
+    assert len(set(visited)) == len(visited) == expected
     assert runtime == (["stage"] if probes else [])
 
 
@@ -214,3 +217,93 @@ def test_inventory_failure_context(tree: Path, target: native.Target, monkeypatc
     assert native.run([target], tree, ".l1") == 1
     error = capsys.readouterr().err
     assert "stage [inventory]" in error and "unlisted.l1" in error
+
+
+def test_independent_cases_overlap_and_consumers_wait(tree: Path, target: native.Target, tmp_path: Path,
+                                                     monkeypatch) -> None:
+    """Require overlap without timing assumptions and check every provider edge."""
+    cases = native.inventory(tree, ".l1")
+    ready = Barrier(2, timeout=10)
+    finished = set()
+
+    def check(tool, case, scratch, full):
+        """Hold the first provider until an unrelated module has started."""
+        if case.name in {"provider.leaf", "positive_err"}:
+            ready.wait()
+        assert all((case.root, dep) in finished for dep in case.providers)
+        finished.add((case.root, case.name))
+        return 1
+
+    monkeypatch.setattr(native, "check_case", check)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = native.sweep(pool, target, cases, tmp_path, False, workers=2)
+    assert sum(results[case].result() for case in cases) == len(cases) == len(finished)
+
+
+def test_failed_provider_keeps_coverage_and_report_order(tree: Path, target: native.Target,
+                                                         monkeypatch, capsys) -> None:
+    """Finish out of order and still report every failure in inventory order."""
+    later = Event()
+    visited = []
+
+    def check(tool, case, scratch, full):
+        """Fail the leaf after the independent warning fixture has run."""
+        visited.append(case.name)
+        if case.name == "provider.leaf":
+            assert later.wait(timeout=10)
+            raise native.Failure("provider failed")
+        if case.name == "positive_err":
+            later.set()
+            raise native.Failure("warning failed")
+        return int(case.exit is not None)
+
+    monkeypatch.setattr(sys, "argv", ["native", "--full"])
+    monkeypatch.setattr(native, "check_case", check)
+    monkeypatch.setattr(native, "submit_runtime", lambda *args: [])
+    assert native.run([replace(target, cc=sys.executable)], tree, ".l1", jobs=2) == 1
+    assert sorted(visited) == sorted(case.name for case in native.inventory(tree, ".l1"))
+    out, err = capsys.readouterr()
+    assert "compiled=2 rejected=1 executed=1" in out
+    assert err.index("provider failed") < err.index("warning failed")
+    assert "--target stage --full --fixture semantics/provider/leaf.l1" in err
+    assert "--target stage --full --fixture typing/positive_err.l1" in err
+
+
+def test_runtime_modes_share_inputs_and_isolate_outputs(tree: Path, target: native.Target,
+                                                       tmp_path: Path, monkeypatch) -> None:
+    """Run mode builds together, using one foreign object and distinct workspaces."""
+    (tree / "native").mkdir()
+    (tree / "native/failures.toml").write_text(
+        '[all]\nmath = "overflow"\n[tracked]\nwrite = "read only"\n[checked]\nrange = "bounds"\n',
+        encoding="utf-8",
+    )
+    foreign = []
+    directories = {}
+    ready = Barrier(2, timeout=10)
+
+    def invoke(tool, key, phase, cwd, args, **kwargs):
+        """Model the controls and identify any failure sent to an unsupported mode."""
+        if phase == "foreign":
+            foreign.append(args[-1])
+        if phase.startswith("build/"):
+            assert foreign == [args[args.index("--foreign-object") + 1]]
+            directories[phase] = cwd
+            ready.wait()
+        if phase == "run/trace/valid":
+            return subprocess.CompletedProcess(args, 0, b"", (
+                b"op=new_alloc bytes=4 ptr=child action=ok\nop=new_alloc bytes=8 ptr=parent action=ok\n"
+                b"op=drop ptr=parent action=free\nop=drop ptr=child action=free\n"
+            ))
+        if phase.startswith("run/") and not phase.endswith("/valid"):
+            _, mode, probe = phase.split("/")
+            assert mode != "trace"
+            assert probe == "math" or (probe == "write" and mode != "unchecked") or (
+                probe == "range" and mode == "checked"
+            )
+        return subprocess.CompletedProcess(args, 0, b"errors=0 leaked_string_ptrs=0 leaked_object_ptrs=0", b"")
+
+    monkeypatch.setattr(native, "invoke", invoke)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = native.submit_runtime(pool, target, tree, tmp_path, ".l1")
+    assert [future.result() for future in futures] == [4, 3, 2, 1]
+    assert len(set(directories.values())) == 4

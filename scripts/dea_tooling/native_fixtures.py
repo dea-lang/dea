@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 import os
@@ -25,6 +26,7 @@ DIAGNOSTIC = re.compile(r"^(?:.+:\d+:\d+(?:\([^)]*\))?: )?(warning|error): (?:\[
 MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 ROOTS = ("semantics", "typing")
 MODES = (("checked", []), ("basic", ["--check-basic"]), ("unchecked", ["--unchecked"]))
+PROBE_MODES = (*MODES, ("trace", ["--trace-memory", "--trace-arc"]))
 
 
 @dataclass(frozen=True)
@@ -334,20 +336,22 @@ def check_case(target: Target, case: Case, scratch: Path, full: bool) -> int:
     return len(modes)
 
 
-def check_runtime(target: Target, fixtures: Path, scratch: Path, suffix: str) -> int:
-    """Run isolated failure probes only in modes that promise detection.
+def submit_runtime(pool: ThreadPoolExecutor, target: Target, fixtures: Path, scratch: Path,
+                   suffix: str) -> list[Future[int]]:
+    """Prepare shared inputs once and schedule one isolated job per runtime mode.
 
     Args:
+        pool: The current target's bounded worker pool.
         target: Selected compiler and host toolchain.
         fixtures: Owning level's fixture root.
         scratch: Private per-target output directory.
         suffix: Level's source extension.
 
     Returns:
-        Number of separately executed programs, including the traced control.
+        Futures reporting execution counts in mode order, including the traced control.
 
     Raises:
-        Failure: A control, panic category, termination or trace is incorrect.
+        Failure: The host compiler failed to produce the foreign object.
         ValueError: A mode or probe name in the inventory is invalid.
     """
     root = fixtures / "native"
@@ -362,26 +366,27 @@ def check_runtime(target: Target, fixtures: Path, scratch: Path, suffix: str) ->
     names = [name for group in groups.values() for name in group]
     if len(set(names)) != len(names) or "valid" in names:
         raise ValueError(f"{key}: duplicate or reserved probe name")
-    work = scratch / "runtime"
-    work.mkdir()
+    runtime = scratch / "runtime"
+    runtime.mkdir()
     foreign = root / "foreign.c"
     support = ["--c-source", foreign]
     if suffix == ".l1":
-        obj = work / "foreign.o"
-        invoke(target, key, "foreign", work, [
+        obj = runtime / "foreign.o"
+        invoke(target, key, "foreign", runtime, [
             target.cc, *target.cflags, "-std=c99", "-c", foreign, "-o", obj,
         ], outputs=(obj,))
         support = ["--foreign-object", obj]
 
-    executions = 0
-    for mode, flags in (*MODES, ("trace", ["--trace-memory", "--trace-arc"])):
+    def check_mode(mode: str, flags: list[str]) -> int:
+        """Run the valid control and only the failures guaranteed in this mode."""
+        work = runtime / mode
+        work.mkdir()
         exe = work / (mode + (".exe" if os.name == "nt" else ""))
         invoke(target, key, f"build/{mode}", work, [
             *target.compiler, "--build", *target.build_args, "--c-compiler", target.cc,
             *flags, *support, "-o", exe, "-Rp", root, "runtime_checks",
         ], outputs=(exe,))
         valid = invoke(target, key, f"run/{mode}/valid", work, [exe, "valid"], stdout=b"")
-        executions += 1
         if mode == "trace":
             log = work / "trace.log"
             log.write_bytes(valid.stderr)
@@ -396,7 +401,7 @@ def check_runtime(target: Target, fixtures: Path, scratch: Path, suffix: str) ->
                     )):
                 raise Failure(f"{target.label} {key} [triage] {report.args} status {report.returncode}\n"
                               f"{report.stdout.decode(errors='replace')}\n{valid.stderr.decode(errors='replace')}")
-            continue
+            return 1
 
         failures = dict(groups["all"])
         if mode != "unchecked":
@@ -406,17 +411,59 @@ def check_runtime(target: Target, fixtures: Path, scratch: Path, suffix: str) ->
         for name, reason in failures.items():
             invoke(target, key, f"run/{mode}/{name}", work, [exe, name],
                    status=3 if os.name == "nt" else -signal.SIGABRT, panic=reason)
-            executions += 1
-    return executions
+        return 1 + len(failures)
+
+    return [pool.submit(check_mode, mode, flags) for mode, flags in PROBE_MODES]
 
 
-def run(targets: list[Target], fixtures: Path, suffix: str) -> int:
+def sweep(pool: ThreadPoolExecutor, target: Target, cases: list[Case], scratch: Path,
+          full: bool, workers: int) -> dict[Case, Future[int]]:
+    """Run independent modules concurrently, publishing providers before consumers.
+
+    Args:
+        pool: The current target's bounded worker pool.
+        target: Compiler and native toolchain for every job.
+        cases: Selected modules including the transitive provider closure.
+        scratch: Private per-target root containing one directory per module.
+        full: Exercise all modes on runnable cases.
+        workers: Maximum number of outstanding module jobs.
+
+    Returns:
+        Completed futures keyed by case for reporting in inventory order.
+    """
+    by_name = {(case.root, case.name): case for case in cases}
+    graph = TopologicalSorter()
+    for case in cases:
+        graph.add(case, *(by_name[case.root, dep] for dep in case.providers))
+    graph.prepare()
+
+    results = {}
+    pending = {}
+    ready = deque()
+    while graph.is_active():
+        # Give newly unblocked consumers a chance to start before the entire
+        # independent backlog has been submitted.
+        ready.extendleft(reversed(graph.get_ready()))
+        while ready and len(pending) < workers:
+            case = ready.popleft()
+            future = pool.submit(check_case, target, case, scratch, full)
+            pending[future] = case
+            results[case] = future
+        # Only the coordinator waits. A failed provider still releases its consumers
+        # for independent diagnostics, just as in the serial sweep.
+        finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+        graph.done(*(pending.pop(future) for future in finished))
+    return results
+
+
+def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1) -> int:
     """Drive fast, full and focused selections without sharing target artifacts.
 
     Args:
         targets: Independently configured compiler implementations.
         fixtures: Owning level's fixture directory.
         suffix: Level's source extension.
+        jobs: Owning level's normal test concurrency limit.
 
     Returns:
         Nonzero if the inventory or any selected target fails.
@@ -430,6 +477,8 @@ def run(targets: list[Target], fixtures: Path, suffix: str) -> int:
         cases = inventory(fixtures, suffix)
         runtime_only = args.fixture in ("runtime_checks", "runtime_checks" + suffix, "native/runtime_checks" + suffix)
         selected = [] if runtime_only else select(cases, args.full, args.fixture)
+        include_runtime = runtime_only or (args.full and not args.fixture)
+        workers = min(jobs, len(selected) + (len(PROBE_MODES) if include_runtime else 0))
     except (OSError, ValueError) as exc:
         labels = args.target or ", ".join(target.label for target in targets)
         print(f"{labels} [inventory] {exc}", file=sys.stderr)
@@ -451,10 +500,20 @@ def run(targets: list[Target], fixtures: Path, suffix: str) -> int:
                 failed = True
                 continue
             banner = (version.stdout + version.stderr).decode("utf-8", "replace").splitlines()
-            print(f"{target.label} host: {target.cc} ({banner[0] if banner else 'unknown version'})", flush=True)
+            print(f"{target.label} host: {target.cc} ({banner[0] if banner else 'unknown version'}) "
+                  f"jobs={workers}", flush=True)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                runtime = []
+                if include_runtime:
+                    try:
+                        runtime = submit_runtime(pool, target, fixtures, scratch, suffix)
+                    except (Failure, OSError, ValueError) as exc:
+                        print(f"{exc}\nRerun with --target {target.label} --fixture runtime_checks", file=sys.stderr)
+                        failed = True
+                results = sweep(pool, target, selected, scratch, args.full, workers)
             for case in selected:
                 try:
-                    executed += check_case(target, case, scratch, args.full)
+                    executed += results[case].result()
                     if case.expect == "accept":
                         compiled += 1
                     else:
@@ -463,9 +522,9 @@ def run(targets: list[Target], fixtures: Path, suffix: str) -> int:
                     flags = "--full " if args.full else ""
                     print(f"{exc}\nRerun with --target {target.label} {flags}--fixture {case.key}", file=sys.stderr)
                     failed = True
-            if runtime_only or (args.full and not args.fixture):
+            for mode in runtime:
                 try:
-                    executed += check_runtime(target, fixtures, scratch, suffix)
+                    executed += mode.result()
                 except (Failure, OSError, ValueError) as exc:
                     print(f"{exc}\nRerun with --target {target.label} --fixture runtime_checks", file=sys.stderr)
                     failed = True
