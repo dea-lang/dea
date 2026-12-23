@@ -231,11 +231,11 @@ def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
         phase: Named phase for focused failure reports.
         cwd: Private scratch directory.
         args: Command and literal arguments.
-        status: Required exit code.
+        status: Required exit code for invocations without an expected panic.
         outputs: Files that must be newly created and nonempty.
         diagnostics: Optional semantic expectation to match.
         stdout: Optional exact expected program output.
-        panic: Required runtime failure category in the panic message.
+        panic: Require an abort with this runtime failure category.
 
     Returns:
         Captured binary process output.
@@ -255,8 +255,12 @@ def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
         raise Failure(f"{context}\n{exc}") from exc
     stderr = proc.stderr.decode("utf-8", "replace")
     errors = []
-    if proc.returncode != status:
-        errors.append(f"expected status {status}")
+    expected = (status,)
+    if panic is not None:
+        # Windows UCRT abort() can exit with 3 or terminate via __fastfail.
+        expected = (3, 0xC0000409) if os.name == "nt" else (-signal.SIGABRT,)
+    if proc.returncode not in expected:
+        errors.append("expected status " + " or ".join(map(str, expected)))
     if panic is not None and (not stderr.startswith("Software Failure:") or panic not in stderr):
         errors.append(f"expected Software Failure: {panic}")
     if stdout is not None and proc.stdout != stdout:
@@ -409,8 +413,7 @@ def submit_runtime(pool: ThreadPoolExecutor, target: Target, fixtures: Path, scr
         if mode == "checked":
             failures.update(groups["checked"])
         for name, reason in failures.items():
-            invoke(target, key, f"run/{mode}/{name}", work, [exe, name],
-                   status=3 if os.name == "nt" else -signal.SIGABRT, panic=reason)
+            invoke(target, key, f"run/{mode}/{name}", work, [exe, name], panic=reason)
         return 1 + len(failures)
 
     return [pool.submit(check_mode, mode, flags) for mode, flags in PROBE_MODES]

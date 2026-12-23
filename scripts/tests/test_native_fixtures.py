@@ -8,9 +8,11 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 from threading import Barrier, Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -172,8 +174,38 @@ def test_wrong_category_or_termination(target: native.Target, tmp_path: Path) ->
     for category, status in (("bad release", 3), ("division by zero", 0)):
         script = f"import sys; sys.stderr.write('Software Failure: {category}'); sys.exit({status})"
         with pytest.raises(native.Failure, match=r"stage example \[run\]"):
-            native.invoke(target, "example", "run", tmp_path, [sys.executable, "-c", script],
-                          status=3, panic="division by zero")
+            native.invoke(target, "example", "run", tmp_path, [sys.executable, "-c", script], panic="division by zero")
+
+
+@pytest.mark.parametrize(("platform", "returncode", "accepted"), [
+    ("nt", 3, True),
+    ("nt", 0xC0000409, True),
+    ("nt", 0, False),
+    ("nt", 0xC0000005, False),
+    ("nt", -signal.SIGABRT, False),
+    ("posix", -signal.SIGABRT, True),
+    ("posix", -signal.SIGSEGV, False),
+    ("posix", 3, False),
+    ("posix", 0xC0000409, False),
+])
+def test_panic_termination(target: native.Target, tmp_path: Path, monkeypatch, platform, returncode, accepted) -> None:
+    """Require a platform-specific abort and the expected Dea panic together."""
+    monkeypatch.setattr(native, "os", SimpleNamespace(name=platform))
+    result = subprocess.CompletedProcess(["probe"], returncode, b"", b"Software Failure: division by zero\r\n")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: result)
+    args = (target, "example", "run", tmp_path, ["probe"])
+    if not accepted:
+        with pytest.raises(native.Failure, match="expected status"):
+            native.invoke(*args, panic="division by zero")
+        return
+    native.invoke(*args, panic="division by zero")
+    with pytest.raises(native.Failure, match="expected Software Failure: modulo by zero"):
+        native.invoke(*args, panic="modulo by zero")
+    with pytest.raises(native.Failure, match="expected status 0"):
+        native.invoke(*args)
+    result.stderr = b"division by zero\r\n"
+    with pytest.raises(native.Failure, match="expected Software Failure: division by zero"):
+        native.invoke(*args, panic="division by zero")
 
 
 @pytest.mark.parametrize("jobs", [1, 3])

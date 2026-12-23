@@ -178,8 +178,10 @@ program exit codes and L1 separate compilation (`compile`). Review expectations 
 The runner checks each positive, generates C, then compiles a fresh C99 object even for a module without `main`.
 Selected L1 cases also build provider interfaces first and compare retained C with generated C. A program's expected
 exit status applies only after a successful build. The full sweep runs separate processes for the failure cases in each
-level's `fixtures/native/failures.toml`. Keep invalid pointer probes confined to the modes that guarantee detection. The
-traced control runs separately from the abort cases and sanitizer checks.
+level's `fixtures/native/failures.toml`. Each probe must report the expected `Software Failure` category and abort.
+POSIX requires `SIGABRT`. On Windows, the C runtime can exit with status `3` or use fast fail (`0xC0000409`). Keep
+invalid pointer probes confined to the modes that guarantee detection. The traced control runs separately from the abort
+cases and sanitizer checks.
 
 ### Bootstrap and validation ownership
 
