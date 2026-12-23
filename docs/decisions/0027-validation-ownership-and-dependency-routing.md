@@ -1,7 +1,7 @@
 # ADR-0027: Validation Ownership and Dependency Routing
 
 - Decision date: 2026-10-29
-- Last edited: 2026-10-29
+- Last edited: 2026-12-23
 - Status: Accepted
 
 ## Context
@@ -44,6 +44,7 @@ behavior, descriptor layout, or release authorization.
 ## Related Plans
 
 - [work/plans/bug-fixes/closed/2026-10-29-shared-validation-ownership-and-routing-noref.md](../../work/plans/bug-fixes/closed/2026-10-29-shared-validation-ownership-and-routing-noref.md)
+- [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md](../../work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md)
 
 ## Current Docs
 

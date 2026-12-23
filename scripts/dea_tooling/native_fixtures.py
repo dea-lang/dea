@@ -1,0 +1,475 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 gwz
+
+"""Check a level-owned semantic inventory and compile its positive cases as C99."""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass, replace
+from graphlib import TopologicalSorter
+import os
+from pathlib import Path
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+from time import perf_counter
+import tomllib
+
+CODE = re.compile(r"[A-Z]+-\d{4}")
+DIAGNOSTIC = re.compile(r"^(?:.+:\d+:\d+(?:\([^)]*\))?: )?(warning|error): (?:\[([A-Z]+-\d{4})\])?", re.M)
+MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+ROOTS = ("semantics", "typing")
+MODES = (("checked", []), ("basic", ["--check-basic"]), ("unchecked", ["--unchecked"]))
+
+
+@dataclass(frozen=True)
+class Case:
+    """One source module with an independent acceptance or error expectation."""
+
+    path: Path
+    name: str
+    root: Path
+    expect: str
+    imports: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    support: bool = False
+    sample: bool = False
+    compile: bool = False
+    exit: int | None = None
+
+    @property
+    def key(self) -> str:
+        """Return the portable, inventory-relative fixture path."""
+        return self.path.relative_to(self.root.parent).as_posix()
+
+    @property
+    def providers(self) -> tuple[str, ...]:
+        """Return local imports, excluding the prelude and standard library."""
+        return tuple(dep for dep in self.imports if dep != "dea" and not dep.startswith(("std.", "sys.")))
+
+
+def read_case(root: Path, name: str, suffix: str, entry: object) -> Case:
+    """Decode a reviewed expectation and verify its module declaration and imports.
+
+    Args:
+        root: Source search root for this group.
+        name: Canonical module name.
+        suffix: Level's source extension including the dot.
+        entry: Acceptance string, error code or expanded table.
+
+    Returns:
+        Validated fixture description.
+
+    Raises:
+        ValueError: The record is invalid or no longer matches the source.
+    """
+    if not MODULE.fullmatch(name):
+        raise ValueError(f"{root.name}/{name}: invalid module name")
+    path = root.joinpath(*name.split(".")).with_suffix(suffix)
+    fields = {"expect": entry} if isinstance(entry, str) else entry
+    if not isinstance(fields, dict) or set(fields) - {
+        "expect", "imports", "warnings", "sample", "compile", "support", "exit"
+    }:
+        raise ValueError(f"{path}: invalid fixture fields {entry!r}")
+    fields = fields.copy()
+    expect = fields.get("expect")
+    if not isinstance(expect, str) or not (expect == "accept" or CODE.fullmatch(expect)):
+        raise ValueError(f"{path}: expected 'accept' or an error code")
+    for flag in ("sample", "compile", "support"):
+        if flag in fields and type(fields[flag]) is not bool:
+            raise ValueError(f"{path}: invalid {flag} flag")
+    for field, pattern in (("warnings", CODE), ("imports", MODULE)):
+        items = fields.get(field, [])
+        if not isinstance(items, list) or not all(isinstance(s, str) and pattern.fullmatch(s) for s in items):
+            raise ValueError(f"{path}: invalid {field}")
+        fields[field] = tuple(items)
+    if "exit" in fields and (type(fields["exit"]) is not int or not 0 <= fields["exit"] <= 255):
+        raise ValueError(f"{path}: invalid exit status")
+    case = Case(path, name, root, **fields)
+    if case.compile and suffix != ".l1":
+        raise ValueError(f"{path}: compile-only expectations require L1")
+    if expect != "accept" and (case.compile or case.exit is not None or case.warnings):
+        raise ValueError(f"{path}: rejected case has positive expectations")
+    if not path.is_file():
+        raise ValueError(f"{case.key}: stale inventory entry")
+    # These fixtures use one module/import declaration per line. Preserve duplicate
+    # imports and source order, including selective and aliased imports.
+    source = path.read_text(encoding="utf-8")
+    declarations = re.findall(r"^\s*module\s+([\w.]+)\s*;", source, re.M)
+    imports = re.findall(r"^\s*import\s+(?:[^;]+?\s+from\s+)?([\w.]+)", source, re.M)
+    if declarations != [name] or tuple(imports) != case.imports:
+        raise ValueError(f"{case.key}: stale inventory, found modules {declarations}, imports {imports}")
+    return case
+
+
+def inventory(fixtures: Path, suffix: str) -> list[Case]:
+    """Validate both fixture trees and order each group with providers first.
+
+    Args:
+        fixtures: Directory holding native.toml and both fixture trees.
+        suffix: Source extension of the owning level.
+
+    Returns:
+        All cases, including independently checked support modules.
+
+    Raises:
+        ValueError: Duplicate, unclassified, missing or inconsistent entries.
+    """
+    manifest = (fixtures / "native.toml").read_text(encoding="utf-8")
+    try:
+        groups = tomllib.loads(manifest)
+    except tomllib.TOMLDecodeError as exc:
+        lines = manifest.splitlines()
+        line = lines[exc.lineno - 1] if exc.lineno <= len(lines) else ""
+        raise ValueError(f"native.toml: {exc}: {line}") from exc
+    if set(groups) != set(ROOTS):
+        raise ValueError(f"native.toml must define exactly {ROOTS}")
+    ordered = []
+    for group in ROOTS:
+        root = fixtures / group
+        entries = groups[group]
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError(f"{group}: empty or invalid inventory")
+        cases = {name: read_case(root, name, suffix, entry) for name, entry in entries.items()}
+        missing = set(root.rglob("*" + suffix)) - {case.path for case in cases.values()}
+        if missing:
+            raise ValueError(f"unclassified fixtures: {', '.join(sorted(p.as_posix() for p in missing))}")
+        graph = TopologicalSorter()
+        used = set()
+        for case in cases.values():
+            for dep in case.providers:
+                if dep not in cases or (case.expect == "accept" and cases[dep].expect != "accept"):
+                    raise ValueError(f"{case.key}: invalid provider {dep}")
+                used.add(dep)
+            graph.add(case.name, *case.providers)
+        for case in cases.values():
+            if case.support and case.name not in used:
+                raise ValueError(f"{case.key}: unreferenced support module")
+        # A provider selected by itself must reproduce a failed strict compilation
+        # even if the original consumer isn't part of the focused run.
+        order = list(graph.static_order())
+        for name in reversed(order):
+            if cases[name].compile:
+                for dep in cases[name].providers:
+                    cases[dep] = replace(cases[dep], compile=True)
+        ordered.extend(cases[name] for name in order)
+    return ordered
+
+
+def select(cases: list[Case], full: bool, fixture: str | None) -> list[Case]:
+    """Select a sample, full inventory or focused case and its provider closure.
+
+    Args:
+        cases: The complete inventory in dependency order.
+        full: Include all fixtures.
+        fixture: Optional module name or relative source path.
+
+    Returns:
+        Selected cases, with compile-only coverage extended to their providers.
+
+    Raises:
+        ValueError: A selector is ambiguous, unknown or empty.
+    """
+    if fixture:
+        key = Path(fixture).as_posix()
+        chosen = [c for c in cases if key in (c.key, c.name, c.path.name, c.path.stem)]
+        if len(chosen) != 1:
+            raise ValueError(f"expected exactly one fixture for {fixture!r}, found {len(chosen)}")
+    else:
+        chosen = [c for c in cases if full or c.sample]
+    if not chosen:
+        raise ValueError("empty fixture selection")
+    required = {(c.root, c.name) for c in chosen}
+    result = []
+    for case in reversed(cases):
+        if (case.root, case.name) in required:
+            result.append(case)
+            required.update((case.root, dep) for dep in case.providers)
+    return list(reversed(result))
+
+
+@dataclass(frozen=True)
+class Target:
+    """Checkout-local compiler and matching host inputs supplied by its level."""
+
+    label: str
+    compiler: list[str]
+    env: dict[str, str]
+    cc: str
+    cflags: list[str]
+    include: Path
+    build_args: list[str]
+
+
+class Failure(RuntimeError):
+    """A validation phase failed for one fixture."""
+
+
+def fail_phase(target: Target, key: str, phase: str, proc: subprocess.CompletedProcess, reason: str) -> Failure:
+    """Include the original command and diagnostics when a result violates its contract."""
+    return Failure(
+        f"{target.label} {key} [{phase}]\n$ {shlex.join(proc.args)}\nstatus {proc.returncode}: {reason}\n"
+        f"{proc.stderr.decode('utf-8', 'replace')}\n{proc.stdout[:1024].decode('utf-8', 'replace')}"
+    )
+
+
+def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
+           status: int = 0, outputs: tuple[Path, ...] = (), diagnostics: Case | None = None,
+           stdout: bytes | None = None, panic: str | None = None) -> subprocess.CompletedProcess:
+    """Run one isolated phase, keeping host warnings separate from Dea diagnostics.
+
+    Args:
+        target: Toolchain under test.
+        key: Fixture path relative to the inventory.
+        phase: Named phase for focused failure reports.
+        cwd: Private scratch directory.
+        args: Command and literal arguments.
+        status: Required exit code.
+        outputs: Files that must be newly created and nonempty.
+        diagnostics: Optional semantic expectation to match.
+        stdout: Optional exact expected program output.
+        panic: Required runtime failure category in the panic message.
+
+    Returns:
+        Captured binary process output.
+
+    Raises:
+        Failure: An invocation, diagnostic, artifact or result violates the contract.
+    """
+    command = [str(arg) for arg in args]
+    context = f"{target.label} {key} [{phase}]\n$ {shlex.join(command)}"
+    for path in outputs:
+        if path.exists():
+            raise Failure(f"{context}\nstale output {path}")
+    try:
+        proc = subprocess.run(command, cwd=cwd, env=target.env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Failure(f"{context}\n{exc}") from exc
+    stderr = proc.stderr.decode("utf-8", "replace")
+    errors = []
+    if proc.returncode != status:
+        errors.append(f"expected status {status}")
+    if panic is not None and (not stderr.startswith("Software Failure:") or panic not in stderr):
+        errors.append(f"expected Software Failure: {panic}")
+    if stdout is not None and proc.stdout != stdout:
+        errors.append(f"expected stdout {stdout!r}")
+    for path in outputs:
+        if not path.is_file() or not path.stat().st_size:
+            errors.append(f"missing or empty output {path}")
+    if diagnostics:
+        messages = DIAGNOSTIC.findall(stderr)
+        if diagnostics.expect == "accept":
+            if Counter(messages) != Counter(("warning", code) for code in diagnostics.warnings):
+                errors.append(f"expected warnings {diagnostics.warnings}, got {messages}")
+        elif ("error", diagnostics.expect) not in messages:
+            errors.append(f"expected error {diagnostics.expect}")
+    if errors:
+        raise fail_phase(target, key, phase, proc, ", ".join(errors))
+    return proc
+
+
+def check_case(target: Target, case: Case, scratch: Path, full: bool) -> int:
+    """Check a case and compile each accepted translation unit without linking.
+
+    Args:
+        target: Selected compiler, host tool and runtime inputs.
+        case: A reviewed entry in provider order.
+        scratch: Private per-target root for this invocation.
+        full: Exercise all runtime modes on runnable cases.
+
+    Returns:
+        Number of programs executed.
+
+    Raises:
+        Failure: An acceptance, artifact or runtime assertion failed.
+    """
+    work = scratch / case.root.name / case.name
+    work.mkdir(parents=True)
+    inputs = ["-Rp", case.root, case.name]
+    accepted = case.expect == "accept"
+    invoke(target, case.key, "check", work, [*target.compiler, "--check", *inputs],
+           status=0 if accepted else 1, diagnostics=case)
+    if not accepted:
+        return 0
+
+    source = work / "module.c"
+    generated = invoke(target, case.key, "gen", work, [*target.compiler, "--gen", "-o", source, *inputs],
+                       diagnostics=case, outputs=(source,))
+    if not source.read_bytes().strip():
+        raise fail_phase(target, case.key, "gen", generated, "blank C output")
+    obj = work / "module.o"
+    invoke(target, case.key, "C99", work, [
+        target.cc, *target.cflags, "-std=c99", "-I", target.include, "-c", source, "-o", obj,
+    ], outputs=(obj,))
+
+    if case.compile:
+        # Only previously compiled providers are visible to strict L1 compilation.
+        interfaces = scratch / "interfaces" / case.root.name
+        output = interfaces.joinpath(*case.name.split(".")).with_suffix(".o")
+        output.parent.mkdir(exist_ok=True, parents=True)
+        retained = output.with_suffix(".c")
+        compiled = invoke(target, case.key, "compile", work, [
+            *target.compiler, "--compile", "--keep-c", "--c-compiler", target.cc,
+            "-I", interfaces, "-o", output, *inputs,
+        ], outputs=(output, output.with_suffix(".l1m"), retained))
+        if retained.read_bytes() != source.read_bytes():
+            raise fail_phase(target, case.key, "compile", compiled, "retained C differs from --gen")
+
+    if case.exit is None:
+        return 0
+    modes = MODES if full else MODES[:1]
+    for name, options in modes:
+        exe = work / (name + (".exe" if os.name == "nt" else ""))
+        invoke(target, case.key, "build/" + name, work, [
+            *target.compiler, "--build", *target.build_args, "--c-compiler", target.cc,
+            *options, "-o", exe, *inputs,
+        ], outputs=(exe,))
+        invoke(target, case.key, "run/" + name, work, [exe], status=case.exit, stdout=b"")
+    return len(modes)
+
+
+def check_runtime(target: Target, fixtures: Path, scratch: Path, suffix: str) -> int:
+    """Run isolated failure probes only in modes that promise detection.
+
+    Args:
+        target: Selected compiler and host toolchain.
+        fixtures: Owning level's fixture root.
+        scratch: Private per-target output directory.
+        suffix: Level's source extension.
+
+    Returns:
+        Number of separately executed programs, including the traced control.
+
+    Raises:
+        Failure: A control, panic category, termination or trace is incorrect.
+        ValueError: A mode or probe name in the inventory is invalid.
+    """
+    root = fixtures / "native"
+    key = "native/runtime_checks" + suffix
+    with (root / "failures.toml").open("rb") as stream:
+        groups = tomllib.load(stream)
+    if set(groups) != {"all", "tracked", "checked"} or not all(
+        isinstance(group, dict) and group and all(isinstance(reason, str) and reason.strip() for reason in group.values())
+        for group in groups.values()
+    ):
+        raise ValueError(f"{key}: invalid runtime failure groups")
+    names = [name for group in groups.values() for name in group]
+    if len(set(names)) != len(names) or "valid" in names:
+        raise ValueError(f"{key}: duplicate or reserved probe name")
+    work = scratch / "runtime"
+    work.mkdir()
+    foreign = root / "foreign.c"
+    support = ["--c-source", foreign]
+    if suffix == ".l1":
+        obj = work / "foreign.o"
+        invoke(target, key, "foreign", work, [
+            target.cc, *target.cflags, "-std=c99", "-c", foreign, "-o", obj,
+        ], outputs=(obj,))
+        support = ["--foreign-object", obj]
+
+    executions = 0
+    for mode, flags in (*MODES, ("trace", ["--trace-memory", "--trace-arc"])):
+        exe = work / (mode + (".exe" if os.name == "nt" else ""))
+        invoke(target, key, f"build/{mode}", work, [
+            *target.compiler, "--build", *target.build_args, "--c-compiler", target.cc,
+            *flags, *support, "-o", exe, "-Rp", root, "runtime_checks",
+        ], outputs=(exe,))
+        valid = invoke(target, key, f"run/{mode}/valid", work, [exe, "valid"], stdout=b"")
+        executions += 1
+        if mode == "trace":
+            log = work / "trace.log"
+            log.write_bytes(valid.stderr)
+            checker = fixtures.parent.parent / "scripts/check_trace_log.py"
+            report = invoke(target, key, "triage", work, [sys.executable, checker, "--triage", log])
+            allocations = re.findall(rb"op=new_alloc bytes=\d+ ptr=(\S+) action=ok", valid.stderr)
+            drops = re.findall(rb"op=drop ptr=(\S+) action=free", valid.stderr)
+            # The last two live allocations are the child and its parent.
+            if (len(allocations) < 2 or drops[-2:] != allocations[-2:][::-1]
+                    or len(drops) != len(allocations) or not all(
+                        field in report.stdout for field in (b"errors=0", b"leaked_string_ptrs=0", b"leaked_object_ptrs=0")
+                    )):
+                raise Failure(f"{target.label} {key} [triage] {report.args} status {report.returncode}\n"
+                              f"{report.stdout.decode(errors='replace')}\n{valid.stderr.decode(errors='replace')}")
+            continue
+
+        failures = dict(groups["all"])
+        if mode != "unchecked":
+            failures.update(groups["tracked"])
+        if mode == "checked":
+            failures.update(groups["checked"])
+        for name, reason in failures.items():
+            invoke(target, key, f"run/{mode}/{name}", work, [exe, name],
+                   status=3 if os.name == "nt" else -signal.SIGABRT, panic=reason)
+            executions += 1
+    return executions
+
+
+def run(targets: list[Target], fixtures: Path, suffix: str) -> int:
+    """Drive fast, full and focused selections without sharing target artifacts.
+
+    Args:
+        targets: Independently configured compiler implementations.
+        fixtures: Owning level's fixture directory.
+        suffix: Level's source extension.
+
+    Returns:
+        Nonzero if the inventory or any selected target fails.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", action="store_true", help="check the entire inventory and all runtime modes")
+    parser.add_argument("--fixture", help="module name or path relative to fixtures")
+    parser.add_argument("--target", choices=[t.label for t in targets])
+    args = parser.parse_args()
+    try:
+        cases = inventory(fixtures, suffix)
+        runtime_only = args.fixture in ("runtime_checks", "runtime_checks" + suffix, "native/runtime_checks" + suffix)
+        selected = [] if runtime_only else select(cases, args.full, args.fixture)
+    except (OSError, ValueError) as exc:
+        labels = args.target or ", ".join(target.label for target in targets)
+        print(f"{labels} [inventory] {exc}", file=sys.stderr)
+        return 1
+
+    failed = False
+    for target in targets:
+        if args.target and target.label != args.target:
+            continue
+        start = perf_counter()
+        compiled = executed = rejected = 0
+        with tempfile.TemporaryDirectory(prefix="dea-native-") as directory:
+            scratch = Path(directory)
+            version_option = "-v" if Path(target.cc).stem.lower() == "tcc" else "--version"
+            try:
+                version = invoke(target, "host", "version", scratch, [target.cc, version_option])
+            except Failure as exc:
+                print(exc, file=sys.stderr)
+                failed = True
+                continue
+            banner = (version.stdout + version.stderr).decode("utf-8", "replace").splitlines()
+            print(f"{target.label} host: {target.cc} ({banner[0] if banner else 'unknown version'})", flush=True)
+            for case in selected:
+                try:
+                    executed += check_case(target, case, scratch, args.full)
+                    if case.expect == "accept":
+                        compiled += 1
+                    else:
+                        rejected += 1
+                except (Failure, OSError) as exc:
+                    flags = "--full " if args.full else ""
+                    print(f"{exc}\nRerun with --target {target.label} {flags}--fixture {case.key}", file=sys.stderr)
+                    failed = True
+            if runtime_only or (args.full and not args.fixture):
+                try:
+                    executed += check_runtime(target, fixtures, scratch, suffix)
+                except (Failure, OSError, ValueError) as exc:
+                    print(f"{exc}\nRerun with --target {target.label} --fixture runtime_checks", file=sys.stderr)
+                    failed = True
+        print(f"{target.label}: discovered={len(cases)} selected={len(selected)} "
+              f"compiled={compiled} rejected={rejected} executed={executed} "
+              f"elapsed={perf_counter() - start:.2f}s", flush=True)
+    return int(failed)

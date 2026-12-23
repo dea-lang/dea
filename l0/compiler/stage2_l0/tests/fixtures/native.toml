@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 gwz
+
+# Each section is a project root. A diagnostic code requires rejection with that error.
+# Support modules are checked independently as well as through the listed imports.
+
+[semantics]
+alias_cycle_main = "SIG-0020"
+alias_cycle_use_main = "SIG-0020"
+amb_a = { expect = "accept", support = true }
+amb_b = { expect = "accept", support = true }
+amb_main = { expect = "accept", warnings = ["RES-0022"], imports = ["amb_a", "amb_b"] }
+dup_main = "RES-0010"
+dupimp_dep = { expect = "accept", support = true }
+dupimp_main = { expect = "accept", warnings = ["RES-0036"], imports = ["dupimp_dep", "dupimp_dep"] }
+infer_fail_main = { expect = "SIG-0030", imports = ["shared_more"] }
+ok_main = { expect = "accept", imports = ["shared_types", "shared_more"], sample = true, exit = 1 }
+"recovery.bindings" = { expect = "RES-0010", support = true }
+"recovery.errors" = { expect = "TYP-0315", support = true }
+recovery_bindings = { expect = "RES-0010", imports = ["recovery.bindings"] }
+recovery_calls = { expect = "SIG-0019", imports = ["recovery.errors"] }
+recovery_cycles = "SIG-0040"
+recovery_literals = "TYP-0315"
+recovery_partial = "SIG-0020"
+shadow_warn_due = { expect = "accept", support = true }
+shadow_warn_main = { expect = "accept", warnings = ["RES-0021", "RES-0021"], imports = ["shadow_warn_uno", "shadow_warn_due"] }
+shadow_warn_uno = { expect = "accept", support = true }
+shared_more = { expect = "accept", support = true }
+shared_types = { expect = "accept", support = true }
+single_stmt_bodies_main = "accept"
+value_cycle_main = "SIG-0040"
+
+[typing]
+typing_alias_struct_constructor_ok = "accept"
+typing_alias_value_err = "TYP-0151"
+typing_argument_spans_err = "TYP-0312"
+typing_binding_identity_err = "TYP-0156"
+typing_binding_identity_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], sample = true }
+typing_branch_liveness_err = "TYP-0150"
+typing_branch_liveness_ok = { expect = "accept", warnings = ["TYP-0105", "TYP-0105", "TYP-0030"] }
+typing_call_err = "TYP-0183"
+typing_case_diag_err = "TYP-0106"
+typing_cast_err = "TYP-0230"
+typing_cast_int_to_byte_overflow = "TYP-0700"
+typing_cast_null_unwrap_err = "TYP-0701"
+typing_cast_ok = "accept"
+typing_drop_err = "TYP-0060"
+typing_drop_flow_err = "TYP-0062"
+typing_equality_unsupported = "TYP-0173"
+typing_err = "TYP-0170"
+typing_field_diag_err = "TYP-0220"
+typing_for_loop_scope = { expect = "accept", warnings = ["TYP-0021"] }
+typing_index_diag_err = "TYP-0210"
+typing_let_diag_err = "TYP-0050"
+typing_let_diag_tail_err = "TYP-0279"
+typing_local_call_err = "TYP-0151"
+typing_loop_cond_err = "TYP-0080"
+typing_loop_control_err = "TYP-0110"
+typing_loop_liveness_err = "TYP-0150"
+typing_loop_liveness_ok = "accept"
+typing_match_diag_err = "TYP-0100"
+typing_match_duplicate_err = "PAR-0176"
+typing_match_flow_err = "TYP-0104"
+typing_match_qualified_pattern_err = "TYP-0102"
+typing_match_validation_dep = { expect = "accept", support = true }
+typing_match_validation_err = { expect = "TYP-0158", imports = ["typing_match_validation_dep", "typing_match_validation_other"] }
+typing_match_validation_other = { expect = "accept", support = true }
+typing_match_warn_ok = { expect = "accept", warnings = ["TYP-0105"] }
+typing_new_err = "TYP-0283"
+typing_new_ok = "accept"
+typing_nullable_assignment = "TYP-0310"
+typing_nullable_widening_err = "TYP-0310"
+typing_ok = "accept"
+typing_return_invalid_expr = "TYP-0159"
+typing_return_void_in_non_void = "TYP-0315"
+typing_string_concat_err = "TYP-0170"
+typing_string_concat_ok = "accept"
+typing_string_equality_ok = "accept"
+typing_string_relational_err = "TYP-0170"
+typing_string_relational_ok = "accept"
+typing_toplet_initializer_err = "RES-0010"
+typing_try_bad_return = "TYP-0251"
+typing_try_non_nullable = "TYP-0250"
+typing_try_ok = "accept"
+typing_unreachable_warn_ok = { expect = "accept", warnings = ["TYP-0031", "TYP-0030", "TYP-0030"] }
+typing_with_cleanup_guard_err = "TYP-0156"
+typing_with_cleanup_guard_ok = "accept"
+typing_with_return_flow_ok = "accept"
+typing_with_return_flow_override = { expect = "accept", warnings = ["TYP-0030", "TYP-0030"] }

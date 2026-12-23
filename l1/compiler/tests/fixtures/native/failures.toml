@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 gwz
+
+# Each key names one isolated invocation of runtime_checks.
+[all]
+divide = "division by zero"
+modulo = "modulo by zero"
+div_min = "division overflow: INT32_MIN / -1"
+mod_min = "modulo overflow: INT32_MIN % -1"
+add = "integer addition overflow"
+subtract = "integer subtraction overflow"
+multiply = "integer multiplication overflow"
+narrow = "integer to byte cast overflow"
+negative = "integer to byte cast overflow"
+absent = "unwrap of empty optional: 'int?'"
+null_pointer = "unwrap of empty optional: 'int*?'"
+array_low = "array index -1 out of bounds for length 2"
+array_high = "array index 2 out of bounds for length 2"
+slice_low = "array index -1 out of bounds for length 2"
+slice_high = "array index 2 out of bounds for length 2"
+start_low = "array index -1 out of bounds for length 2"
+start_high = "array index 3 out of bounds for length 2"
+count_low = "array index -1 out of bounds for length 2"
+count_high = "array index 2 out of bounds for length 1"
+
+# Only base-address checks and tracked release operations are required in basic mode.
+[tracked]
+static_write = "read-only pointer write"
+heap_write = "read-only pointer write"
+free_new = "new allocation must be released with drop"
+drop_raw = "pointer was not allocated by new"
+stale = "use after drop/free"
+unregister_raw = "pointer is not a live foreign base"
+conflict = "rt_register_foreign: conflicting tracked base"
+reallocate = "foreign memory is not runtime-owned"
+unregister_twice = "pointer is not a live foreign base"
+
+[checked]
+misaligned = "misaligned pointer access"
+past_end = "pointer index outside allocation"
+expired = "unregistered pointer access"

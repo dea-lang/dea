@@ -687,6 +687,31 @@ def test_array_nested_arc_struct_inner_arc_arrays_cleanup(artifact_dir: Path) ->
     assert_true(len(keeps) >= 400, f"expected releases across NestedStruct[10][20], got {keeps!r}", artifact_dir)
 
 
+def test_reverse_array_destruction(artifact_dir: Path) -> None:
+    """Require the last initialized array element to be released first."""
+    _, stderr, _, arc = run_case(
+        "reverse_array_destruction",
+        """
+        module main;
+        import std.string;
+
+        func main() -> int {
+            let items: string[3] = [concat_s("a", "1"), concat_s("bb", "2"), concat_s("ccc", "3")];
+            return 0;
+        }
+        """,
+        artifact_dir,
+    )
+    allocations = [event for event in parse_mem_lines(stderr) if event["op"] == "alloc_string"]
+    assert_equal([event["len"] for event in allocations], ["2", "3", "4"], "array allocation order", artifact_dir)
+    assert_equal(
+        [event["ptr"] for event in heap_frees(arc)],
+        [event["ptr"] for event in reversed(allocations)],
+        "array destruction order",
+        artifact_dir,
+    )
+
+
 def test_array_arc_slot_replacement(artifact_dir: Path) -> None:
     """`arr[i] = value` must retain the incoming string before freeing the overwritten slot."""
 
@@ -2660,6 +2685,12 @@ def test_branch_liveness_revival_paths(artifact_dir: Path) -> None:
     )
 
 
+def test_evaluation_order_cleanup(artifact_dir: Path) -> None:
+    """Trace failed propagation after partial acquisition in the original program."""
+    fixture = L1_ROOT / "compiler/tests/fixtures/evaluation_order/main.l1"
+    run_case("evaluation_order", read_text(fixture), artifact_dir)
+
+
 def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
     """Comparison operands must preserve semantics and free every owned payload."""
     fixture = Path(__file__).parent / "fixtures/arc_comparisons/main.l1"
@@ -2677,6 +2708,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_evaluation_order_cleanup,
         test_comparison_temporary_cleanup,
         test_static_string_noop,
         test_heap_string_lifecycle,
@@ -2690,6 +2722,7 @@ def main() -> int:
         test_double_drop_validation_precedes_struct_arc_cleanup,
         test_array_nested_arc_struct_cleanup,
         test_array_nested_arc_struct_inner_arc_arrays_cleanup,
+        test_reverse_array_destruction,
         test_array_arc_slot_replacement,
         test_nested_array_arc_slot_replacement,
         test_array_self_assignment_retains_before_cleanup,

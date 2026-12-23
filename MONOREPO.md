@@ -21,6 +21,11 @@ varies by level: L0 adds its dedicated Stage 2 trace sweep; L1 runs its canonica
 corresponding single-compiler gates. Use `make -C l1 test-ci` for exhaustive L1 coverage. Build, targeted test, docs,
 and compiler workflows should be run inside the relevant level directory.
 
+L0 and L1 each maintain a reviewed inventory of typing and semantics fixtures. Both levels run a native object sample in
+`make test`. L0 `make test-extended` covers the entire inventory independently through both stages. L1 `make test-ci`
+covers its canonical compiler, including selected separate compilation cases. See
+[CONTRIBUTING.md](CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1) for focused runs and inventory maintenance.
+
 The repository is a single `uv` workspace: the root `pyproject.toml` declares `l0/`, `l1/`, and `l2/` as members, owns
 the shared dev/docs dependency groups, and produces a single root `uv.lock`. Level Makefiles' `venv` targets delegate to
 the root, so `make venv` from any level directory converges on the same `./.venv`. `uv` is an optional accelerator: when

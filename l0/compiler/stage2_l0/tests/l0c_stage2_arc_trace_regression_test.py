@@ -2007,6 +2007,12 @@ def test_branch_liveness_revival_paths(artifact_dir: Path) -> None:
     )
 
 
+def test_evaluation_order_cleanup(artifact_dir: Path) -> None:
+    """Trace failed propagation after partial acquisition in the original program."""
+    fixture = L0_ROOT / "tests/fixtures/evaluation_order/main.l0"
+    run_case("evaluation_order", read_text(fixture), artifact_dir)
+
+
 def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
     """Comparison operands must preserve semantics and free every owned payload."""
     fixture = Path(__file__).parent / "fixtures/arc_comparisons/main.l0"
@@ -2038,6 +2044,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_evaluation_order_cleanup,
         test_comparison_temporary_cleanup,
         test_nullable_ownership,
         test_static_string_noop,

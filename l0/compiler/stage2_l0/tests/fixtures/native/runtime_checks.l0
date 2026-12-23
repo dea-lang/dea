@@ -1,0 +1,181 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module runtime_checks;
+
+import std.hashmap;
+import std.system;
+import sys.memory;
+import sys.rt;
+
+/**
+ * Return the fixture's writable foreign cell.
+ *
+ * @return Borrowed static storage, initially 7.
+ */
+extern func fixture_foreign() -> int*;
+
+/**
+ * Keep the child independently owned by the caller.
+ */
+struct Parent {
+    child: int*;
+}
+
+/**
+ * Return a nullable value selected at runtime.
+ *
+ * @param present Whether to supply a value.
+ * @return The value 7 or null.
+ */
+func value(present: bool) -> int? {
+    if (present) { return 7; }
+    return null;
+}
+
+/**
+ * Return a nullable pointer selected at runtime.
+ *
+ * @param present Whether to allocate a cell.
+ * @return A new cell or null.
+ */
+func cell(present: bool) -> int*? {
+    if (present) { return new int(42); }
+    return null;
+}
+
+/**
+ * Force a raw key move during rehash and keep a borrowed pointee live across map destruction.
+ *
+ * @return True when both the moved key and the caller-owned value survive.
+ */
+func check_map() -> bool {
+    let owned = new int(37);
+    let table = spm_create();
+    let capacity = spm_capacity(table);
+    let key = "a";
+    for (let i = 0; i <= capacity; i = i + 1) {
+        key = key + "a";
+        spm_put(table, key, owned as void*);
+    }
+    let grown = spm_capacity(table) > capacity;
+    let borrowed = (spm_get(table, "aa") as void*) as int*;
+    spm_free(table);
+    *borrowed = *borrowed + 1;
+    let preserved = *owned == 38;
+    drop owned;
+    return grown && preserved;
+}
+
+/**
+ * Exercise one operation per process so an earlier failure cannot mask a later one.
+ *
+ * @param op Requested operation.
+ * @param zero Zero supplied by the process argument count.
+ * @return Zero for a valid control, nonzero if a check fails or an operation falls through.
+ */
+func probe(op: string, zero: int) -> int {
+    let one = zero + 1;
+    let hi = 2147483647;
+    let lo = -2147483647 - one;
+    if (op == "divide") { return one / zero; }
+    if (op == "modulo") { return one % zero; }
+    if (op == "div_min") { return lo / -one; }
+    if (op == "mod_min") { return lo % -one; }
+    if (op == "add") { return hi + one; }
+    if (op == "subtract") { return lo - one; }
+    if (op == "multiply") { return hi * (one + 1); }
+    if (op == "narrow") { return ((255 + one) as byte) as int; }
+    if (op == "negative") { return ((-one) as byte) as int; }
+    if (op == "absent") { return value(zero != 0) as int; }
+    if (op == "null_pointer") { return *(cell(zero != 0) as int*); }
+    if (op == "static_write") {
+        let p = rt_string_bytes_ptr("Hi");
+        *p = 'X';
+        return 1;
+    }
+    if (op == "heap_write") {
+        let text = "Hi" + op;
+        let p = rt_string_bytes_ptr(text);
+        *p = 'X';
+        return 1;
+    }
+    if (op == "stale") {
+        let p = new int(7);
+        let alias = p;
+        drop p;
+        return *alias;
+    }
+    if (op == "free_new") {
+        let p = new int(7);
+        rt_free(p as void*?);
+        return 1;
+    }
+    if (op == "drop_raw") {
+        let raw = rt_alloc(sizeof(int)) as void*;
+        let p = raw as int*;
+        drop p;
+        return 1;
+    }
+    if (op == "misaligned") {
+        let raw = rt_calloc(1, sizeof(int) + 1) as void*;
+        let p = rt_array_element(raw, 1, 1) as int*;
+        return *p;
+    }
+    if (op == "past_end") {
+        let raw = rt_calloc(1, sizeof(int)) as void*;
+        let p = rt_array_element(raw, sizeof(int), 1) as int*;
+        return *p;
+    }
+    if (op == "unregister_raw") {
+        let raw = rt_alloc(sizeof(int)) as void*;
+        rt_unregister_foreign(raw);
+        return 1;
+    }
+    let foreign = fixture_foreign();
+    rt_register_foreign(foreign as void*, sizeof(int), false);
+    if (op == "conflict") { rt_register_foreign(foreign as void*, sizeof(int), true); }
+    rt_register_foreign(foreign as void*, sizeof(int), false);
+    if (op == "reallocate") {
+        let q = rt_realloc(foreign as void*?, 8);
+        if (q == null) { return 2; }
+        return 1;
+    }
+    if (*foreign != 7) { return 3; }
+    *foreign = 8;
+    if (*foreign != 8) { return 4; }
+    rt_unregister_foreign(foreign as void*);
+    if (op == "unregister_twice") { rt_unregister_foreign(foreign as void*); }
+    if (op == "expired") { return *foreign; }
+    if (op != "valid") { return 5; }
+    if (hi + zero != hi || lo - zero != lo || hi * one != hi) { return 6; }
+    if (lo / one != lo || lo % one != 0 || (lo + one) / -one != hi) { return 7; }
+    if (((255 + zero) as byte) as int != 255 || (zero as byte) as int != 0) { return 8; }
+    if (value(one == 1) as int != 7) { return 9; }
+    if (!check_map()) { return 17; }
+    let child = cell(one == 1) as int*;
+    let parent = new Parent(child);
+    if (*parent.child != 42) { return 10; }
+    drop parent;
+    let result = *child;
+    drop child;
+    if (result != 42) { return 11; }
+    let base = rt_calloc(2, sizeof(int)) as void*;
+    let interior = rt_array_element(base, sizeof(int), one) as int*;
+    *interior = 33;
+    if (*interior != 33) { return 12; }
+    rt_free(base as void*?);
+    return 0;
+}
+
+/**
+ * Read a probe name and derive nonconstant operands.
+ *
+ * @return The probe status.
+ */
+func main() -> int {
+    if (argc() != 2) { return 99; }
+    return probe(argv(1), argc() - 2);
+}

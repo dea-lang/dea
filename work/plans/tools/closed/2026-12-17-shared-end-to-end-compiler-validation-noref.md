@@ -2,8 +2,8 @@
 
 ## Validate accepted Dea programs through native compilation
 
-- Date: 2026-12-17
-- Status: Draft
+- Date: 2026-12-23
+- Status: Completed
 - Title: Compile every positive typing and semantics fixture to a C99 object and verify selected program behavior
 - Kind: Tooling
 - Priority: High
@@ -17,13 +17,13 @@
 - Porting rule: Share the validation procedure. Each level owns its fixtures, expectations, runtime inputs and test
   integration. Run the L0 inventory independently through both stages.
 - Target status:
-  - L0 Stage 1: Pending
-  - L0 Stage 2: Pending
-  - L1 canonical compiler: Pending
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Modules:
-  - `l0/Makefile`, `l0/compiler/stage2_l0/scripts/run_tests.py`
-  - `l1/Makefile`, `l1/compiler/scripts/run_tests.py`, `l1/compiler/scripts/test_runner_common.py`
-  - `scripts/`, `CONTRIBUTING.md`, `MONOREPO.md`
+  - `l0/Makefile`, `l0/compiler/stage2_l0/scripts/run_native_fixtures.py`
+  - `l1/Makefile`, `l1/compiler/scripts/run_native_fixtures.py`
+  - `scripts/dea_tooling/native_fixtures.py`, `CONTRIBUTING.md`, `MONOREPO.md`
 - Test modules:
   - `l0/compiler/stage2_l0/tests/fixtures/typing/`, `l0/compiler/stage2_l0/tests/fixtures/semantics/`
   - `l0/compiler/stage2_l0/tests/diagnostic_inventory_parity_test.py`
@@ -108,19 +108,79 @@ Seed the local object sample with the reproduction cases and `semantics/ok_main`
 the fast path. Document focused commands and compare local and full gate costs before and after integration. Keep common
 helper tests in `scripts/tests/`. Preserve existing CI routing, bootstrap selection and artifact acceptance.
 
-## Verification criteria
+## Implementation and evidence
 
-- Exercise inventory errors, unexpected rejection, malformed C, a missing object and a wrong runtime result. Verify each
-  failure identifies the target, fixture and phase. Include warning-only, dependency and no-entry-point controls.
-- Verify the fast and full selections independently. Every positive must produce an object on each applicable target.
-  Record coverage against the guarantee inventory, including remaining gaps and their disposition.
-- Run the repository helper tests and the level-local gates. Record available Linux, macOS and Windows evidence and
-  identify outstanding native coverage explicitly. Simulated path checks do not establish native Windows results.
-- Keep newly discovered compiler defects in separate bug-fix plans. Preserve the expected outcomes. No L2 work, compiler
-  CLI changes, diagnostic assignments or new language semantics are in scope.
-- At closure, link the closed plan from ADR-0027 and update the companion plan reference when either plan moves.
+The level adapters select the checkout compilers, runtime inputs and host toolchain. Each level maintains
+`tests/fixtures/native.toml` under its compiler test tree. The common runner checks module declarations, ordered imports
+and provider closure before filtering. Accepted modules require the recorded warning multiset at both check and
+generation. A rejected module requires status 1 and its recorded error. The existing diagnostic inventory and recovery
+tests retain their additional assertions.
 
-[cli]: ../../../docs/specs/compiler/cli-contract.md
-[compilation]: ../../../l1/docs/reference/separate-compilation.md
-[ownership]: ../../../docs/decisions/0027-validation-ownership-and-dependency-routing.md
-[safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
+L1 source checking needs a source provider for `mixed.facade`. Its added counterpart has the same public fingerprint as
+the original interface fixture. The mixed-resolution analysis test still requires an interface-backed facade and a
+source-backed enum. Twelve modules, including transitive providers, also use strict separate compilation with verified
+interfaces and retained-C comparison.
+
+| Target     | Discovered | Positive | With warnings | Negative | Sample objects | Full program runs |
+| ---------- | ---------: | -------: | ------------: | -------: | -------------: | ----------------: |
+| L0 Stage 1 |         80 |       31 |             9 |       49 |              4 |                61 |
+| L0 Stage 2 |         80 |       31 |             9 |       49 |              4 |                61 |
+| L1         |        204 |       77 |            17 |      127 |              5 |                97 |
+
+Warning cases are a subset of positives. Execution counts include normal programs, isolated failure processes and one
+checked trace control per target. The L0 sample runs `ok_main`. L1 also runs `slice_lifetime_ok`. See
+[CONTRIBUTING.md][contributing] for the selectors.
+
+### Guarantee coverage
+
+- All targets run nonconstant integer limits, zero divisors, narrowing and missing optional values and pointers. Valid
+  controls run in checked, basic and unchecked modes. Stage 1 arithmetic code generation now requires C output.
+- Existing constructor, wide literal and ordering suites cover defaults, exact values and branch behavior. Both native
+  compilers now trace the original evaluation-order programs through failed propagation and partial cleanup.
+- A rehash forces a raw move of owned keys. The borrowed value remains caller-owned after map destruction. A separate
+  parent/child check reads the child after dropping the parent and verifies both releases in the trace.
+- Base-access, string write, release-family and foreign registration probes run only with tracking. Full checks also
+  exercise interior bounds, alignment and access after unregistration. Each panic needs the named reason and abort
+  termination. L0 vector bounds and aliasing now run through both compilers. Sanitizer probes stay separate.
+- L1 covers negative and past-end array and slice indices, range bounds, the empty end slice, effectful base/index
+  order, reverse array destruction and floating infinity and NaN. Existing lifetime tests cover rejected escapes.
+- The tests make no inference about arbitrary external pointer lifetime or address reuse. Native Linux and Windows
+  evidence remains for the existing CI matrix. No CI dispatch, compiler semantics or L2 changes are part of this work.
+
+### Verification on 2026-12-23
+
+On macOS x86_64 the complete fixture sweep passed with both `/usr/bin/clang` (Apple Clang 17.0.0) and
+`/usr/local/bin/tcc` (TinyCC 0.9.28rc). Set `L0_CC` and `L1_CC` to select the host and use the checkout's matching
+runtime inputs. Apple Clang built the development toolchains. TinyCC used the specialized L1 runtime objects.
+
+- `.venv/bin/python -m pytest -q -rs -n 0 scripts/tests` passed 693 tests, including 27 harness checks. The existing L0
+  cleanup test skipped its inapplicable `clean-runtime` case.
+- L0 `make test-extended` passed 1,782 Stage 1 cases, 60 Stage 2 cases, the full fixture sweep, examples, workflow
+  checks and all 34 trace cases.
+- L1 `make test-ci` passed 113 normal cases including CI-only tests, the full fixture sweep, examples, tooling,
+  productization (289 passed, 14 skipped), environment integration, 53 default trace cases and 15 child fixtures. The
+  existing slow parent trace exclusion remains in effect.
+- Negative harness controls verified duplicate, missing, stale and unclassified entries, rejection by both targets,
+  missed warnings, malformed or absent C, missing objects, retained C mismatches, wrong exits and unrelated panics.
+  Positive controls include warning-only modules, nested providers and translation units without an entry point.
+- The focused commands and the Make gate selections were checked independently. The new tests exposed no compiler
+  defects requiring a separate plan.
+
+The previous gates had no inventory phase. With the existing builds, the new phase added the following wall time in a
+sample run followed by a full run per level. These are incremental measurements while other suites were active. They
+exclude bootstrap, changes within existing tests and unrelated gate work.
+
+| Target     | Before | Sample |     Full |
+| ---------- | -----: | -----: | -------: |
+| L0 Stage 1 |    0 s | 6.29 s |  83.25 s |
+| L0 Stage 2 |    0 s | 3.58 s |  45.39 s |
+| L1         |    0 s | 5.96 s | 163.97 s |
+
+Use the per-target elapsed times from `make test-native-fixtures` and `make test-native-fixtures FULL=1` to repeat the
+measurement. The full phase replaces the sample in the exhaustive gate.
+
+[cli]: ../../../../docs/specs/compiler/cli-contract.md
+[compilation]: ../../../../l1/docs/reference/separate-compilation.md
+[contributing]: ../../../../CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1
+[ownership]: ../../../../docs/decisions/0027-validation-ownership-and-dependency-routing.md
+[safety]: ../../features/2026-12-17-shared-language-safety-model-noref.md

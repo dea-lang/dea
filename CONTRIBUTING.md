@@ -143,6 +143,40 @@ installed by default; `L2_BOOTSTRAP_MODE=development` permits explicit reuse of 
 For trace-, bootstrap-, preparation-, or environment-sensitive changes, run the relevant focused targets locally instead
 of routinely running the entire CI suite. L2 isolation and L1 artifact acceptance are separate gates.
 
+### Native fixture validation for L0 and L1
+
+From `l0/` or `l1/`, use `make test-native-fixtures` to validate the entire inventory and compile the local sample. The
+same sample runs in `make test`. The complete sweep runs in L0 `make test-extended` and L1 `make test-ci`. L1
+`make test-extended` keeps the sample. The existing native CI jobs run the owning level's full gate.
+
+```bash
+make test-native-fixtures FULL=1
+make test-native-fixtures FIXTURE=ok_main
+make test-native-fixtures FIXTURE=runtime_checks
+make test-native-fixtures FIXTURE=typing/slice_lifetime_ok.l1 FULL=1  # from l1/
+```
+
+Selectors on this standalone target accept a module name or a path relative to `fixtures/`. A focused run includes local
+providers. Add `FULL=1` to run a selected executable in all three modes. To repeat just one L0 stage after building, run
+`../.venv/bin/python compiler/stage2_l0/scripts/run_native_fixtures.py --target L0-stage2 --fixture ok_main` from `l0/`
+(use `L0-stage1` for Python). Use `../.venv/Scripts/python.exe` on Windows. Set `L0_CC` or `L1_CC` to choose the C
+compiler. For L1, keep `L1_RUNTIME_CC` compatible with the selected toolchain.
+
+When adding or changing a typing or semantics fixture, update the matching inventory in
+[l0/compiler/stage2_l0/tests/fixtures/native.toml](l0/compiler/stage2_l0/tests/fixtures/native.toml) or
+[l1/compiler/tests/fixtures/native.toml](l1/compiler/tests/fixtures/native.toml). Each section names a project root. Use
+a quoted dotted module name for a nested source. Record `"accept"` or a required error code. Expanded entries record
+imports in source order, warning codes with multiplicity, provider roles (`support`), sample membership, optional
+program exit codes and L1 separate compilation (`compile`). Review expectations against the source contract.
+
+The runner checks each positive, generates C, then compiles a fresh C99 object even for a module without `main`.
+Selected L1 cases also build provider interfaces first and compare retained C with generated C. A program's expected
+exit status applies only after a successful build. The full sweep runs separate processes for the failure cases in each
+level's `fixtures/native/failures.toml`. Keep invalid pointer probes confined to the modes that guarantee detection. The
+traced control runs separately from the abort cases and sanitizer checks.
+
+### Bootstrap and validation ownership
+
 L0's `make triple-test` is a focused test for its triple-bootstrap process, validating the compiler's ability to build
 itself and produce a stable artifact. L1 and L2 each have one canonical compiler and no triple-bootstrap target.
 

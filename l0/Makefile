@@ -46,6 +46,7 @@ L0_COMPILER_RT_QUARANTINE_MAX_COUNT ?= 256
 	test-stage1-msys2 \
 	test-stage2 \
 	test-stage2-trace \
+	test-native-fixtures \
 	check-examples \
 	test-dist \
 	test-compiler-runtime-flags \
@@ -84,6 +85,7 @@ help:
 		'  test-stage1        Validate the Stage 1 Python compiler test suite.' \
 		'  test-stage2        Validate the Stage 2 compiler test suite; pass TESTS="name1 name2" to run selected cases.' \
 		'  test-stage2-trace  Validate Stage 2 ARC and memory tracing behavior; pass TESTS="name1 name2" to run selected cases.' \
+		'  test-native-fixtures  Compile the L0 sample through both stages (FULL=1 or FIXTURE=module for focused runs).' \
 		'  triple-test        Run the Stage 2 triple-bootstrap check on its own.' \
 		'  check-examples     Validate all `examples/*.l0` sources with the repo-local Stage 2 compiler; fail on warnings or errors.' \
 		'' \
@@ -272,8 +274,18 @@ test-docgen: | venv
 test-workflows: test-docgen test-compiler-runtime-flags test-dist test-dea-build test-dist-fallback test-release-tags
 	@printf 'All workflow tests passed!\n'
 
-test: test-stage1 test-stage2 check-examples test-workflows
+test-native-fixtures: install-dev-stage2 | venv
+	DEA_BUILD_DIR="$(DEA_BUILD_DIR)" "$(VENV_PYTHON)" ./compiler/stage2_l0/scripts/run_native_fixtures.py $(NATIVE_FIXTURE_ARGS)
 
+# Focus selectors apply only to the standalone command, never to an aggregate gate.
+ifeq ($(MAKECMDGOALS),test-native-fixtures)
+export FIXTURE
+test-native-fixtures: NATIVE_FIXTURE_ARGS = $(if $(filter 1,$(FULL)),--full) $(if $(FIXTURE),--fixture "$$FIXTURE")
+endif
+
+test: test-stage1 test-stage2 test-native-fixtures check-examples test-workflows
+
+test-extended: override NATIVE_FIXTURE_ARGS = --full
 test-extended: test test-stage2-trace
 
 refresh-goldens: venv

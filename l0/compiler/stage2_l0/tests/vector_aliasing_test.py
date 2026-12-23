@@ -31,6 +31,7 @@ from scripts.asan_test_support import (
     run_asan_command,
 )
 from test_runner_common import source_tree_l0c_command
+from vector_test_support import check_vector_program
 
 
 L0_ROOT = REPO_ROOT / "l0"
@@ -169,66 +170,6 @@ def left_overlap_source(module_name: str) -> str:
     """
 
 
-def run_source(
-    module_name: str,
-    source: str,
-    mode_flags: list[str],
-) -> subprocess.CompletedProcess[str]:
-    """Compile and run one temporary source through L0 Stage 1."""
-
-    with tempfile.TemporaryDirectory(prefix="l0_vector_aliasing.") as tmp:
-        project_root = Path(tmp)
-        (project_root / f"{module_name}.l0").write_text(
-            textwrap.dedent(source), encoding="utf-8"
-        )
-        return subprocess.run(
-            [
-                *source_tree_l0c_command(),
-                "--project-root",
-                str(project_root),
-                "--run",
-                *mode_flags,
-                module_name,
-            ],
-            cwd=L0_ROOT,
-            text=True,
-            encoding="utf-8",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-
-
-def require_success(module_name: str, source: str, mode_flags: list[str]) -> None:
-    """Require one vector fixture to run successfully."""
-
-    completed = run_source(module_name, source, mode_flags)
-    if completed.returncode != 0:
-        sys.stderr.write(completed.stdout)
-        sys.stderr.write(completed.stderr)
-        raise AssertionError(f"{module_name} exited with {completed.returncode}")
-
-
-def require_range_failure(module_name: str, source: str, mode_flags: list[str]) -> None:
-    """Require one vector fixture to reject a non-logical self-range."""
-
-    completed = run_source(module_name, source, mode_flags)
-    output = completed.stdout + completed.stderr
-    if completed.returncode == 0 or RANGE_FAILURE not in output:
-        sys.stderr.write(output)
-        raise AssertionError(f"{module_name} did not report {RANGE_FAILURE!r}")
-
-
-def require_overlap_failure(module_name: str, source: str, mode_flags: list[str]) -> None:
-    """Require rejection when an external-looking source crosses into backing."""
-
-    completed = run_source(module_name, source, mode_flags)
-    output = completed.stdout + completed.stderr
-    if completed.returncode == 0 or OVERLAP_FAILURE not in output:
-        sys.stderr.write(output)
-        raise AssertionError(f"{module_name} did not report {OVERLAP_FAILURE!r}")
-
-
 def find_asan_toolchain(work_dir: Path) -> AsanToolchain | None:
     """Return a bounded same-compiler ASan configuration when available."""
 
@@ -320,19 +261,21 @@ def main() -> int:
 
     for mode_name, mode_flags in (("checked", []), ("unchecked", ["--unchecked"])):
         module_name = f"vector_aliasing_{mode_name}"
-        require_success(module_name, valid_source(module_name), mode_flags)
+        check_vector_program(module_name, valid_source(module_name), mode_flags)
         for case_name, empty in (("logical_tail", False), ("empty_backing", True)):
             failure_name = f"vector_aliasing_{case_name}_{mode_name}"
-            require_range_failure(
+            check_vector_program(
                 failure_name,
                 invalid_source(failure_name, empty=empty),
                 mode_flags,
+                RANGE_FAILURE,
             )
         overlap_name = f"vector_aliasing_left_overlap_{mode_name}"
-        require_overlap_failure(
+        check_vector_program(
             overlap_name,
             left_overlap_source(overlap_name),
             mode_flags,
+            OVERLAP_FAILURE,
         )
         require_asan_success(mode_name, mode_flags)
     print("vector_aliasing_test: all tests passed")

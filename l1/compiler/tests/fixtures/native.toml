@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 gwz
+
+# Each section is a project root. A diagnostic code requires rejection with that error.
+# Support modules are checked independently as well as through the listed imports.
+
+[semantics]
+alias_cycle_main = "SIG-0020"
+amb_a = { expect = "accept", support = true }
+amb_b = { expect = "accept", support = true }
+amb_main = { expect = "accept", warnings = ["RES-0022"], imports = ["amb_a", "amb_b"] }
+dup_main = "RES-0010"
+duplicate_shape_main = "RES-0010"
+export_alias_collision_imported = { expect = "RES-0034", imports = ["export_list_dep", "export_implicit_dep"] }
+export_alias_collision_local = { expect = "RES-0034", imports = ["export_list_dep"] }
+export_alias_main = { expect = "accept", imports = ["export_list_dep"] }
+export_alias_unqualified_err = { expect = "TYP-0189", imports = ["export_list_dep"] }
+export_bad_manifest = "RES-0030"
+export_bad_selective_main = { expect = "RES-0032", imports = ["export_list_dep"] }
+export_duplicate_import_dep = { expect = "accept", support = true }
+export_duplicate_import_main = { expect = "accept", warnings = ["RES-0035"], imports = ["export_duplicate_import_dep", "export_duplicate_import_dep"] }
+export_duplicate_open_import_main = { expect = "accept", warnings = ["RES-0036"], imports = ["export_duplicate_import_dep", "export_list_dep", "export_duplicate_import_dep"] }
+export_implicit_dep = { expect = "accept", support = true }
+export_implicit_main = { expect = "accept", imports = ["export_implicit_dep"] }
+export_list_dep = { expect = "accept", support = true }
+export_selective_main = { expect = "accept", imports = ["export_list_dep"], compile = true, exit = 17 }
+export_star_dep = "accept"
+infer_fail_main = { expect = "SIG-0030", imports = ["shared_more"] }
+"mixed.facade" = { expect = "accept", imports = ["mixed.source_enum"], support = true }
+"mixed.source_enum" = { expect = "accept", support = true }
+mixed_fallback_enum_entry = { expect = "accept", imports = ["mixed.facade", "mixed.source_enum"], compile = true, exit = 0 }
+named_args_main = { expect = "accept", imports = ["std.assert"], exit = 0 }
+ok_main = { expect = "accept", imports = ["shared_types", "shared_more"], sample = true, compile = true, exit = 1 }
+opaque_aggregate_by_value_err = "RES-0038"
+opaque_aggregate_pointer_ok = "accept"
+opaque_aggregate_private_err = "RES-0037"
+opaque_by_value_err = "RES-0038"
+opaque_import_constructor_err = { expect = "RES-0038", imports = ["opaque_import_dep"] }
+opaque_import_dep = { expect = "accept", support = true }
+opaque_import_drop_err = { expect = "RES-0038", imports = ["opaque_import_dep"] }
+opaque_import_field_err = { expect = "RES-0038", imports = ["opaque_import_dep"] }
+opaque_import_new_enum_err = { expect = "RES-0038", imports = ["opaque_import_dep"] }
+opaque_non_type_err = "RES-0039"
+opaque_pointer_ok = "accept"
+opaque_private_sig_err = "RES-0037"
+prelude_shadow_helper = { expect = "accept", warnings = ["RES-0021"], support = true }
+prelude_shadow_main = { expect = "accept", warnings = ["RES-0021", "RES-0021"], imports = ["dea", "prelude_shadow_helper"] }
+shadow_warn_due = { expect = "accept", support = true }
+shadow_warn_main = { expect = "accept", warnings = ["RES-0021", "RES-0021"], imports = ["shadow_warn_uno", "shadow_warn_due"] }
+shadow_warn_uno = { expect = "accept", support = true }
+shared_more = { expect = "accept", support = true }
+shared_types = { expect = "accept", support = true }
+single_stmt_bodies_main = "accept"
+unsafe_signature_main = "accept"
+value_cycle_main = "SIG-0040"
+
+[typing]
+slice_lifetime_alias_err = "TYP-0818"
+slice_lifetime_array_subobject_err = "TYP-0818"
+slice_lifetime_branch_err = "TYP-0818"
+slice_lifetime_caller_cross_err = "TYP-0818"
+slice_lifetime_caller_param_array_err = "TYP-0818"
+slice_lifetime_caller_store_err = "TYP-0818"
+slice_lifetime_case_err = "TYP-0818"
+slice_lifetime_cleanup_continue_err = "TYP-0818"
+slice_lifetime_cleanup_err = "TYP-0818"
+slice_lifetime_cleanup_override_err = "TYP-0818"
+slice_lifetime_cleanup_return_err = "TYP-0818"
+slice_lifetime_cleanup_temporary_err = "TYP-0818"
+slice_lifetime_cleanup_try_err = "TYP-0818"
+slice_lifetime_descriptor_copy_err = "TYP-0818"
+slice_lifetime_descriptor_store_err = "TYP-0818"
+slice_lifetime_effectful_subobject_err = "TYP-0818"
+slice_lifetime_field_err = "TYP-0818"
+slice_lifetime_header_return_err = "TYP-0818"
+slice_lifetime_header_try_err = "TYP-0818"
+slice_lifetime_inner_err = "TYP-0818"
+slice_lifetime_iteration_err = "TYP-0818"
+slice_lifetime_loop_break_err = "TYP-0818"
+slice_lifetime_loop_err = "TYP-0818"
+slice_lifetime_match_err = "TYP-0818"
+slice_lifetime_nullable_arc_err = "TYP-0818"
+slice_lifetime_nullable_array_err = "TYP-0818"
+slice_lifetime_nullable_field_err = "TYP-0818"
+slice_lifetime_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0105", "TYP-0111"], sample = true, compile = true, exit = 0 }
+slice_lifetime_restore_err = "TYP-0818"
+slice_lifetime_shadow_err = "TYP-0818"
+slice_lifetime_temporary_err = "TYP-0818"
+slice_lifetime_temporary_update_err = "TYP-0818"
+slice_lifetime_try_array_err = "TYP-0818"
+slice_lifetime_with_body_err = "TYP-0818"
+slice_shape_alias_err = "TYP-0814"
+slice_shape_callback_err = "TYP-0810"
+slice_shape_nullable_err = "TYP-0814"
+slice_shape_pointer_err = "TYP-0814"
+typing_alias_struct_constructor_ok = "accept"
+typing_alias_value_err = "TYP-0151"
+typing_binding_identity_err = "TYP-0156"
+typing_binding_identity_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"] }
+typing_bitwise_err = "TYP-0170"
+typing_bitwise_ok = "accept"
+typing_branch_liveness_err = "TYP-0150"
+typing_branch_liveness_ok = { expect = "accept", warnings = ["TYP-0105", "TYP-0105", "TYP-0030", "TYP-0111"] }
+typing_call_err = "TYP-0183"
+typing_case_diag_err = "TYP-0106"
+typing_cast_err = "TYP-0230"
+typing_cast_int_to_byte_overflow = "TYP-0700"
+typing_cast_null_unwrap_err = "TYP-0701"
+typing_cast_ok = "accept"
+typing_cast_optional_int_err = "TYP-0230"
+typing_cast_optional_int_ok = "accept"
+typing_const_array_bound_decl_type_regression = "TYP-0816"
+typing_const_array_bounds_err = "TYP-0815"
+typing_const_assign_err = "TYP-0360"
+typing_const_bool_flow_err = "TYP-0150"
+typing_const_bool_flow_ok = "accept"
+typing_const_case_values_err = "TYP-0112"
+typing_const_casts_err = "TYP-0700"
+typing_const_casts_ok = "accept"
+typing_const_expr_err = "SIG-0200"
+typing_const_initializer_err = "SIG-0200"
+typing_const_ok = { expect = "accept", imports = ["typing_const_ok_dep"], compile = true }
+typing_const_ok_dep = { expect = "accept", support = true }
+typing_const_value_contexts_ok = { expect = "accept", warnings = ["TYP-0031"] }
+typing_contextual_array_literals_err = "TYP-0802"
+typing_contextual_array_literals_ok = "accept"
+typing_dea_import_shadow_helper = { expect = "accept", warnings = ["RES-0021"], support = true }
+typing_dea_import_shadow_main = { expect = "accept", warnings = ["RES-0021", "RES-0021"], imports = ["dea", "typing_dea_import_shadow_helper"] }
+typing_dea_intrinsic_ref_err = "TYP-0244"
+typing_dea_local_shadow = { expect = "accept", warnings = ["RES-0021", "RES-0021", "RES-0021"] }
+typing_drop_err = "TYP-0060"
+typing_drop_flow_err = "TYP-0062"
+typing_equality_unsupported = "TYP-0173"
+typing_err = "TYP-0170"
+typing_field_diag_err = "TYP-0220"
+typing_fixed_array_err = "TYP-0817"
+typing_float_err = "TYP-0315"
+typing_float_ok = "accept"
+typing_for_loop_scope = { expect = "accept", warnings = ["TYP-0021"] }
+typing_func_ptr_err = "TYP-0310"
+typing_func_ptr_ok = "accept"
+typing_index_diag_err = "TYP-0214"
+typing_index_ok = "accept"
+typing_is_alias_canonical_err = { expect = "TYP-0247", imports = ["typing_is_intrinsic_qualified_dep"] }
+typing_is_alias_qualified_ok = { expect = "accept", imports = ["typing_is_intrinsic_qualified_dep"] }
+typing_is_intrinsic_err = "TYP-0245"
+typing_is_intrinsic_ok = "accept"
+typing_is_intrinsic_qualified_dep = { expect = "accept", support = true }
+typing_is_intrinsic_qualified_ok = { expect = "accept", imports = ["typing_is_intrinsic_qualified_dep"] }
+typing_is_private_qualified_err = { expect = "TYP-0247", imports = ["typing_is_intrinsic_qualified_dep"] }
+typing_is_selective_canonical_err = { expect = "TYP-0247", imports = ["typing_is_intrinsic_qualified_dep"] }
+typing_large_int_err = "TYP-0315"
+typing_large_int_literal_overflow = "TYP-0700"
+typing_large_int_ok = { expect = "accept", sample = true, compile = true }
+typing_let_diag_err = "TYP-0050"
+typing_let_diag_tail_err = "SIG-0019"
+typing_loop_cond_err = "TYP-0080"
+typing_loop_control_err = "TYP-0110"
+typing_loop_liveness_err = "TYP-0150"
+typing_loop_liveness_ok = "accept"
+typing_match_diag_err = "TYP-0100"
+typing_match_duplicate_err = "PAR-0176"
+typing_match_flow_err = "TYP-0104"
+typing_match_qualified_pattern_err = "TYP-0102"
+typing_match_validation_dep = { expect = "accept", support = true }
+typing_match_validation_err = { expect = "TYP-0158", imports = ["typing_match_validation_dep", "typing_match_validation_other"] }
+typing_match_validation_other = { expect = "accept", support = true }
+typing_match_warn_ok = { expect = "accept", warnings = ["TYP-0105"] }
+typing_named_args_err = "TYP-0764"
+typing_named_args_ok = "accept"
+typing_new_err = "TYP-0283"
+typing_new_ok = "accept"
+typing_nullable_assignment = "TYP-0310"
+typing_nullable_identity_err = "TYP-0172"
+typing_nullable_identity_ok = "accept"
+typing_ok = "accept"
+typing_optional_int_context_err = "TYP-0315"
+typing_pointer_identity_err = "TYP-0172"
+typing_pointer_identity_ok = "accept"
+typing_prefixed_int_literals = "accept"
+typing_return_invalid_expr = "TYP-0159"
+typing_return_void_in_non_void = "TYP-0315"
+typing_sizeof_alias_canonical_err = { expect = "TYP-0301", imports = ["typing_sizeof_qualified_provider"] }
+typing_sizeof_private_qualified_err = { expect = "TYP-0159", imports = ["typing_sizeof_qualified_provider"] }
+typing_sizeof_qualified_provider = { expect = "accept", support = true }
+typing_sizeof_selective_canonical_err = { expect = "TYP-0301", imports = ["typing_sizeof_qualified_provider"] }
+typing_slice_err = "TYP-0808"
+typing_slice_escape_err = "TYP-0810"
+typing_slice_ok = "accept"
+typing_small_int_err = "TYP-0315"
+typing_small_int_literal_overflow = "TYP-0700"
+typing_small_int_ok = "accept"
+typing_string_concat_err = "TYP-0170"
+typing_string_concat_ok = "accept"
+typing_string_equality_ok = "accept"
+typing_string_relational_err = "TYP-0170"
+typing_string_relational_ok = "accept"
+typing_toplet_diagnostic_recovery_err = "TYP-0816"
+typing_toplet_initializer_err = "TYP-0050"
+typing_try_bad_return = "TYP-0251"
+typing_try_non_nullable = "TYP-0250"
+typing_try_ok = "accept"
+typing_unreachable_warn_ok = { expect = "accept", warnings = ["TYP-0031", "TYP-0030", "TYP-0030"] }
+typing_unsafe_func_ptr_err = "TYP-0780"
+typing_unsafe_func_ptr_ok = "accept"
+typing_variadic_err = "TYP-0740"
+typing_variadic_extern_err = "SIG-0220"
+typing_variadic_identity_err = "TYP-0310"
+typing_variadic_ok = "accept"
+typing_with_cleanup_guard_err = "TYP-0156"
+typing_with_cleanup_guard_ok = "accept"
+typing_with_return_flow_ok = "accept"
+typing_with_return_flow_override = { expect = "accept", warnings = ["TYP-0030", "TYP-0030"] }

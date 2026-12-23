@@ -123,6 +123,7 @@ help:
 		'  test-extended      Run normal suites without CI-only cases, examples, tooling, and productization fixtures.' \
 		'  test-docker        Run the broad local-normal gate under the repo-owned Linux container (POSIX reference path).' \
 		'  test-compiler      Run the complete normal compiler suite; TESTS selects focused cases.' \
+		'  test-native-fixtures  Compile the L1 sample (FULL=1 or FIXTURE=module for focused runs).' \
 		'  docs               Generate canonical compiler references.' \
 		'  docs-pdf           Generate references with complete indexed PDFs.' \
 		'  docs-artifacts     Build strict offline HTML/PDF bundles (DEA_DIST_VERSION defaults to dev).' \
@@ -463,13 +464,24 @@ test-productization-build: build
 check-examples: build
 	"$(PYTHON)" ../scripts/check_examples.py --compiler "$(L1_BUILD_DIR)/bin/l1c" --examples-dir examples --extension .l1 --label "L1"
 
-test: test-docgen test-compiler-smoke check-examples test-docker-wine-runner test-tooling test-productization
+.PHONY: test-native-fixtures
+test-native-fixtures: venv build runtime
+	L1_BUILD_DIR="$(L1_BUILD_DIR)" "$(VENV_PYTHON)" ./compiler/scripts/run_native_fixtures.py $(NATIVE_FIXTURE_ARGS)
 
-test-extended: test-docgen test-compiler check-examples test-docker-wine-runner test-tooling test-productization
+# Focus selectors apply only to the standalone command, never to an aggregate gate.
+ifeq ($(MAKECMDGOALS),test-native-fixtures)
+export FIXTURE
+test-native-fixtures: NATIVE_FIXTURE_ARGS = $(if $(filter 1,$(FULL)),--full) $(if $(FIXTURE),--fixture "$$FIXTURE")
+endif
+
+test: test-docgen test-compiler-smoke test-native-fixtures check-examples test-docker-wine-runner test-tooling test-productization
+
+test-extended: test-docgen test-compiler test-native-fixtures check-examples test-docker-wine-runner test-tooling test-productization
 
 # Hosted CI adds CI-only normal cases, environment/bootstrap integration,
 # dedicated traces and independently selected child fixtures. Artifact acceptance is separate.
 test-ci: L1_NORMAL_TEST_RUNNER_ARGS = --include-ci-only
+test-ci: override NATIVE_FIXTURE_ARGS = --full
 test-ci: test-extended test-env test-compiler-trace
 	@printf '%s\n' 'L1 child trace fixtures:'
 	L1_BUILD_DIR="$(L1_BUILD_DIR)" "$(VENV_PYTHON)" compiler/scripts/run_trace_tests.py --children

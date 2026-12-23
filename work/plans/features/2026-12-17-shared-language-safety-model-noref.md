@@ -37,7 +37,7 @@
   - [docs/decisions/0031-expression-evaluation-order.md][order]
   - [docs/decisions/0032-string-vector-ownership.md][vectors]
   - [l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe]
-  - [work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]
+  - [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]
 
 ## Summary
 
@@ -59,27 +59,28 @@ statement of the expected behavior.
 ## Guarantee inventory
 
 This inventory covers current L0 Stage 1, L0 Stage 2 and canonical L1 behavior. It is ready to inform the specification
-and [work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]. The table summarizes the
-evidence. The sections below identify the source, compiler, assertion and limit for each rule.
+and [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]. The table
+summarizes the evidence. The sections below identify the source, compiler, assertion and limit for each rule.
 
-| Area                          | Evidence already available                     | Main remaining check                              |
+| Area                          | Existing suites                                | Added native coverage                             |
 | ----------------------------- | ---------------------------------------------- | ------------------------------------------------- |
 | Arithmetic                    | Negation and L1 shifts in all modes            | Direct division, remainder and narrowing failures |
 | Initialization and optionals  | Invalid defaults, widening and nested absence  | Dynamic empty unwraps                             |
-| Evaluation and cleanup        | Counters, early exits and LIFO cleanup         | Trace the same failed calls in Stage 2 and L1     |
+| Evaluation and cleanup        | Counters, early exits and LIFO cleanup         | Failed calls traced in Stage 2 and L1             |
 | Ownership                     | ARC traces, container cleanup and liveness     | Child pointers and native Stage 2 vector cases    |
 | Pointer access                | Tracked access failures and bounded quarantine | Stage 2 native checks beyond double drop          |
 | L1 arrays and slices          | Escape diagnostics and valid aliasing          | Exact bounds failure and evaluation count         |
 | Unsafe and foreign operations | Unsafe signatures and registration lifetime    | Invalid unregister and foreign reallocation       |
-| Failure behavior              | Diagnostic codes and selected named panics     | Distinguish runtime failures from unrelated exits |
+| Failure behavior              | Diagnostic codes and selected named panics     | Named panics and abort status                     |
 
 ### Reading the evidence
 
 Static rules apply before native compilation. Pointer mode does not change arithmetic, optional, ARC or structured
 control-flow rules. Execution evidence refers to default checked programs unless other modes are named. Traces exercise
 checked programs. A generated-C check inspects text. An object check invokes the host compiler. An exit-only check can
-miss a failure for the wrong reason. A gap means no direct assertion was identified for that outcome. Only the focused
-selection at the end was rerun for this inventory.
+miss a failure for the wrong reason. The native fixture runner adds independent object and execution checks. Its
+`runtime_checks` program and `failures.toml` live in each compiler test tree under `fixtures/native/`. Run
+`make test-native-fixtures FIXTURE=runtime_checks` from the owning level to reproduce the runtime observations.
 
 Resolve test names relative to the column's directory. Short names in the inventory refer to these suites.
 
@@ -115,19 +116,19 @@ failures from library precondition failures.
   - **L0 Stage 1** `backend/test_codegen_overflow_and_control_flow.py` checks addition failure.
     `backend/test_codegen_advanced.py` checks emitted multiplication.
   - **L0 Stage 2** `backend_test.l0` checks emitted addition. `mul_runtime_test.l0` checks failing exits.
-  - **L1** `mul_runtime_overflow_test.py` requires the multiplication failure message. Broader binary boundaries remain
-    partial.
+  - **L1** `mul_runtime_overflow_test.py` requires the multiplication failure message. All three targets also run
+    `runtime_checks` with independent addition, subtraction and multiplication failures in each mode.
 
-- **Integer `/` and `%` reject zero divisors and signed minimum with divisor -1.** None of the three suites directly
-  checks the runtime failure for these operators.
+- **Integer `/` and `%` reject zero divisors and signed minimum with divisor -1.** All three targets check these four
+  named runtime failures with nonconstant operands and adjacent valid controls.
 
-  - **L0 Stage 1** `backend/test_codegen_basic.py` checks helper calls when C is available.
+  - **L0 Stage 1** `backend/test_codegen_basic.py` requires generated C and checks helper calls.
     `backend/test_math_runtime.py` checks library preconditions.
   - **L0 Stage 2** `math_test.l0` checks library calls.
   - **L1** `math_runtime_compile_test.l0` checks library calls.
 
-- **Reject out-of-range constant integer casts.** Narrowing a dynamic integer must fail on overflow. A direct runtime
-  failure test is missing on all three targets.
+- **Reject out-of-range constant integer casts.** Narrowing a dynamic integer must fail on overflow. All targets narrow
+  -1 and 256 to `byte` and check both valid endpoints in all modes.
 
   - **L0 Stage 1** `integration/test_byte_type.py` checks `TYP-0700` and the emitted narrowing helper.
   - **L0 Stage 2** The Types suite checks two `TYP-0700` casts.
@@ -142,7 +143,8 @@ failures from library precondition failures.
 
 - **L1 floating arithmetic is non-trapping on supported targets.** Preserve signed zero, infinities and NaNs. Reject
   incompatible host options. `integer_boundary_runtime_test.py` checks signed zero. `l1c_lib_test.l0` runs
-  `real_classify_main`, rejects `-fno-signed-zeros` and builds `float_zero_div_main` without executing it.
+  `real_classify_main`, rejects `-fno-signed-zeros` and builds `float_zero_div_main`. The native runner executes `float`
+  and `double` division by zero and checks infinity and NaN in every mode.
 
 - **Converting an L1 `float` or `double` to `int` requires an explicit cast.** The Types suite accepts
   `typing_float_ok`. In `l1c_lib_test.l0`, the generated C check for `float_ops_main` covers an in-range conversion from
@@ -175,7 +177,7 @@ Sources are [docs/decisions/0030-valid-default-initialization.md][defaults],
     conversions. The Driver suite runs `contextual_null_main`.
 
 - **An implicit assignment cannot discard optionality.** Reject a provably null pointer unwrap. An explicit `as` unwrap
-  of a dynamically absent pointer or value must panic. Direct failure checks are missing on all three targets.
+  of a dynamically absent pointer or value must panic. The native runner checks the type-specific panic in all modes.
 
   - **L0 Stage 1** `type_checker/test_expr_typechecker_casts_and_nullability.py` checks `TYP-0310` and `TYP-0701`.
   - **L0 Stage 2** The Types suite checks both codes. ARC checks successful unwrap.
@@ -198,7 +200,7 @@ Sources are [docs/decisions/0030-valid-default-initialization.md][defaults],
 
 The shared order probes expect `12` from two counter arguments, `-1` from subtraction, no increment from skipped
 operands and one cleanup on failed acquisition. The L1 reversed named call expects `21`. The two Driver suites check
-values and control flow. They do not measure outstanding references in those particular programs.
+values and control flow. The ARC suites also verify balanced traces for these same programs.
 
 ### Cleanup and ownership
 
@@ -248,15 +250,15 @@ the rules in [l0/docs/reference/ownership.md][l0-owners] and [l1/docs/reference/
 - **Vector indexing respects logical length.** `vec_push_bytes` must preserve the appended bytes when growth moves an
   aliased source.
 
-  - **L0 Stage 1** `vector_logical_bounds_test.py` and `vector_aliasing_test.py` in the Stage 2 tree use the Stage 1
-    launcher.
-  - **L0 Stage 2** Neither vector test exercises the Stage 2 compiler.
+  - **L0 Stage 1 and Stage 2** `vector_logical_bounds_test.py` and `vector_aliasing_test.py` run each vector program
+    through both compilers. The separate sanitizer control uses Stage 1.
   - **L1** `vector_logical_bounds_test.py` checks non-element access. `vector_aliasing_test.py` covers checked and
     unchecked growth.
 
-Copying a raw pointer creates no additional owner. The field tests do not independently prove a child remains usable
-after parent release. Raw byte moves, manual ARC calls and borrowed map values still require the library obligations in
-the ownership references. The vector tests do not establish those properties for other containers.
+Copying a raw pointer creates no additional owner. The traced native control reads an independently owned child after
+dropping its parent and checks both releases. A separate map control forces a rehash, reads a moved string key and uses
+the caller-owned value after map destruction. These checks cover selected ownership contracts. Raw moves and manual ARC
+operations still require the obligations in the ownership references.
 
 ### Pointer access, release and foreign storage
 
@@ -271,38 +273,38 @@ extent and external synchronization. Tracking an address cannot prove type ident
 
 - **Basic checks** (`--check-basic`). Keep exact-base tracking, null and alignment checks and checked release. A lookup
   miss lacks the full interior range and ownership proof. The Stage 1 and L1 pointer suites check base use after free,
-  double drop, read-only string bases and derived drop. Stage 2 `c_emitter_test.l0` checks the mode define. Native Stage
-  2 access checks in basic mode remain a gap.
+  double drop, read-only string bases and derived drop. Stage 2 `c_emitter_test.l0` checks the mode define. Native The
+  native runner checks stale bases, both string storage classes and release families on all three targets.
 
 - **Unchecked** (`--unchecked`). Disable pointer tracking. The caller must establish validity before access.
   Registration arguments still require a valid extent. The Stage 1 and L1 pointer suites check invalid foreign extent
-  and valid byte-span operations. Stage 2 negation exercises the flag, with no corresponding pointer probe identified.
+  and valid byte-span operations. Stage 2 runs valid base, interior and foreign borrows in this mode.
 
 - **Reject a misaligned, out-of-range or unregistered access before touching storage in full mode.**
 
   - **L0 Stage 1** The pointer suite checks misalignment, derived range and unregistered access.
-  - **L0 Stage 2** `backend_test.l0` and `c_emitter_test.l0` inspect emitted checks. Native failures remain untested.
+  - **L0 Stage 2** `backend_test.l0` and `c_emitter_test.l0` inspect emitted checks. The native runner also checks
+    alignment, extent and expired registrations.
   - **L1** The pointer suite checks negative and past-end indices, misalignment and unregistered reads.
 
 - **For non-null releases, `drop` requires the base of a live, sufficiently large `new` allocation.** Only raw
   allocations permit `rt_free` or `rt_realloc`. Checked builds validate before field cleanup.
 
   - **L0 Stage 1** The pointer suite checks wrong-family releases in both directions, derived drop and undersized drop.
-  - **L0 Stage 2** ARC checks double drop before repeated cleanup. `backend_test.l0` checks sized drop emission. Neither
-    checks a release with the wrong allocator.
+  - **L0 Stage 2** ARC checks double drop before repeated cleanup. `backend_test.l0` checks sized drop emission. The
+    native runner rejects both wrong-family releases in checked and basic modes.
   - **L1** The pointer suite checks both families and undersized drop. ARC verifies double drop ordering.
 
 - **Exposed static and heap string bytes are read-only.** Keep the string alive for every use.
 
   - **L0 Stage 1** The pointer suite checks reads, rejected writes and rejected drop.
-  - **L0 Stage 2** No direct native test identified for write protection.
-  - **L1** The pointer suite rejects both writes in basic mode. Add the same assertions in full mode.
+  - **L0 Stage 2 and L1** The native runner rejects both writes in full and basic modes.
 
 - **Full checks reject stale aliases while the allocation record is quarantined.** Detection after address reuse is
   outside the guarantee.
 
   - **L0 Stage 1** The pointer suite checks callee-side drop, cached source location, raw release and derived access.
-  - **L0 Stage 2** ARC checks stale double drop. Gap for stale reads.
+  - **L0 Stage 2** ARC checks stale double drop. The native runner also checks a stale base read before reuse.
   - **L1** The pointer suite checks stale slice backing and basic exact-base access.
 
 - **Register foreign extent and permissions, then unregister before external release.** Registration never transfers
@@ -311,7 +313,8 @@ extent and external synchronization. Tracking an address cannot prove type ident
 
   - **L0 Stage 1** The pointer suite checks duplicate and conflicting registrations, read-only writes, post-unregister
     reads and forbidden free/drop.
-  - **L0 Stage 2** No generated foreign registration or lifetime probes identified.
+  - **L0 Stage 2** The native runner checks identical and conflicting registrations, invalid unregistration, forbidden
+    reallocation and full-mode access after unregistration on all three targets.
   - **L1** The pointer suite checks the same categories plus a basic-mode writable registration.
 
 Both L0 stages share one header runtime. Stage 1 `backend/test_runtime_alloc_tracker.py` and
@@ -339,12 +342,14 @@ to L0.
 
 - **Require positive constant `int` array bounds.** Copy arrays by value, retaining nested ARC elements on copy and
   releasing overwritten elements. The Types suite checks `TYP-0815` through `TYP-0817`. ARC checks nested copies, slot
-  replacement and loop exits. Check reverse destruction order independently of net trace balance.
+  replacement and loop exits. The ARC suite matches terminal frees against the reverse allocation order of three array
+  elements.
 
 - **Index an array or slice only within its length.** Validate start and count before pointer arithmetic. A zero-length
   slice at the end is valid. `l1c_lib_test.l0` runs `slice_main` and checks nonzero exits for `fixed_array_oob_main` and
-  `slice_oob_main`. `backend_test.l0` checks emitted bounds guards. Require the bounds diagnostic for negative and
-  past-end indices and invalid ranges in all modes. Check single evaluation of effectful base and index.
+  `slice_oob_main`. `backend_test.l0` checks emitted bounds guards. The native runner checks the exact bounds panic for
+  negative and past-end indices and invalid ranges in all modes. A counter verifies the base and index execute once in
+  written order.
 
 - **Borrowed slices must not outlive their backing storage.** Copies share the backing. Wrappers cannot hide an escape.
   `slice_lifetimes_test.l0` checks 33 `TYP-0818` cases across aliases, stores, joins, loops and cleanup, plus rejected
@@ -392,27 +397,6 @@ failures and build profiles.
   `compiler_runtime_build_env_test.py`. Those settings do not select generated program modes. L1 requires runtime inputs
   matching the generated C. Treat option parsing and build-environment tests separately from runtime probes.
 
-### Gaps for the validation plan
-
-Use [work/plans/tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation] for the following work.
-These are coverage findings. They do not establish compiler defects.
-
-1. **All targets.** Exercise direct integer operators with runtime inputs, including zero divisors, signed minimum
-   divided or reduced by -1, binary overflow and out-of-range narrowing. Exercise absent value and pointer unwraps.
-   Require the specific failure message and adjacent valid controls in all three modes. The Stage 1
-   `test_codegen_arithmetic_expressions` case in `backend/test_codegen_basic.py` returns early if no C is produced.
-   Require successful generation independently.
-2. **L0 Stage 2.** Run native pointer and foreign-memory probes through the Stage 2 launcher. Start with base and
-   interior checks, wrong release families, string writes and unregistering a borrow. Port the vector bounds and
-   aliasing cases with the same compiler selection. For Stage 1 and L1 add invalid unregistration and forbidden foreign
-   reallocation checks. For L1 add full-mode string-byte write failures.
-3. **Ownership.** Trace the exact failed evaluation-order programs under Stage 2 and L1. Across targets, check that an
-   independently owned child survives dropping its parent and gets released once. Separate raw storage moves and
-   borrowed container values from ordinary ARC copy tests.
-4. **L1.** Strengthen the index and range failure checks above, verify reverse array destruction and execute floating
-   division by zero with explicit infinity and NaN checks. Keep raw-pointer violations out of modes that cannot diagnose
-   them.
-
 ### Focused verification
 
 On 2026-12-17, macOS x86_64 with `/usr/bin/clang` (Apple Clang 17.0.0), the following existing tests passed. Use the
@@ -428,8 +412,9 @@ its level directory. Native checks used the existing development compilers.
 - L1 passed `python compiler/tests/nullable_numeric_widening_test.py` and
   `python compiler/tests/runtime_pointer_validation_test.py`.
 
-The remaining evidence comes from inspection of existing assertions and fixtures. The full fixture compilation sweep and
-cross-platform validation remain part of the companion plan.
+The companion [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation] records
+the native compilation sweep, runtime probes and available platform evidence. The specification work retains
+responsibility for unresolved language questions, including out-of-range floating conversions.
 
 ## Specification and guide
 
@@ -474,7 +459,7 @@ cross-platform validation remain part of the companion plan.
 [order]: ../../../docs/decisions/0031-expression-evaluation-order.md
 [shifts]: ../../../docs/decisions/0028-integer-shift-boundaries.md
 [unsafe]: ../../../l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md
-[validation]: ../tools/2026-12-17-shared-end-to-end-compiler-validation-noref.md
+[validation]: ../tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md
 [vectors]: ../../../docs/decisions/0032-string-vector-ownership.md
 [widening]: ../../../docs/specs/language/nullable-numeric-widening.md
 [with]: ../../../l0/docs/decisions/0010-with-statement-cleanup.md

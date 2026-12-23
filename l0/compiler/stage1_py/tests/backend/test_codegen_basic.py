@@ -282,8 +282,7 @@ def test_codegen_arithmetic_expressions(codegen_single):
         """,
     )
 
-    if c_code is None:
-        return
+    assert c_code, "arithmetic expressions must generate C"
 
     # UB-free integer operations
     assert "_rt_iadd(a, b)" in c_code
