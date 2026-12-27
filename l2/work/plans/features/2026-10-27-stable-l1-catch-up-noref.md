@@ -3,6 +3,7 @@
 ## Catch L2 up with the stable L1 baseline
 
 - Date: 2026-11-27
+- Last edited: 2026-12-27
 - Status: Draft
 - Title: Catch L2 up with stable L1 compiler and standard-library work before sustained L2 development
 - Kind: Feature
@@ -22,39 +23,65 @@
 - Related:
   - [l2/docs/decisions/0001-independent-canonical-compiler.md][independent-compiler]
   - [l2/docs/roadmap.md][roadmap]
+  - [work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery]
+  - [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][recovery]
 
 ## Summary and activation gate
 
-Perform one bounded source and behavior catch-up from the accepted stable L1 baseline into L2 before sustained L2
-feature development begins. This is deferred work: start only after the project maintainer declares L1 stable, selects
-its named release or dated baseline, and explicitly starts the L2 development phase. Its current readiness is
-`not-ready`; low priority reflects that future activation gate.
+Reconcile L2 with one stable L1 baseline before sustained L2 feature development begins. Preserve L2's independent
+lineage, explicit bootstrap contract and Git history. Readiness is `not-ready` and priority is Low because work starts
+only after the project maintainer declares L1 stable, selects a named release or dated baseline, and explicitly starts
+L2 development.
 
-The virtual rebase means reviewing and porting the accumulated compiler, runtime, stdlib, support, and regression
-changes into L2-owned sources while retaining L2's independent lineage and bootstrap contract. Preserve Git history.
+Until activation, record known incompatibilities here. L0 and L1 plans can close without rebuilding L2. At activation,
+recheck the inventory against the selected toolchain and include any additional changes needed to build and test L2.
 
-Resolve the L2 clock-width bootstrap mismatch during catch-up: confirm the selected L1 toolchain's
-`std.time.WallTime.sec` type, preserve its full width through the workspace and transaction identity helpers, and test a
-workspace collision at 2147483648 seconds. Then follow
-[l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][widening] for L2 implementation and validation of
-ADR-0029 with L2-owned target programs. Record widening as a deferred delta in the catch-up inventory until that plan is
-completed.
+## Phase 1. Restore compiler construction with stable L1
 
-Schedule the L2 wildcard fallback port after this catch-up. The accepted rule, remaining diagnostic retirement and
-level-owned verification matrix are in
-[work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md](../../../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md).
+Select the installed stable L1 compiler explicitly with `L2_BOOTSTRAP_L1C`. From `l2/`, check the compiler sources with
+`"$L2_BOOTSTRAP_L1C" --check --project-root compiler/src l2c`. Keep the existing opt-in development mode available.
 
-## Approach
+The development L1 compiler reported nine errors on 2026-12-27, before the proposed pointer rules.
+
+- **Clock width.** Three assignments of `std.time.WallTime.sec` (`long`) to inferred `int` locals fail with `TYP-0311`
+  in `compiler_filesystem.l1`, `compile_driver/transaction.l1` and `link_driver/transaction.l1` under
+  `l2/compiler/src/`. Preserve the full width through workspace and transaction identity construction. Test a workspace
+  collision at 2147483648 seconds.
+- **String vectors.** Four `TYP-0312` errors in `l2/compiler/src/expr_types/lookup.l1` concern `vec_size` on
+  `StringVector*`. Use `sv_size` for names and labels. In `l2/compiler/src/link_driver/model.l1`, replace generic slot
+  access and direct length mutation (`TYP-0312`, `TYP-0221`) with `sv_remove_last`. Check named argument ordering and
+  verify the removed string is released exactly once.
+
+If the selected baseline includes the shared pointer changes, migrate `.l1` compiler sources and implementation tests.
+Require explicit recovery from `void*` and audit existing casts, including `ptr_vec_get` and `vec_get` results. Use
+narrow `unsafe` blocks for recovery, raw-pointer indexing and unsafe calls where the implementation establishes the
+preconditions. Preserve caller obligations on `unsafe func` signatures.
+
+Finish this phase when `make build` succeeds and the `.l1` implementation tests pass with the selected bootstrap. Keep
+the rules that `l2c` applies to `.l2` programs unchanged during this phase.
+
+## Phase 2. Reconcile delivered L1 changes
 
 1. Inventory the stable L1 delta against L2, including compiler fixes/features, profiles and dependency discovery,
    stdlib additions, runtime support, and affected tooling/docs. Record each item as adopted, already present, or
-   deliberately deferred with a reason; exclude unimplemented L1 drafts.
+   deliberately deferred with a reason. Exclude unimplemented L1 drafts.
 2. Port the selected behavior with `.l1` compiler implementation/tests, `.l2` target programs/stdlib, `.l2m` interfaces,
    L2 configuration and driver names, and physically L2-owned support. Preserve the explicit installed L1 construction
    dependency and existing opt-in development mode. Resolve target inputs entirely within L2.
 3. Port meaningful regressions, adapt bootstrap/target-language fixtures, and refresh the L2 reference and roadmap.
    Account for native ABI/cache invalidation where the adopted baseline requires it. Complete this catch-up before the
    deferred string-slice and IFF plans are activated.
+
+## Language work after catch-up
+
+Record the following items as deferred in the inventory. Keep ported `.l2` library code compatible with the current
+target language until the corresponding feature lands. None of these ports gates catch-up closure.
+
+- [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][recovery] owns explicit recovery and unsafe
+  contexts in `.l2` programs, including the L2 standard library, examples and fixtures.
+- [l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][widening] owns L2 adoption of ADR-0029.
+- [work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md][wildcards] records the accepted rule,
+  diagnostic retirement and L2 verification matrix for the deferred wildcard fallback port.
 
 ## Diagnostic-code planning
 
@@ -89,5 +116,8 @@ or IFF implementation, self-hosting, release productization, tags, remote writes
 
 [diagnostics]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [independent-compiler]: ../../../docs/decisions/0001-independent-canonical-compiler.md
+[recovery]: 2026-12-27-explicit-raw-pointer-recovery-noref.md
 [roadmap]: ../../../docs/roadmap.md
+[shared-recovery]: ../../../../work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [widening]: 2026-12-22-nullable-numeric-widening-noref.md
+[wildcards]: ../../../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md

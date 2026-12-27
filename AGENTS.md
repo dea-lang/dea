@@ -67,6 +67,18 @@ directory first.
 - Recover unavailable event comparison bases before routing rewritten pushes. Use the pull-request merge base for PR
   changes. If comparison evidence cannot be recovered, report the reason and retain conservative validation.
 
+### L2 Before Stable L1 Catch-Up
+
+Defer L2 implementation and validation until the project maintainer declares L1 stable, selects a named release or dated
+baseline, and explicitly starts L2 development. During this period, keep L2 out of the implementation targets for L0 and
+L1 plans. Changes may break compatibility with the current L2 compiler sources. Record known issues in
+[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md](l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md).
+L0 and L1 plans can close independently of L2 builds, migrations and test results.
+
+Begin catch-up by migrating the L2 compiler's `.l1` sources and implementation tests to the selected L1 toolchain. Track
+deferred changes to the `.l2` language in L2-owned plans that follow catch-up. This sequencing leaves CI routing and the
+contents of root aggregate targets unchanged.
+
 ## Shared Environment
 
 - The monorepo is a single `uv` workspace rooted at the repository root, with `l0/`, `l1/`, and `l2/` as workspace

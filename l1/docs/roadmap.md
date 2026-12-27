@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-22
+Version: 2026-12-27
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -541,14 +541,22 @@ and roadmap changes.
 
 ## Deferred L2 work
 
+L0 and L1 development can proceed even when a change breaks the current L2 build. Record known incompatibilities in
+[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up]. Defer L2 implementation and validation
+until the project maintainer declares L1 stable, selects a named release or dated baseline and explicitly starts L2
+development. L0 and L1 plans can close without L2 migration or test results.
+
+For example, [work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery] covers both
+L0 stages and the canonical L1 compiler. Catch-up will migrate the L2 compiler's `.l1` sources and implementation tests.
+The L2 language change follows catch-up under
+[l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][l2-recovery].
+
 The [l2/docs/roadmap.md][l2-roadmap] owns streams/buffering, file watching, networking, JSON, and concurrency. Owned
 slices and escaping buffer views, closures, generics, broader first-class C interoperability, and direct formatting
 through generic writers are also deferred. No owned-slice syntax or mutation policy is selected here.
 
 Optional [l2/work/plans/features/2026-06-21-cheap-string-slices-noref.md][cheap-string-slices] and
 [l2/work/plans/features/2026-08-30-iff-scope-and-format-selection-noref.md][iff-scope] remain L2 drafts.
-[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up] follows selection of a stable L1 baseline
-and explicit activation of sustained L2 work; it includes accumulated compiler fixes and their regressions.
 
 ## Backlog
 
@@ -683,6 +691,7 @@ update to be promoted to an initiative or plan:
 [l0-type-names]: ../../l0/work/plans/bug-fixes/closed/2026-11-21-qualified-c-type-name-mangling-noref.md
 [l1m-authoritative-linking]: ../work/plans/features/closed/2026-08-20-l1m-authoritative-standalone-linking-noref.md
 [l2-catch-up]: ../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
+[l2-recovery]: ../../l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md
 [l2-roadmap]: ../../l2/docs/roadmap.md
 [legacy-clang-preparation]: ../work/plans/bug-fixes/closed/2026-09-27-legacy-clang-preparation-compatibility-noref.md
 [let-initializers]: ../work/plans/features/closed/2026-04-17-l1-let-non-constant-initializers-noref.md
@@ -730,6 +739,7 @@ update to be promoted to an initiative or plan:
 [scalar-const-flow]: ../work/plans/features/closed/2026-06-24-stage1-scalar-const-expression-flow-noref.md
 [separate-compilation]: ../work/initiatives/closed/0001-separate-compilation-and-linking.md
 [shared-fallbacks]: ../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md
+[shared-recovery]: ../../work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [single-statements]: ../work/plans/features/closed/2026-04-23-single-statement-loop-and-match-bodies-noref.md
 [slice-safety]: ../work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md
 [small-int]: ../work/plans/features/closed/2026-04-04-l1-small-int-builtins-on-dea-abi-noref.md

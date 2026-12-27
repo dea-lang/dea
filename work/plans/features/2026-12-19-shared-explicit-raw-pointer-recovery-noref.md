@@ -3,6 +3,7 @@
 ## Make raw-pointer recovery explicit and define L1 unsafe contexts
 
 - Date: 2026-12-19
+- Last edited: 2026-12-27
 - Status: Draft
 - Title: Require explicit raw-pointer recovery and enforce L1 unsafe contexts
 - Kind: Feature
@@ -13,33 +14,30 @@
   - L0 Stage 1
   - L0 Stage 2
   - L1 canonical compiler
-  - L2 compiler implementation sources written in L1
 - Origin: Establish the shared conversion rule in L0 Stage 1, then apply it to L0 Stage 2 and L1.
-- Porting rule: Match pointer-conversion behavior across L0 and L1. Add unsafe-context enforcement only to L1. Update L2
-  implementation sources for the new L1 rules without changing L2 language semantics.
+- Porting rule: Match pointer-conversion behavior across L0 and L1. Add unsafe-context enforcement only to L1.
 - Target status:
   - L0 Stage 1: Pending
   - L0 Stage 2: Pending
   - L1 canonical compiler: Pending
-  - L2 compiler implementation sources: Pending
 - Modules:
   - `l0/compiler/stage1_py/l0_check_compat.py`, `l0/compiler/stage1_py/l0_check_expr.py`
   - `l0/compiler/stage2_l0/src/expr_types/compat.l0`, `l0/compiler/stage2_l0/src/expr_types/expr.l0`
   - `l1/compiler/src/ast.l0`, `l1/compiler/src/parser/stmt.l0`, `l1/compiler/src/expr_types/`
   - `l1/compiler/src/locals.l0`, `l1/compiler/src/slice_lifetimes.l0`, `l1/compiler/src/backend/`
-  - `l1/compiler/shared/l1/stdlib/`, `l2/compiler/src/`
+  - `l0/compiler/shared/l0/stdlib/`, `l1/compiler/shared/l1/stdlib/`
 - Test modules:
   - `l0/compiler/stage1_py/tests/integration/test_implicit_conversions.py`
   - `l0/compiler/stage2_l0/tests/expr_types_test.l0`, `l0/compiler/stage2_l0/tests/l0c_build_run_test.py`
   - `l0/tests/fixtures/pointer_invariance/`
   - `l1/compiler/tests/parser_test.l0`, `l1/compiler/tests/expr_types_test.l0`
   - `l1/compiler/tests/l1c_build_run_multi_cu_test.py`, `l1/compiler/tests/fixtures/`
-  - `l2/compiler/tests/`
 - Related:
   - [docs/decisions/0033-mutable-pointer-invariance.md][pointer-adr]
   - [l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe-adr]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety-plan]
   - [l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up]
+  - [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][l2-recovery]
 - Repro: The accepted pointer-invariance fixtures assign `void*` to a typed pointer without `as`.
 
 ## Summary
@@ -52,6 +50,8 @@ Keep implicit conversion into `void*`. Require `as T*` when recovering a typed p
 unsafe context for recovery and unsafe calls. Priority is High because these rules expose unchecked obligations at their
 source locations and prevent ordinary L1 code from invoking marked unsafe operations without acknowledging their
 preconditions.
+
+The standalone L0 and L1 work is `ready`. L2 compatibility and language adoption are both deferred.
 
 ## ADR Impact
 
@@ -88,18 +88,17 @@ preconditions.
 
 ## Implementation approach
 
-1. Separate pointer erasure from recovery in both L0 compatibility checkers and the L1 checker. Keep explicit recovery
-   legal in cast checking while rejecting it in implicit conversion paths. Check optional layers without allowing a
-   hidden recovery or changing checked unwrap behavior.
-2. Parse L1 unsafe blocks as distinct statements. Carry them through scope analysis, type checking, flow and lifetime
+1. Audit the L0 Stage 2 and L1 compiler sources written in L0, both levels' libraries, examples and tests. Make valid
+   recovery explicit before tightening each checker. Preserve implicit recovery in negative fixtures.
+2. Separate pointer erasure from recovery in L0 Stage 1, then Stage 2 and the canonical L1 checker. Keep explicit
+   recovery legal in cast checking while rejecting it in implicit conversion paths. Check optional layers without
+   allowing a hidden recovery or changing checked unwrap behavior. Rebuild Stage 2 and use it to build L1.
+3. Parse L1 unsafe blocks as distinct statements. Carry them through scope analysis, type checking, flow and lifetime
    analysis, AST display, and backend lowering with the same execution and cleanup behavior as ordinary blocks. Track
    unsafe context while checking nested statements and restore it on exit.
-3. Check L1 recovery at the cast expression and unsafe calls using the resolved function type. Extend the existing
-   raw-pointer-indexing check to recognize unsafe blocks.
-4. Audit L1 libraries, tests, and examples. Use narrow unsafe blocks for ordinary functions that establish the required
-   invariants. Retain `unsafe func` where the caller must supply a precondition. Update L2's `.l1` compiler sources and
-   implementation tests so they build with the changed L1 compiler. Resolve any bootstrap compatibility failure needed
-   to demonstrate that build, without porting L1 language semantics to L2.
+4. Migrate L1 libraries, tests and examples. Use narrow unsafe blocks where ordinary functions establish the required
+   invariants. Retain `unsafe func` where the caller must supply a precondition. Check recovery at the cast expression.
+   Check calls using the resolved function type. Extend the raw-pointer-indexing check to recognize unsafe blocks.
 5. Update the L0 and L1 language and ownership references, relevant standard-library contracts, and both affected ADRs.
    Link the amended ADRs to this plan when it closes. Keep the shared safety-model plan aligned with the resulting
    guarantees. Document the L0 audit obligation without introducing a compiler warning.
@@ -124,21 +123,22 @@ any have been assigned.
   rejects each outside an unsafe context. Test direct, imported, indirect, and nullable function-pointer calls.
 - Test nested unsafe blocks, scope exit, return and loop flow, cleanup, and an ordinary wrapper that uses an unsafe
   block. Check that leaving a block restores the ordinary context.
-- Build and run migrated L1 library clients. Run `make test-stage1` and `make test-stage2` from `l0/`, `make test-ci`
-  from `l1/`, and affected example checks from their owning levels.
-- Build and run L2 `test-ci` with an explicitly selected development L1 bootstrap. This verifies L2 compiler source
-  compatibility without changing L2 language semantics.
+- Run `make test-stage1`, `make test-stage2` and `make check-examples` from `l0/`. From `l1/`, rebuild L1 with the
+  updated L0 Stage 2 compiler, build and run migrated library clients, then run `make test-ci` and
+  `make check-examples`.
 - Run `python3 scripts/check_adr_impact.py --all-active` while the plan is active and the required staged checks before
   each commit.
 
 ## Non-goals
 
-This plan adds no L0 unsafe construct or raw-pointer warning. It does not change pointer representation, runtime pointer
-checks, or L2 language semantics. L2's own language and library catch-up remains with
-[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up].
+This plan adds no L0 unsafe construct or raw-pointer warning. Pointer representation and runtime checks stay unchanged.
+Closure requires only L0 and L1 evidence. L2 compiler construction and implementation test migration belong to
+[l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][l2-catch-up]. Adoption in `.l2` programs follows
+catch-up under [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][l2-recovery].
 
 [diagnostics]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [l2-catch-up]: ../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
+[l2-recovery]: ../../../l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md
 [pointer-adr]: ../../../docs/decisions/0033-mutable-pointer-invariance.md
 [safety-plan]: 2026-12-17-shared-language-safety-model-noref.md
 [unsafe-adr]: ../../../l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md
