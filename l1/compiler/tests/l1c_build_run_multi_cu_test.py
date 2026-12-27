@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -562,6 +563,308 @@ def check_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root
     require_status(source, 0, "callbacks through provider source")
 
 
+def check_conversion_interfaces(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
+    """Compare local, static, source-imported and interface-only numeric conversions.
+
+    Args:
+        compiler: Compiler under test.
+        cc: Selected native driver.
+        env: Isolated compiler environment.
+        root: Test workspace.
+
+    Raises:
+        MultiCuFailure: A build or execution fails.
+        AssertionError: Interface replay, fingerprint or retained C differs.
+    """
+    sources = root / "conversion-sources"
+    artifacts = root / "conversion-artifacts"
+    isolated = root / "conversion-client"
+    provider = """module numbers;
+type Octet = byte;
+type _Hidden = ushort;
+const u: uint = 1;
+const wide: ulong = 1;
+struct Fields { f: float; d: double; }
+enum Data { Make(f: float, d: double); }
+const fields: Fields = Fields(d: 42, f: 16777219);
+const payload: Data = Make(d: 42, f: 16777219);
+const zero: uint = 0;
+const maxWord: uint = 0x0000ffffffff;
+const minTiny: tiny = -128;
+const minShort: short = -32768;
+const highLong: long = 0x80000000;
+const lowLong: long = -highLong;
+const invertedLong: long = ~highLong;
+const maxLong: long = 0x7fffffffffffffff;
+const minLong: long = ~maxLong;
+const negSum: long = (-(u + zero)) as long;
+const invSum: long = (~(u + zero)) as long;
+const equalHigh: bool = (-u) == (-u);
+const orderedHigh: bool = (-wide) > (~wide) && (-u) > u;
+const different: bool = (-u) != (~u);
+const promoted: long = (-(u + 0)) as long;
+const small: ushort = 1;
+const promotedSmall: int = -(small + small);
+const mixed: long = (~(u * small)) as long;
+const delta: uint = (-u) - (~u);
+const high: uint = (2147483647 as uint) + u;
+const hexHigh: bool = (-u) == (0xffffffff as uint) && high <= (-u) && high >= u && -1 < high;
+const sumWide: ulong = -(wide | zero);
+const negated: long = (-u) as long;
+const wrapped: ulong = -wide;
+const reversed: int = (-(0xffffffffffffffff as ulong)) as int;
+const seed: float = 2147483647.0f;
+const widened: double = seed as double;
+const implicit: double = seed;
+const underflow: double = (-1.0e-99) as float;
+const subnormal: double = 1.0e-45f;
+const tie: double = (16777217.0000000001 as float) as double;
+const up: float = 16777219.0 as float;
+const down: float = 16777217.0 as float;
+const extreme: float = 1.0e99999999999999999f;
+const negative_zero: double = -1.0e-99999999999999999;
+const contextual: float = 2147483647;
+func fits(x: int) -> int { return x + 1; }
+func try_cast(x: int) -> int { return x + 2; }
+func saturate(x: int) -> int { return x + 3; }
+func shadow() -> bool {
+    return fits(1) + try_cast(1) + saturate(1) == 9 && dea::fits(1, int) &&
+        dea::try_cast(1, byte) as byte == 1 && dea::saturate(300, byte) == 255;
+}
+"""
+    client = """module use_numbers;
+import numbers;
+let folded: double = 2147483647.0f as double;
+let optional: double? = -numbers::widened;
+const replay: double = numbers::widened;
+const again: double = numbers::extreme;
+const restored: int = (-numbers::wrapped) as int;
+const mask: long = (~numbers::u) as long;
+const positiveLong: long = -numbers::lowLong;
+const restoredLong: long = ~numbers::invertedLong;
+const restoredMax: long = ~numbers::minLong;
+const negativeMax: long = -numbers::maxLong;
+const fromMinInt: long = -(-2147483648 as long);
+const smallAgain: int = (-numbers::highLong) as int;
+struct Pair { f: float; d: double; }
+func pair(f: float, d: double) -> Pair { return Pair(f, d); }
+func check(x: double) -> bool {
+    return x == 2147483648.0 && !dea::fits(x, int) && dea::try_cast(x, int) == null &&
+        dea::saturate(x, int) == 2147483647;
+}
+func narrow(x: double) -> double { return (x as float) as double; }
+func use(fits: func(int) -> int, try_cast: func(int) -> int, saturate: func(int) -> int) -> bool {
+    return fits(1) + try_cast(1) + saturate(1) == 9 && dea::fits(1, int) &&
+        dea::try_cast(1, numbers::Octet) as byte == 1 && dea::saturate(300, byte) == 255;
+}
+func locals() -> bool {
+    let fits = numbers::saturate;
+    let try_cast = numbers::fits;
+    let saturate = numbers::try_cast;
+    return fits(1) == 4 && try_cast(1) == 2 && saturate(1) == 3 && dea::fits(1, int) &&
+        dea::try_cast(1, byte) as byte == 1 && dea::saturate(300, byte) == 255;
+}
+"""
+    checks = """func main() -> int {
+    let local = 2147483647.0f as double;
+    if (negated != 4294967295 as long || mask != 4294967294 as long || restored != 1 || reversed != 1) return 8;
+    let wideValue = highLong;
+    if (lowLong != -wideValue || invertedLong != ~wideValue || positiveLong != wideValue ||
+        restoredLong != wideValue || fromMinInt != wideValue || smallAgain != -2147483648) return 46;
+    let top = maxLong;
+    if (minLong != ~top || restoredMax != top || negativeMax != -top) return 47;
+    if (!dea::fits(negated, uint) || dea::fits(wrapped, long) || dea::saturate(-u, long) != negated) return 9;
+    if (optional == null || optional as double != -2147483648.0) return 45;
+    if (fields.f != 16777220.0f || fields.d != 42.0) return 42;
+    match (payload) { Make(f, d) => { if (f != fields.f || d != fields.d) return 43; } }
+    if (!equalHigh || !orderedHigh || !different || promoted != -1) return 40;
+    if (promotedSmall != -2 || mixed != mask || delta != 1 || sumWide != wrapped || !hexHigh) return 44;
+    let a = u;
+    let b = zero;
+    if (negSum != (-(a + b)) as long || invSum != (~(a + b)) as long) return 41;
+    if (!check(local) || !check(folded) || !check(replay) || !check(implicit) || !check(widened)) return 1;
+    if (dea::fits(contextual, int) || tie != 16777216.0 || up != 16777220.0f || down != 16777216.0f) return 2;
+    if (narrow(16777217.0000000001) != tie || narrow(16777219.0) != up || narrow(16777217.0) != down) return 3;
+    if (underflow != 0.0 || 1.0 / underflow > 0.0 || 1.0 / negative_zero > 0.0 || 1.0 / narrow(-1.0e-99) > 0.0) return 4;
+    if (subnormal != 1.401298464324817e-45 || subnormal != narrow(1.0e-45) || again != 1.0 / 0.0) return 5;
+    if (!shadow() || !use(fits, try_cast, saturate) || !locals()) return 6;
+    if (fits(1) != 2 || try_cast(1) != 3 || saturate(1) != 4) return 7;
+"""
+    maximum = float.fromhex("0x1.fffffep127")
+    midpoint = float.fromhex("0x1.ffffffp127")
+    for i, magnitude in enumerate((math.nextafter(maximum, 0), maximum, math.nextafter(maximum, math.inf),
+                                   math.nextafter(midpoint, 0), midpoint, math.nextafter(midpoint, math.inf))):
+        for sign, tag in ((1, "pos"), (-1, "neg")):
+            literal = repr(sign * magnitude)
+            expected = repr(sign * maximum) if magnitude < midpoint else f"({sign}.0 / 0.0)"
+            name = f"{tag}{i}"
+            provider += f"const {name}: double = (({literal}) as float) as double;\n"
+            checks += f"    if (narrow({literal}) != {expected} || {name} != {expected}) return {10 + i};\n"
+    for i, (n, rounded) in enumerate(((16777217, 16777216), (16777219, 16777220),
+                                      (-16777217, -16777216), (-16777219, -16777220))):
+        client += f"func f{i}() -> float {{ return ({n}); }}\nfunc d{i}() -> double {{ return ({n}); }}\n"
+        checks += f"""
+    let a{i}: float = ({n});
+    let b{i}: double = ({n});
+    let p{i} = Pair(({n}), ({n}));
+    let q{i} = pair(({n}), ({n}));
+    if (a{i} != {rounded}.0f || p{i}.f != a{i} || q{i}.f != a{i} || f{i}() != a{i}) return {20 + i};
+    if (b{i} != {n}.0 || p{i}.d != b{i} || q{i}.d != b{i} || d{i}() != b{i}) return {30 + i};
+"""
+    write_module(sources, "numbers", provider)
+    write_module(sources, "use_numbers", client + checks + "    return 0;\n}\n")
+    obj = compile_module(compiler, cc, env, sources, artifacts, "numbers", keep_c=True)
+    interface = obj.with_suffix(".l1m").read_text(encoding="utf-8")
+    retained = obj.with_suffix(".c").read_text(encoding="utf-8")
+    assert "const negated: long = 4294967295;" in interface and "const wrapped: ulong = 18446744073709551615;" in interface
+    assert "const fields: Fields = Fields(16777219, 42);" in interface
+    assert "const payload: Data = Make(16777219, 42);" in interface
+    assert "const negSum: long = 4294967295;" in interface and "const invSum: long = 4294967294;" in interface
+    assert "const lowLong: long = -2147483648;" in interface
+    assert "const invertedLong: long = -2147483649;" in interface
+    assert "const minLong: long = -9223372036854775808;" in interface
+    assert "const equalHigh: bool = true;" in interface and "const orderedHigh: bool = true;" in interface
+    assert "const widened: double = 2147483648.0;" in interface and "const neg4: double = -1.0e999;" in interface
+    assert "2147483648.0" in retained and "INFINITY" in retained and "DEA_USE_SYS_REAL" not in retained
+    require_status(run(compiler_command(compiler, cc, "--run", sources, "use_numbers"), cwd=root, env=env),
+                   0, "source numeric conversions")
+    isolated.mkdir()
+    shutil.copyfile(sources / "use_numbers.l1", isolated / "use_numbers.l1")
+    consumer = compile_module(compiler, cc, env, isolated, artifacts, "use_numbers", interface_root=artifacts, keep_c=True)
+    replay = consumer.with_suffix(".l1m").read_text(encoding="utf-8")
+    assert "const replay: double = 2147483648.0;" in replay and "const again: double = 1.0e999;" in replay
+    assert "const positiveLong: long = 2147483648;" in replay
+    assert "const restoredMax: long = 9223372036854775807;" in replay
+    assert "const negativeMax: long = -9223372036854775807;" in replay
+    emitted = run([compiler, "--emit-interface", "-Rp", sources, "use_numbers"], cwd=root, env=env)
+    require_status(emitted, 0, "replay folded conversions")
+    assert emitted.stdout == replay
+    require_status(run(compiler_command(compiler, cc, "--run", isolated, "use_numbers", "-I", artifacts),
+                       cwd=root, env=env), 0, "interface-only numeric conversions")
+    check_integer_contexts(compiler, cc, env, root, sources, isolated, artifacts)
+    for i, operand in enumerate(("2147483647.0f as double", "folded", "widened", "replay")):
+        name = f"panic{i}"
+        write_module(isolated, name, f"""module {name};
+            import numbers;
+            let folded: double = 2147483647.0f as double;
+            const replay: double = numbers::widened;
+            func main() -> int {{ return ({operand}) as int; }}
+        """)
+        result = run(compiler_command(compiler, cc, "--run", isolated, name, "-I", artifacts), cwd=root, env=env)
+        assert result.returncode != 0 and "Software Failure: real to int cast overflow" in result.stderr, result
+    write_module(isolated, "hidden", """module hidden;
+        import numbers;
+        func bad() -> bool { return dea::fits(1, numbers::_Hidden); }
+    """)
+    hidden = run([compiler, "--gen", "-I", artifacts, "-Rp", isolated, "hidden"], cwd=root, env=env)
+    require_status(hidden, 1, "reject a private integer alias")
+    assert "[TYP-0159]" in hidden.stderr, hidden.stderr
+    write_module(isolated, "reject", """module reject;
+        const cross: double = 42 as double;
+        const test: bool = dea::fits(42, byte);
+        const fallible: int? = dea::try_cast(1.0, int);
+        const clamp: byte = dea::saturate(300, byte);
+        const u: uint = 1;
+        const overflow: uint = (-u) + u;
+        const underflow: uint = u - (-u);
+        const untyped: bool = (-u) == 0xffffffff;
+    """)
+    rejected = run([compiler, "--check", "-Rp", isolated, "reject"], cwd=root, env=env)
+    require_status(rejected, 1, "reject nonconstant conversions")
+    assert rejected.stderr.count("[SIG-0200]") == 7, rejected.stderr
+    write_module(sources, "numbers", provider.replace("2147483647.0f", "2147483520.0f"))
+    changed = run([compiler, "--emit-interface", "-Rp", sources, "numbers"], cwd=root, env=env)
+    require_status(changed, 0, "changed real constant")
+    assert interface.splitlines()[1] != changed.stdout.splitlines()[1]
+    assert "const widened: double = 2147483520.0;" in changed.stdout
+
+
+def check_integer_contexts(compiler: Path, cc: str, env: dict[str, str], root: Path,
+                           sources: Path, isolated: Path, artifacts: Path) -> None:
+    """Check conversion destinations, integer arms and unary folding across import modes.
+
+    Args:
+        compiler: Compiler under test.
+        cc: Selected native driver.
+        env: Isolated compiler environment.
+        root: Test workspace.
+        sources: Source provider directory.
+        isolated: Client directory without the provider source.
+        artifacts: Provider interface and object directory.
+
+    Raises:
+        MultiCuFailure: If compilation returns the wrong exit status.
+        AssertionError: If diagnostics or execution disagree with the integer domain.
+    """
+    for project, extra in ((sources, []), (isolated, ["-I", artifacts])):
+        for name, body, code, count in (
+            ("out_of_range", """
+                func check(x: int) -> int {
+                    case (x) { maxWord => {} _ => { return 0; } }
+                }
+                func checkLong(x: long) -> int {
+                    case (x) { wrapped => {} _ => { return 0; } }
+                }
+            """, "TYP-0111", 2),
+            ("nested_path", """
+                func check() {
+                    dea::fits(42, numbers::Bogus::Octet);
+                    dea::try_cast(42, numbers::Bogus::Octet);
+                    dea::saturate(42, numbers::Bogus::Octet);
+                    sizeof(numbers::Bogus::Octet);
+                }
+            """, "TYP-0158", 4),
+            ("duplicates", """
+                const other: uint = -u;
+                const octet: byte = 1;
+                func check(x: uint) {
+                    case (x) {
+                        maxWord => {}
+                        other => {}
+                        4294967295 => {}
+                        0o37777777777 => {}
+                        0b11111111111111111111111111111111 => {}
+                    }
+                    case (x) { 1 => {} octet => {} }
+                }
+            """, "TYP-0108", 5),
+            ("real_duplicates", """
+                func check(x: double) {
+                    case (x) { 1.0f => {} 1.0 => {} }
+                    case (x) { 0.0 => {} negative_zero => {} }
+                    case (x) { seed => {} widened => {} }
+                    case (x) { 16777216.0f => {} 16777217.0 => {} }
+                }
+            """, "TYP-0108", 3),
+            ("signed_overflow", """
+                const tinyBad: long = (-minTiny) as long;
+                const shortBad: int = -minShort;
+                const nested: int = -(~(127 as tiny));
+                const fromCast: int = -((-32768) as short);
+                const longBad: long = -minLong;
+            """, "SIG-0200", 5),
+        ):
+            write_module(project, name, f"module {name}; import numbers; {body}")
+            result = run([compiler, "--gen", "-Rp", project, *extra, name], cwd=root, env=env)
+            require_status(result, 0 if code == "TYP-0111" else 1, name)
+            assert result.stderr.count(f"[{code}]") == count, result.stderr
+            if name == "out_of_range":
+                assert result.stdout.count("if (false)") >= 2, result.stdout
+                assert "_scrutinee == 0x" not in result.stdout and "18446744073709551615LL" not in result.stdout
+            if name == "nested_path":
+                assert "did you mean 'numbers::Octet'" in result.stderr and "TYP-0862" not in result.stderr, result.stderr
+
+    for ty, minimum in (("tiny", "minTiny"), ("short", "minShort")):
+        name = f"deferred_{ty}"
+        write_module(isolated, name, f"""module {name};
+            import numbers;
+            let result: bool = -{minimum} < negated;
+            func main() -> int {{ return 0; }}
+        """)
+        result = run(compiler_command(compiler, cc, "--run", isolated, name, "-I", artifacts), cwd=root, env=env)
+        assert result.returncode != 0 and f"integer to {ty} cast overflow" in result.stderr, result
+
+
 def check_field_names(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
     """Compile a provider, then build and run its consumer using only the interface and object."""
     fixtures = SEPARATE_FIXTURES.parent / "field_names"
@@ -593,6 +896,7 @@ def main() -> int:
 
         check_startup_callbacks(compiler, cc, env, root)
         check_callback_interfaces(compiler, cc, env, root)
+        check_conversion_interfaces(compiler, cc, env, root)
         check_field_names(compiler, cc, env, root)
         check_explicit_entry(compiler, cc, env, root)
         check_wildcard_fallbacks(compiler, cc, env, root)

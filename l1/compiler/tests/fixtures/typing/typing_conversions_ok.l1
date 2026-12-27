@@ -1,0 +1,175 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_conversions_ok;
+
+type Octet = byte;
+type Real = double;
+let calls: int = 0;
+let wraps: int? = (2147483647.75 as int) as int?;
+let start: Octet = saturate(300, Octet);
+let present: Octet? = try_cast(-0.75, Octet);
+let possible: bool = fits(127, tiny);
+
+const seed: double = 16777217.0;
+let optional: double? = -seed;
+let rounded: float? = -(seed as float);
+let widened: double? = -(seed as float);
+let absent: double? = null;
+const maxWord: uint = 0xffffffff;
+const minTiny: tiny = -128;
+const minShort: short = -32768;
+const validTiny: int = -((~minTiny) as tiny);
+const validShort: int = -((~minShort) as short);
+struct Pair { f: float; d: double; }
+struct Box { items: string[1]; }
+type PairAlias = Pair;
+enum Value { Variant(f: float, d: double); }
+let record: Pair = Pair(d: -seed, f: 16777219);
+let tagged: Value = Variant(d: -seed, f: 16777219);
+
+/**
+ * Count source evaluations and cleanup executions.
+ *
+ * @param n Value to preserve.
+ * @return Input value.
+ */
+func count(n: int) -> int {
+    calls = calls + 1;
+    return n;
+}
+
+/**
+ * Replace a descriptor through an alias while an earlier operand still needs it.
+ *
+ * @param rows Slice descriptors sharing the caller's storage.
+ * @return Index zero.
+ */
+func replace_row(rows: int[][]) -> int {
+    rows[0] = rows[1];
+    return 0;
+}
+
+/**
+ * Check base evaluation before an index, a range argument and an assignment value.
+ *
+ * @return True when each access uses its original storage.
+ */
+func indexed_storage() -> bool {
+    let left: int[2] = [1, 2];
+    let right: int[2] = [3, 4];
+    let rows: int[][2] = [left, right];
+    rows[0][1] = dea::try_cast(replace_row(rows), int) as int;
+    if (left[1] != 0 || right[1] != 4 || rows[0][0] != 3) return false;
+    rows[0] = left;
+    if (rows[0][replace_row(rows)] != 1) return false;
+    rows[0] = left;
+    let part = slice(rows[0], replace_row(rows), 1);
+    if (part[0] != 1) return false;
+    let matrix: int[2][2] = [[0, 1], [2, 3]];
+    (matrix[1])[1] = 4;
+    if ((matrix[1])[1] != 4) return false;
+    let prefix = "item ";
+    let boxes: Box[1] = [Box([prefix + "before"])];
+    boxes[dea::saturate(count(0), int)].items[0] = prefix + "after";
+    return calls == 1 && boxes[0].items[0] == "item after";
+}
+
+/**
+ * Supply a nullable call operand.
+ *
+ * @param v Input value.
+ * @return The same optional.
+ */
+func get(v: int?) -> int? { return v; }
+
+/**
+ * Propagate both absent inputs and failed conversions through cleanup.
+ *
+ * @param v Optional integer source.
+ * @return Converted value when present and representable.
+ */
+func convert(v: int?) -> Octet? {
+    with (let mark = 0 => count(mark)) {
+        let a = dea::fits((v?), byte);
+        let b = dea::fits(get(v)?, byte);
+        if (a != b) return 99;
+        return dea::try_cast(get(v)?, Octet)?;
+    }
+}
+
+/**
+ * Compare promoted expressions with values stored at the L1 width.
+ *
+ * @param b Byte operand.
+ * @param u Unsigned short operand.
+ * @param x Expected byte negation.
+ * @param y Expected unsigned short negation.
+ * @return True when all four operations agree.
+ */
+func narrow(b: byte, u: ushort, x: int, y: int) -> bool {
+    let a: byte = -b;
+    let c: ushort = -u;
+    return (-b) as int == x && (-u) as int == y && a as int == x && c as int == y &&
+        fits(-b, byte) && fits(-u, ushort) && try_cast(-b, int) as int == x &&
+        try_cast(-u, int) as int == y && saturate(-b, int) == x && saturate(-u, int) == y;
+}
+
+/**
+ * Verify the runtime conversion contract without library imports.
+ *
+ * @return Zero for success, or the failing check number.
+ */
+func main() -> int {
+    if (!possible || start != 255 || wraps as int != 2147483647 || present as byte != 0) return 1;
+    if (!narrow(0, 0, 0, 0) || !narrow(1, 1, 255, 65535) || !narrow(255, 65535, 1, 1)) return 2;
+    if (saturate(-(count(1) as byte), int) != 255 || calls != 1) return 3;
+    if (try_cast(-(count(1) as ushort), int) as int != 65535 || calls != 2) return 4;
+    if (!fits(count(1), long) || calls != 3) return 5;
+    if (false && try_cast(count(0), int) != null) return 6;
+    if (true || fits(count(1), int)) {
+        if (calls != 3) return 7;
+    }
+    if (convert(null) != null || convert(256) != null || convert(9) as byte != 9 || calls != 6) return 8;
+    let d: Real = -2147483648.75;
+    let n: int? = d as int;
+    if (!fits(d, int) || n as int != -2147483648 || fits(4294967296 as long, uint)) return 9;
+    if (try_cast(300, byte) != null || fits(300, byte) || saturate(300, byte) != 255) return 10;
+    let data: int[2] = [1, 2];
+    let view: int[] = data as int[2];
+    view[0.9 as int] = 9;
+    if (data[0] != 9 || view[(count(1) as double) as int] != 2 || calls != 7) return 11;
+    let x = 16777216.0f;
+    if (x == seed) return 12;
+    case (x) { 16777217.0 => { return 13; } _ => {} }
+    case (x) { seed => { return 14; } _ => {} }
+    let local = PairAlias(d: -seed, f: 16777219);
+    if (local.f != 16777220.0f || local.d != -16777217.0) return 15;
+    if (record.f != local.f || record.d != local.d) return 16;
+    match (tagged) {
+        Variant(f, d) => { if (f != local.f || d != local.d) return 17; }
+    }
+    let signed = -1;
+    if (signed == maxWord) return 18;
+    case (signed) { maxWord => { return 19; } _ => {} }
+    case (maxWord) { maxWord => {} _ => { return 20; } }
+    if (validTiny != -127 || validShort != -32767) return 21;
+    let offset = count(1) as long;
+    data[(offset)] = 42;
+    let tail = slice(data, offset, 1 as ulong);
+    if (tail[count(0) as ulong] != 42 || calls != 9) return 22;
+    calls = 0;
+    data[calls] = dea::try_cast(count(17), int) as int;
+    if (calls != 1 || data[0] != 17 || data[1] != 42) return 23;
+    calls = 0;
+    view[calls] = dea::try_cast(count(19), int) as int;
+    if (calls != 1 || data[0] != 19 || data[1] != 42) return 24;
+    if (optional == null || optional as double != -16777217.0 || absent != null) return 25;
+    if (rounded == null || rounded as float != -16777216.0f) return 26;
+    if (widened == null || widened as double != -16777216.0) return 27;
+    calls = 0;
+    if (!indexed_storage()) return 28;
+    return 0;
+}

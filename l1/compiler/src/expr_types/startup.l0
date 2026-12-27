@@ -74,7 +74,7 @@ func startup_static(checker: ExpressionTypeChecker*, ctx: ConstEvalContext*, id:
         let info = sig_lookup_struct_info(ctx.tables, expected.module_name, expected.name) as StructInfo*;
         for (let j = 0; j < vec_size(info.fields); j = j + 1) {
             let field = ptr_vec_get(info.fields, j) as StructFieldInfo*;
-            if (!startup_static(checker, ctx, id_vec_get(expr.ids as VectorBase*, j), field.field_type)) return false;
+            if (!startup_static(checker, ctx, expr_constructor_arg(expr, j), field.field_type)) return false;
         }
         return true;
     }
@@ -83,7 +83,7 @@ func startup_static(checker: ExpressionTypeChecker*, ctx: ConstEvalContext*, id:
         let variant = etc_find_enum_variant_info(info, sym.name) as EnumVariantInfo*;
         for (let k = 0; k < vec_size(variant.field_types); k = k + 1) {
             let field_ty = ptr_vec_get(variant.field_types, k) as Type*;
-            if (!startup_static(checker, ctx, id_vec_get(expr.ids as VectorBase*, k), field_ty)) return false;
+            if (!startup_static(checker, ctx, expr_constructor_arg(expr, k), field_ty)) return false;
         }
         return true;
     }
@@ -201,6 +201,10 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
     }
     if (ord(expr.kind) == ord(EX_CALL)) {
         let target = startup_symbol(self, etc_unwrap_paren_expr_id(checker, expr.expr_a));
+        if (dea_is_conversion(target)) {
+            startup_expr(self, id_vec_get(expr.ids as VectorBase*, 0), path);
+            return;
+        }
         if (dea_is_intrinsic_symbol(target, "sizeof")) return;
         if (dea_is_intrinsic_symbol(target, "len")) {
             let arg = id_vec_get(expr.ids as VectorBase*, 0);

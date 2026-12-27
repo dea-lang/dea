@@ -294,36 +294,70 @@ func be_is_borrowed_extraction(self: Backend*, expr_id: ExprId) -> bool {
 }
 
 /**
- * Emit an index lvalue, including a bounds check for fixed-size arrays.
+ * Check a stabilized index or slice range operand in its original domain.
+ *
+ * @param self Backend for the emitted check.
+ * @param index Side-effect-free index expression.
+ * @param index_type C type of the index before narrowing.
+ * @param length Non-negative int length or remaining length.
+ * @param allow_end Whether the length itself is a valid boundary.
+ * @return Index representable as an int after the check.
+ */
+func be_emit_bounds_check(self: Backend*, index: string, index_type: string, length: string, allow_end: bool) -> string {
+    let unsigned_index = index_type == "dea_uint" || index_type == "dea_ulong";
+    let comparison = " >= ";
+    if (allow_end) comparison = " > ";
+    let bound = length;
+    let lower = "(" + index + ") < 0 || ";
+    if (unsigned_index) {
+        lower = "";
+        bound = "(dea_ulong)(" + length + ")";
+    }
+    ccb_emit(self.emitter.out, "if (" + lower + "(" + index + ")" + comparison + bound + ") {");
+    ccb_indent(self.emitter.out);
+    let checked = index;
+    if (unsigned_index || index_type == "dea_long") {
+        // The ordinary panic helper takes an int and would truncate the offending value.
+        let format = "%lld";
+        let cast = "(long long)";
+        if (unsigned_index) {
+            format = "%llu";
+            cast = "(unsigned long long)";
+        }
+        ccb_emit(self.emitter.out, "_rt_panic_fmt(\"array index " + format +
+            " out of bounds for length %d\", " + cast + "(" + index + "), (int)(" + length + "));");
+        checked = cem_emit_cast("dea_int", index);
+    } else {
+        ccb_emit(self.emitter.out, "_rt_panic_oob(" + index + ", " + length + ");");
+    }
+    ccb_dedent(self.emitter.out);
+    ccb_emit(self.emitter.out, "}");
+    return checked;
+}
+
+/**
+ * Emit an index lvalue, checking bounds before converting to the runtime index type.
  *
  * @param self Backend state to update.
  * @param base Lowered base expression.
  * @param index Lowered index expression.
+ * @param index_type C type of the index.
  * @param base_ty Type of the base expression.
  * @param raw_array_base Whether the base is a raw array.
  * @param access_mode Requested bounds and access checking mode.
  * @return Lowered lvalue.
  */
-func be_emit_checked_index_lvalue(self: Backend*, base: string, index: string, base_ty: Type*, raw_array_base: bool, access_mode: string) -> string {
+func be_emit_checked_index_lvalue(self: Backend*, base: string, index: string, index_type: string, base_ty: Type*,
+                                 raw_array_base: bool, access_mode: string) -> string {
     if (ord(base_ty.kind) == ord(TY_ARRAY)) {
-        ccb_emit(self.emitter.out, "if ((" + index + ") < 0 || (" + index + ") >= " +
-            int_to_string(base_ty.array_len) + ") {");
-        ccb_indent(self.emitter.out);
-        ccb_emit(self.emitter.out, "_rt_panic_oob(" + index + ", " + int_to_string(base_ty.array_len) + ");");
-        ccb_dedent(self.emitter.out);
-        ccb_emit(self.emitter.out, "}");
+        index = be_emit_bounds_check(self, index, index_type, int_to_string(base_ty.array_len), false);
         if (raw_array_base) {
             return "(" + base + ")[" + index + "]";
         }
         return "(" + base + ").data[" + index + "]";
     }
     if (ord(base_ty.kind) == ord(TY_SLICE)) {
-        let len_expr = "(" + base + ").len";
-        ccb_emit(self.emitter.out, "if ((" + index + ") < 0 || (" + index + ") >= " + len_expr + ") {");
-        ccb_indent(self.emitter.out);
-        ccb_emit(self.emitter.out, "_rt_panic_oob(" + index + ", " + len_expr + ");");
-        ccb_dedent(self.emitter.out);
-        ccb_emit(self.emitter.out, "}");
+        index = be_emit_bounds_check(self, index, index_type, "(" + base + ").len", false);
         let elem_ty = base_ty.inner as Type*;
         let c_ptr_ty = cem_emit_pointer_type(elem_ty);
         let checked = cem_emit_checked_ptr_index_access(
@@ -339,6 +373,14 @@ func be_emit_checked_index_lvalue(self: Backend*, base: string, index: string, b
         return cem_emit_deref_lvalue(checked);
     }
     if (ord(base_ty.kind) == ord(TY_POINTER)) {
+        // Finish the checked conversion before lowering a possibly propagating RHS.
+        if (index_type == "dea_long" || index_type == "dea_uint" || index_type == "dea_ulong") {
+            let offset = cem_fresh_tmp(self.emitter, "offset");
+            let conversion = cem_emit_checked_unsigned_cast("dea_int", index);
+            if (index_type == "dea_long") conversion = cem_emit_checked_signed_cast("dea_int", index);
+            cem_emit_temp_decl(self.emitter, "dea_int", offset, conversion);
+            index = offset;
+        }
         let c_ptr_ty = cem_emit_type(base_ty);
         let checked = cem_emit_checked_ptr_index_access(
             self.emitter,
@@ -483,8 +525,8 @@ func be_emit_const_scalar_numeric(value: ConstValue*, expected_type: Type*) -> s
         CV_OTHER_INT => { return cem_emit_int_literal(value.int_value); }
         CV_BIGINT => { return cem_emit_typed_bigint_literal(value.text_value, value.base_value, expected_type); }
         CV_BYTE => { return cem_emit_byte_literal(value.int_value as byte); }
-        CV_FLOAT => { return cem_emit_real_literal(value.text_value); }
-        CV_DOUBLE => { return cem_emit_real_literal(value.text_value); }
+        CV_FLOAT => { return cem_emit_rounded_real(value.text_value); }
+        CV_DOUBLE => { return cem_emit_rounded_real(value.text_value); }
         _ => { return null; }
     }
 }
@@ -504,6 +546,13 @@ func be_try_emit_evaluated_const_initializer(self: Backend*, expr_id: ExprId, ex
     }
 
     let evaluated = value as ConstValue*;
+    // Only storage imposes a destination precision. Case labels compare at their own precision.
+    if (type_is_builtin(expected_type, "float") || type_is_builtin(expected_type, "double")) {
+        let rounded = tr_real_for_target(evaluated, expected_type.name);
+        tr_const_value_free(evaluated);
+        if (rounded == null) return null;
+        evaluated = rounded as ConstValue*;
+    }
     let result = be_emit_const_scalar_numeric(evaluated, expected_type);
     if (result == null) {
         match (evaluated.kind) {
@@ -528,8 +577,9 @@ func be_try_emit_evaluated_const_initializer(self: Backend*, expr_id: ExprId, ex
 func be_try_emit_let_initializer(self: Backend*, expr_id: ExprId, expected_type: Type*) -> string? {
     if (ord(expected_type.kind) == ord(TY_NULLABLE)) {
         with (let natural = be_expr_type(self, expr_id) => type_free_opt(natural)) {
-            // Contextual integers already have the payload type, so injection may need no widening.
+            // Numeric payloads still need a present tag when no widening is required.
             if (natural != null && (tr_type_is_integer(natural as Type*) ||
+                type_is_builtin(natural as Type*, "float") || type_is_builtin(natural as Type*, "double") ||
                 type_numeric_widening_injections(expected_type, natural as Type*) >= 0)) {
                 if (ord((natural as Type*).kind) == ord(TY_NULLABLE)) {
                     return null; // Inspect the source tag during module initialization.
@@ -634,7 +684,7 @@ func be_try_emit_const_constructor(self: Backend*, expr_id: ExprId, expected_typ
             for (let i = 0; i < vec_size(struct_info.fields); i = i + 1) {
                 let field = ptr_vec_get(struct_info.fields, i) as StructFieldInfo*;
                 sv_push(field_inits, field.name);
-                let field_init = be_try_emit_let_initializer(self, id_vec_get(call.ids as VectorBase*, i), field.field_type)?;
+                let field_init = be_try_emit_let_initializer(self, expr_constructor_arg(call, i), field.field_type)?;
                 sv_push(field_inits, field_init);
             }
             return cem_emit_struct_static_initializer_for_type(expected_type, field_inits);
@@ -658,7 +708,7 @@ func be_try_emit_const_constructor(self: Backend*, expr_id: ExprId, expected_typ
             let info2 = variant_info as EnumVariantInfo*;
             for (let i = 0; i < vec_size(info2.field_types); i = i + 1) {
                 sv_push(payload_inits, sv_get(info2.field_names, i));
-                let payload_init = be_try_emit_let_initializer(self, id_vec_get(call.ids as VectorBase*, i),
+                let payload_init = be_try_emit_let_initializer(self, expr_constructor_arg(call, i),
                     ptr_vec_get(info2.field_types, i) as Type*)?;
                 sv_push(payload_inits, payload_init);
             }
@@ -766,39 +816,6 @@ func be_emit_case_literal(self: Backend*, expr_id: ExprId, expected_type: Type*)
 }
 
 /**
- * Extract an `int`-sized constant payload for a case arm.
- *
- * Direct integer and byte literals are read from the AST; other expressions
- * use constant evaluation. Only integer kinds stored in an `int` payload are
- * accepted, so bigint values are not narrowed. Any evaluated value is freed.
- *
- * @param self Backend supplying the current arena and constant-evaluation state.
- * @param expr_id Valid current-arena expression id for the arm literal.
- * @return Integer payload, or `null` when evaluation fails or has another kind.
- */
-func be_case_int_literal_value(self: Backend*, expr_id: ExprId) -> int? {
-    let expr = expr_arena_get(be_current_expr_arena(self), expr_id);
-    if (ord(expr.kind) == ord(EX_INT)) {
-        return expr.int_value;
-    }
-    if (ord(expr.kind) == ord(EX_BYTE)) {
-        return expr.int_value;
-    }
-    let value = be_eval_const_value(self, expr_id);
-    if (value != null) {
-        let evaluated = value as ConstValue*;
-        let result: int? = null;
-        if (ord(evaluated.kind) == ord(CV_INT) || ord(evaluated.kind) == ord(CV_BYTE) ||
-            ord(evaluated.kind) == ord(CV_OTHER_INT)) {
-            result = evaluated.int_value;
-        }
-        tr_const_value_free(evaluated);
-        return result;
-    }
-    return null;
-}
-
-/**
  * Identify case constants represented as bigint syntax or evaluated bigints.
  *
  * Parentheses and unary negation are recognized by the syntax path. Otherwise,
@@ -827,10 +844,8 @@ func be_case_literal_is_bigint(self: Backend*, expr_id: ExprId) -> bool {
 /**
  * Prove that a recognized integer case literal is outside the scrutinee domain.
  *
- * Range checks cover bigint syntax and constants with an `int` payload. Other
- * expressions, including evaluated bigint constants without bigint syntax,
- * conservatively return `false`; that result does not prove reachability.
- * Temporary constant values are released without consuming the scrutinee type.
+ * Use the same exact range test as semantic analysis before emitting C.
+ * In particular, a hexadecimal constant must not trigger C unsigned promotion.
  *
  * @param self Backend supplying the current arena and constant-evaluation state.
  * @param scrutinee_ty Borrowed builtin integer type whose range is tested.
@@ -838,17 +853,12 @@ func be_case_literal_is_bigint(self: Backend*, expr_id: ExprId) -> bool {
  * @return `true` when a supported literal cannot equal any scrutinee value.
  */
 func be_case_literal_is_always_false(self: Backend*, scrutinee_ty: Type*, expr_id: ExprId) -> bool {
-    let text = be_bigint_expr_text(self, expr_id);
-    let base = be_bigint_expr_base(self, expr_id);
-    if (text != null && base != null) {
-        return !bigint_fits_builtin(scrutinee_ty, text as string, base as int);
+    if (!tr_type_is_integer(scrutinee_ty)) return false;
+    let value = be_eval_const_value(self, expr_id);
+    if (value == null) return false;
+    with (let evaluated = value as ConstValue* => tr_const_value_free(evaluated)) {
+        return tr_const_value_is_integer(evaluated) && !tr_const_integer_fits(evaluated, scrutinee_ty);
     }
-
-    let value = be_case_int_literal_value(self, expr_id);
-    if (value != null) {
-        return !int_value_fits_builtin(scrutinee_ty, value as int);
-    }
-    return false;
 }
 
 /**

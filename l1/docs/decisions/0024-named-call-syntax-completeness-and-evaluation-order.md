@@ -1,7 +1,7 @@
 # ADR-0024: L1 Named-Call Syntax, Completeness, and Evaluation Order
 
 - Decision date: 2026-04-22
-- Last edited: 2026-12-15
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -41,6 +41,7 @@ declaration order, and treating omitted labels as an implicit default-argument m
 
 - The AST preserves labels and written argument order until semantic resolution and lowering are complete.
 - Type checking maps labels to declaration slots and diagnoses unknown, duplicate, and missing labels.
+- Static initialization and interface projection use the same mapping to declaration slots as dynamic constructors.
 - Backends may need temporaries when written order differs from declaration order.
 - Positional calls retain their existing behavior.
 - Adding labels to function-pointer calls would require a separate type-identity and metadata decision.
@@ -50,12 +51,14 @@ declaration order, and treating omitted labels as an implicit default-argument m
 - [l1/work/plans/features/closed/2026-04-22-named-arguments-noref.md][named-arguments]
 - [work/plans/tools/closed/2026-07-27-shared-historical-adr-backlog-publication-noref.md][publication-plan]
 - [work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md][evaluation-order]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: named-call completeness, exclusions, and evaluation order
 - [l1/docs/reference/grammar.md][grammar]: named argument syntax and accepted call surfaces
 
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [evaluation-order]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md
 [grammar]: ../reference/grammar.md

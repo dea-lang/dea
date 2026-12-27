@@ -11,6 +11,7 @@ import locals;
 import std.string;
 import std.text;
 import std.vector;
+import util.diag;
 import util.numbers;
 import ast;
 import dea_prelude;
@@ -348,27 +349,7 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
 
     let common_int_ty: Type*? = null;
     if (etc_is_int(l_ty) && etc_is_int(r_ty)) {
-        if ((type_is_builtin(l_ty, "tiny") || type_is_builtin(l_ty, "byte") || type_is_builtin(l_ty, "short") ||
-             type_is_builtin(l_ty, "ushort") || type_is_builtin(l_ty, "int")) &&
-            (type_is_builtin(r_ty, "tiny") || type_is_builtin(r_ty, "byte") || type_is_builtin(r_ty, "short") ||
-             type_is_builtin(r_ty, "ushort") || type_is_builtin(r_ty, "int"))) {
-            common_int_ty = type_builtin_int();
-        } else if ((type_is_builtin(l_ty, "byte") || type_is_builtin(l_ty, "ushort") || type_is_builtin(l_ty, "uint")) &&
-            (type_is_builtin(r_ty, "byte") || type_is_builtin(r_ty, "ushort") || type_is_builtin(r_ty, "uint"))) {
-            common_int_ty = type_builtin_uint();
-        } else if ((type_is_builtin(l_ty, "tiny") || type_is_builtin(l_ty, "byte") || type_is_builtin(l_ty, "short") ||
-             type_is_builtin(l_ty, "ushort") || type_is_builtin(l_ty, "int") || type_is_builtin(l_ty, "uint") ||
-             type_is_builtin(l_ty, "long")) &&
-            (type_is_builtin(r_ty, "tiny") || type_is_builtin(r_ty, "byte") || type_is_builtin(r_ty, "short") ||
-             type_is_builtin(r_ty, "ushort") || type_is_builtin(r_ty, "int") || type_is_builtin(r_ty, "uint") ||
-             type_is_builtin(r_ty, "long"))) {
-            common_int_ty = type_builtin_long();
-        } else if ((type_is_builtin(l_ty, "byte") || type_is_builtin(l_ty, "ushort") || type_is_builtin(l_ty, "uint") ||
-             type_is_builtin(l_ty, "ulong")) &&
-            (type_is_builtin(r_ty, "byte") || type_is_builtin(r_ty, "ushort") || type_is_builtin(r_ty, "uint") ||
-             type_is_builtin(r_ty, "ulong"))) {
-            common_int_ty = type_builtin_ulong();
-        }
+        common_int_ty = type_builtin_from_name(type_common_int_name(l_ty.name, r_ty.name));
     }
 
     let op = expr.text_value;
@@ -517,6 +498,92 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
 }
 
 /**
+ * Identify a resolved conversion call after failed initializer inference.
+ *
+ * @param self Checker retaining the callee binding.
+ * @param id Inferred initializer expression.
+ * @return True only for a conversion resolved to the virtual prelude.
+ */
+func etc_is_conversion_call(self: ExpressionTypeChecker*, id: ExprId) -> bool {
+    let arena = (self.current_unit as DriverUnit*).parse_result.expr_arena;
+    let call = expr_arena_get(arena, etc_unwrap_paren_expr_id(self, id));
+    if (ord(call.kind) != ord(EX_CALL)) return false;
+    let res = analysis_get_var_ref_resolution(self.result, self.current_module, call.expr_a);
+    if (res == null || (res as int) != ord(VAR_RES_MODULE)) return false;
+    let callee = expr_arena_get(arena, call.expr_a);
+    return dea_is_conversion(etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier));
+}
+
+/**
+ * Infer a conversion without supplying a destination context to the source.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Call expression id.
+ * @param expr Call node.
+ * @param name Resolved conversion intrinsic.
+ * @return Owned result type or null after reporting a diagnostic.
+ */
+func etc_infer_conversion(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNode*, name: string) -> Type*? {
+    let unit = self.current_unit as DriverUnit*;
+    if (expr.arg_labels != null) {
+        etc_diag_error(self, "TYP-0760", "intrinsic '" + name + "' does not accept named arguments",
+            unit.path, expr.span);
+        return null;
+    }
+    if (expr.has_spread_arg) {
+        etc_diag_error(self, "TYP-0742", "spread argument requires a variadic callee", unit.path, expr.span);
+        return null;
+    }
+    if (expr.ids == null || vec_size(expr.ids as VectorBase*) != 2) {
+        etc_diag_error(self, "TYP-0860", name + " expects exactly 2 arguments", unit.path, expr.span);
+        return null;
+    }
+    let source_id = id_vec_get(expr.ids as VectorBase*, 0);
+    let source = expr_arena_get(unit.parse_result.expr_arena, source_id);
+    if (ord(source.kind) == ord(EX_TYPE)) {
+        etc_diag_error(self, "TYP-0290", name + " expects a value as its first argument", unit.path, source.span);
+        return null;
+    }
+    with (let ty = etc_infer_expr(self, source_id) => etc_type_free_opt(ty)) {
+        if (ty == null) return null;
+        if (etc_is_bigint_literal_type(ty)) {
+            etc_diag_bigint_requires_context(self, source_id, unit.path);
+            return null;
+        }
+        if (!etc_is_numeric(ty)) {
+            etc_diag_error(self, "TYP-0861", name + " expects a non-nullable integer or real source",
+                unit.path, source.span);
+            return null;
+        }
+    }
+
+    let target_id = id_vec_get(expr.ids as VectorBase*, 1);
+    let target = expr_arena_get(unit.parse_result.expr_arena, target_id);
+    let before = diag_count(self.result.diags);
+    with (let dst = etc_try_resolve_sizeof_type_expr(self, target_id) => etc_type_free_opt(dst)) {
+        if (diag_count(self.result.diags) != before) return null;
+        if (dst == null && ord(target.kind) == ord(EX_VAR_REF) && target.module_path == null &&
+            etc_lookup_visible_local_symbol(self, target.text_value) == null &&
+            etc_lookup_symbol(self, target.text_value, null, null) == null) {
+            etc_diag_error(self, "TYP-0159", "unknown identifier '" + target.text_value + "'", unit.path, target.span);
+            return null;
+        }
+        if (dst != null && !etc_check_imported_opaque_layout_type(self, dst as Type*, unit.path, target.span)) {
+            return null;
+        }
+        if (!etc_is_int(dst)) {
+            etc_diag_error(self, "TYP-0862", name + " expects a non-nullable integer destination type",
+                unit.path, target.span);
+            return null;
+        }
+        etc_set_intrinsic_target(self, expr_id, dst as Type*);
+        if (name == "fits") return type_builtin_bool();
+        if (name == "try_cast") return type_new_nullable(type_clone(dst as Type*));
+        return type_clone(dst as Type*);
+    }
+}
+
+/**
  * Infers the type for a call.
  *
  * @param self Expression checker state.
@@ -526,8 +593,16 @@ func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprN
  */
 func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNode*) -> Type*? {
     let callee = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr.expr_a);
-    if (ord(callee.kind) == ord(EX_VAR_REF)) {
-        let callee_sym = etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
+    let named = ord(callee.kind) == ord(EX_VAR_REF);
+    let local = named && callee.module_path == null && callee.name_qualifier == null &&
+        etc_lookup_visible_local_symbol(self, callee.text_value) != null;
+    let callee_sym: Symbol*? = null;
+    if (named && !local) {
+        callee_sym = etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
+        if (dea_is_conversion(callee_sym)) {
+            etc_set_var_res(self, expr.expr_a, VAR_RES_MODULE);
+            return etc_infer_conversion(self, expr_id, expr, callee.text_value);
+        }
         if (dea_is_intrinsic_symbol(callee_sym, "sizeof")) {
             if (expr.arg_labels != null) {
                 etc_diag_error(self, "TYP-0760", "intrinsic 'sizeof' does not accept named arguments",
@@ -568,40 +643,36 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             }
             return etc_infer_slice_intrinsic(self, expr);
         }
-        with (let local_callee_ty = etc_lookup_local(self, callee.text_value) => etc_type_free_opt(local_callee_ty)) {
-            if (local_callee_ty == null && callee_sym == null &&
-                callee.module_path == null && callee.name_qualifier == null &&
-                !nr_module_env_is_ambiguous(self.current_env as ModuleEnv*, callee.text_value)) {
-                etc_diag_error(self, "TYP-0189", "unknown function '" + callee.text_value + "'",
-                    (self.current_unit as DriverUnit*).path, callee.span);
-                return null;
-            }
+        if (callee_sym == null && callee.module_path == null && callee.name_qualifier == null &&
+            !nr_module_env_is_ambiguous(self.current_env as ModuleEnv*, callee.text_value)) {
+            etc_diag_error(self, "TYP-0189", "unknown function '" + callee.text_value + "'",
+                (self.current_unit as DriverUnit*).path, callee.span);
+            return null;
         }
     }
 
     let callee_ty: Type*? = null;
-    if (ord(callee.kind) == ord(EX_VAR_REF)) {
-        let callee_sym2 = etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
-        if (callee_sym2 != null) {
-            let cs = callee_sym2 as Symbol*;
-            if (ord(cs.kind) == ord(SYM_STRUCT)) {
-                callee_ty = type_new_struct(cs.module_name, cs.name);
-            } else if (ord(cs.kind) == ord(SYM_ENUM)) {
-                callee_ty = type_new_enum(cs.module_name, cs.name);
-            } else if (ord(cs.kind) == ord(SYM_ENUM_VARIANT)) {
-                callee_ty = type_new_enum(cs.module_name, cs.owner_name);
-            } else if (ord(cs.kind) == ord(SYM_TYPE_ALIAS)) {
-                let alias_ty = etc_symbol_as_type(self, cs);
-                if (alias_ty != null && ord((alias_ty as Type*).kind) == ord(TY_STRUCT)) {
-                    callee_ty = alias_ty;
-                } else {
-                    if (alias_ty != null) {
-                        type_free(alias_ty as Type*);
-                    }
+    if (callee_sym != null) {
+        let cs = callee_sym as Symbol*;
+        if (ord(cs.kind) == ord(SYM_STRUCT)) {
+            callee_ty = type_new_struct(cs.module_name, cs.name);
+        } else if (ord(cs.kind) == ord(SYM_ENUM)) {
+            callee_ty = type_new_enum(cs.module_name, cs.name);
+        } else if (ord(cs.kind) == ord(SYM_ENUM_VARIANT)) {
+            callee_ty = type_new_enum(cs.module_name, cs.owner_name);
+        } else if (ord(cs.kind) == ord(SYM_TYPE_ALIAS)) {
+            let alias_ty = etc_symbol_as_type(self, cs);
+            if (alias_ty != null && ord((alias_ty as Type*).kind) == ord(TY_STRUCT)) {
+                callee_ty = alias_ty;
+            } else {
+                if (alias_ty != null) {
+                    type_free(alias_ty as Type*);
                 }
             }
         }
     }
+    // Only the resolved type name or alias above can construct a struct.
+    let struct_constructor = callee_ty != null && ord((callee_ty as Type*).kind) == ord(TY_STRUCT);
     if (callee_ty == null) {
         callee_ty = etc_infer_expr(self, expr.expr_a);
     }
@@ -713,7 +784,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
         return res;
     }
 
-    if (ord(c_ty.kind) == ord(TY_STRUCT)) {
+    if (struct_constructor) {
         let info = sig_lookup_struct_info(self.result.signatures as SignatureTables*, c_ty.module_name, c_ty.name);
         if (info != null) {
             if (etc_is_imported_opaque_nominal(self, c_ty)) {
@@ -758,89 +829,74 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     }
                 }
             }
-            if (resolved_args2 != null) id_vec_free(resolved_args2 as VectorBase*);
+            id_vec_free(expr.field_args);
+            expr.field_args = resolved_args2;
         }
         return c_ty;
     }
 
     if (ord(c_ty.kind) == ord(TY_ENUM)) {
-        let callee_expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr.expr_a);
-        let constructed_variant = false;
-        if (ord(callee_expr.kind) == ord(EX_VAR_REF)) {
-            let sym = etc_lookup_symbol(self, callee_expr.text_value, callee_expr.module_path, callee_expr.name_qualifier);
-            if (sym != null && ord((sym as Symbol*).kind) == ord(SYM_ENUM_VARIANT)) {
-                constructed_variant = true;
-                let s = sym as Symbol*;
-                let info2 = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
-                if (info2 != null) {
-                    let variants = (info2 as EnumInfo*).variants;
-                    for (let i = 0; i < vec_size(variants); i = i + 1) {
-                        let v_info = ptr_vec_get(variants, i) as EnumVariantInfo*;
-                        if (v_info.name == s.name) {
-                            let fields2 = v_info.field_types;
-                            let args3 = expr.ids as VectorBase*;
-                            let arg_count3 = 0;
-                            if (args3 != null) arg_count3 = vec_size(args3);
+        // Only the resolved variant can construct an enum. A local may hide its name.
+        if (callee_sym == null || ord((callee_sym as Symbol*).kind) != ord(SYM_ENUM_VARIANT)) {
+            etc_diag_error(self, "TYP-0181", "enum type is not callable; call a variant instead",
+                (self.current_unit as DriverUnit*).path, expr.span);
+            return c_ty;
+        }
+        let s = callee_sym as Symbol*;
+        let info2 = sig_lookup_enum_info(self.result.signatures as SignatureTables*, s.module_name, s.owner_name);
+        if (info2 != null) {
+            let variants = (info2 as EnumInfo*).variants;
+            for (let i = 0; i < vec_size(variants); i = i + 1) {
+                let v_info = ptr_vec_get(variants, i) as EnumVariantInfo*;
+                if (v_info.name == s.name) {
+                    let fields2 = v_info.field_types;
+                    let args3 = expr.ids as VectorBase*;
+                    let arg_count3 = 0;
+                    if (args3 != null) arg_count3 = vec_size(args3);
 
-                            let resolved_args3: VectorBase*? = null;
-                            if (expr.arg_labels != null && args3 != null) {
-                                // Since we parsed callee_expr, we can just look up the target_ref from the AST or we can look up the EnumVariant field names
-                                let sym2 = etc_lookup_symbol(self, callee_expr.text_value, callee_expr.module_path, callee_expr.name_qualifier);
-                                let expected_names3: StringVector*? = null;
-                                if (sym2 != null && ord((sym2 as Symbol*).kind) == ord(SYM_ENUM_VARIANT)) {
-                                    expected_names3 = etc_get_enum_variant_field_names_for_symbol(self, sym2 as Symbol*);
-                                }
+                    let resolved_args3: VectorBase*? = null;
+                    if (expr.arg_labels != null && args3 != null) {
+                        let expected_names3 = etc_get_enum_variant_field_names_for_symbol(self, s);
+                        if (expected_names3 == null) {
+                            etc_diag_error(self, "TYP-0760", "cannot use named arguments with this callee",
+                                (self.current_unit as DriverUnit*).path, expr.span);
+                            type_free(c_ty);
+                            return null;
+                        }
+                        resolved_args3 = etc_resolve_named_args(self, expr.span, expected_names3 as StringVector*, expr.arg_labels as StringVector*, args3);
+                        sv_free(expected_names3 as StringVector*);
+                        if (resolved_args3 == null) {
+                            type_free(c_ty);
+                            return null;
+                        }
+                        args3 = resolved_args3 as VectorBase*;
+                    }
 
-                                if (expected_names3 == null) {
-                                    etc_diag_error(self, "TYP-0760", "cannot use named arguments with this callee",
-                                        (self.current_unit as DriverUnit*).path, expr.span);
-                                    type_free(c_ty);
-                                    return null;
-                                }
-                                resolved_args3 = etc_resolve_named_args(self, expr.span, expected_names3 as StringVector*, expr.arg_labels as StringVector*, args3);
-                                sv_free(expected_names3 as StringVector*);
-                                if (resolved_args3 == null) {
-                                    type_free(c_ty);
-                                    return null;
-                                }
-                                args3 = resolved_args3 as VectorBase*;
-                            }
-
-                            if (arg_count3 != vec_size(fields2)) {
-                                etc_diag_error(self, "TYP-0201", "enum variant constructor field count mismatch",
+                    if (arg_count3 != vec_size(fields2)) {
+                        etc_diag_error(self, "TYP-0201", "enum variant constructor field count mismatch",
+                            (self.current_unit as DriverUnit*).path, expr.span);
+                    } else {
+                        for (let j = 0; j < arg_count3; j = j + 1) {
+                            let arg_id3 = id_vec_get(args3 as VectorBase*, j);
+                            let f_ty = ptr_vec_get(fields2, j) as Type*;
+                            if (ord(etc_check_expr_against_expected(self, f_ty, arg_id3,
+                                (self.current_unit as DriverUnit*).path, expr.span)) == ord(ASSIGN_REJECT)) {
+                                etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch",
                                     (self.current_unit as DriverUnit*).path, expr.span);
-                            } else {
-                                for (let j = 0; j < arg_count3; j = j + 1) {
-                                    let arg_id3 = id_vec_get(args3 as VectorBase*, j);
-                                    let f_ty = ptr_vec_get(fields2, j) as Type*;
-                                    if (ord(etc_check_expr_against_expected(self, f_ty, arg_id3,
-                                        (self.current_unit as DriverUnit*).path, expr.span)) == ord(ASSIGN_REJECT)) {
-                                        etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch",
-                                            (self.current_unit as DriverUnit*).path, expr.span);
-                                    }
-                                }
                             }
-                            if (resolved_args3 != null) id_vec_free(resolved_args3 as VectorBase*);
-                            break;
                         }
                     }
+                    id_vec_free(expr.field_args);
+                    expr.field_args = resolved_args3;
+                    break;
                 }
             }
         }
-        if (!constructed_variant) {
-            etc_diag_error(self, "TYP-0181", "enum type is not callable; call a variant instead",
-                (self.current_unit as DriverUnit*).path, expr.span);
-        }
         return c_ty;
     }
 
-    if (ord(c_ty.kind) == ord(TY_ENUM)) {
-        etc_diag_error(self, "TYP-0181", "enum type is not callable; call a variant instead",
-            (self.current_unit as DriverUnit*).path, expr.span);
-    } else {
-        etc_diag_error(self, "TYP-0180", "expression is not callable",
-            (self.current_unit as DriverUnit*).path, expr.span);
-    }
+    etc_diag_error(self, "TYP-0180", "expression is not callable",
+        (self.current_unit as DriverUnit*).path, expr.span);
     type_free(c_ty);
     return null;
 }

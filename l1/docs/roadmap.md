@@ -420,6 +420,10 @@ file-watch design, and concurrency now belong to L2.
 
 ## Completed standalone plans
 
+- Feature [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
+  checks real-to-integer casts, preserves numeric source precision and adds `dea::fits`, `dea::try_cast` and
+  `dea::saturate` outside the stabilization gate.
+
 - Feature [l1/work/plans/features/closed/2026-08-30-typed-formatting-noref.md][typed-formatting] adds `std.format` with
   explicit `Value...` arguments, a bounded sequential-field grammar, structured errors, and locale-independent
   integer/real output in ordinary ARC strings. Existing print helpers remain available; generic writers belong to L2.
@@ -661,6 +665,7 @@ update to be promoted to an initiative or plan:
 [const-scalar-casts]: ../work/plans/features/closed/2026-06-18-stage1-const-scalar-casts-noref.md
 [contextual-array-literals]: ../work/plans/bug-fixes/closed/2026-06-17-stage1-contextual-array-literals-noref.md
 [contextual-null]: ../work/plans/bug-fixes/closed/2026-11-21-contextual-null-lowering-noref.md
+[conversions]: ../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [cross-platform-ci]: ../work/plans/bug-fixes/closed/2026-07-26-stage1-cross-platform-ci-regressions-noref.md
 [cstr-proposal]: ../work/proposals/cstr-and-c-string-guards.md
 [data-formats]: ../../l2/work/initiatives/0002-data-format-modules.md

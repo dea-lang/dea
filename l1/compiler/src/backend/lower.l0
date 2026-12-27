@@ -212,6 +212,80 @@ func be_emit_owned_expr_with_expected_type(self: Backend*, expr_id: ExprId, expe
 }
 
 /**
+ * Resolve the source width for an index or slice operand.
+ *
+ * @param self Backend holding the type information.
+ * @param id Typed integer expression.
+ * @return C type used to capture the operand before checking its range.
+ */
+func be_index_c_type(self: Backend*, id: ExprId) -> string {
+    with (let ty = be_expr_type(self, id) => type_free_opt(ty)) {
+        if (ty == null) return be_ice_string("[ICE-1898] missing type for index operand");
+        return cem_emit_type(ty as Type*);
+    }
+}
+
+/**
+ * Lower an indexed read or write, evaluating the base and index once in source order.
+ *
+ * @param self Backend state to update.
+ * @param expr Index expression.
+ * @param access_mode Runtime access mode for reads or writes.
+ * @return Checked element lvalue.
+ */
+func be_emit_index(self: Backend*, expr: ExprNode*, access_mode: string) -> string {
+    with (let base_ty_for_index = be_expr_type(self, expr.expr_a) => type_free_opt(base_ty_for_index)) {
+        if (base_ty_for_index == null) {
+            return be_ice_string("[ICE-1244] missing type for index base");
+        }
+        let base_ty = base_ty_for_index as Type*;
+        let array = ord(base_ty.kind) == ord(TY_ARRAY);
+        let raw_array_base = false;
+        let base_expr = expr_arena_get(be_current_expr_arena(self), be_unwrap_paren_expr_id(self, expr.expr_a));
+        if (array && ord(base_expr.kind) == ord(EX_INDEX)) {
+            with (let nested_base_ty = be_expr_type(self, base_expr.expr_a) => type_free_opt(nested_base_ty)) {
+                raw_array_base = nested_base_ty != null &&
+                    ord((nested_base_ty as Type*).kind) == ord(TY_ARRAY);
+            }
+        }
+
+        let final_base = "";
+        if (array && access_mode == "_RT_ACCESS_WRITE" && be_is_place_expr(self, expr.expr_a)) {
+            // A write needs the original storage. Nested raw rows already have
+            // a stable enclosing array and captured indexes.
+            final_base = be_emit_lvalue(self, expr.expr_a);
+            if (!raw_array_base && ord(base_expr.kind) != ord(EX_VAR_REF)) {
+                let address = cem_fresh_tmp(self.emitter, "array_ptr");
+                cem_emit_temp_decl(self.emitter, cem_emit_pointer_type(base_ty), address, "&(" + final_base + ")");
+                final_base = cem_emit_deref_lvalue(address);
+            }
+        } else {
+            final_base = be_emit_expr(self, expr.expr_a);
+            if (be_should_materialize_arc_temp(self, expr.expr_a, base_ty)) {
+                // Keep all array elements owned across an early index exit.
+                final_base = be_materialize_arc_temp(self, final_base, base_ty);
+            } else if (!array || (!raw_array_base && be_has_side_effects(self, expr.expr_a))) {
+                // Snapshot pointers and both slice fields before the index or RHS can change them.
+                let base_temp = cem_fresh_tmp(self.emitter, "base");
+                cem_emit_temp_decl(self.emitter, cem_emit_type(base_ty), base_temp, final_base);
+                final_base = base_temp;
+            }
+        }
+
+        let index_type = be_index_c_type(self, expr.expr_b);
+        let final_index = be_emit_expr(self, expr.expr_b);
+        // The assignment RHS may change even a plain variable between the check and the store.
+        if (!be_inert_literal(self, expr.expr_b)) {
+            let idx_temp = cem_fresh_tmp(self.emitter, "idx");
+            cem_emit_temp_decl(self.emitter, index_type, idx_temp, final_index);
+            final_index = idx_temp;
+        }
+
+        return be_emit_checked_index_lvalue(self, final_base, final_index, index_type, base_ty, raw_array_base, access_mode);
+    }
+}
+
+/**
  * Emit one local or module lvalue.
  *
  * @param self Backend state to inspect.
@@ -278,42 +352,7 @@ func be_emit_lvalue(self: Backend*, expr_id: ExprId) -> string {
                 return cem_emit_field_lvalue(c_obj_expr, expr.text_value, false);
             }
         }
-        EX_INDEX => {
-            let base_has_effects = be_has_side_effects(self, expr.expr_a);
-            let index_has_effects = be_has_side_effects(self, expr.expr_b);
-            with (let base_ty_for_index = be_expr_type(self, expr.expr_a) => type_free_opt(base_ty_for_index)) {
-                if (base_ty_for_index == null) {
-                    return be_ice_string("[ICE-1244] missing type for index base");
-                }
-                let raw_array_base = false;
-                let base_expr = expr_arena_get(be_current_expr_arena(self), expr.expr_a);
-                if (ord(base_expr.kind) == ord(EX_INDEX)) {
-                    with (let nested_base_ty = be_expr_type(self, base_expr.expr_a) => type_free_opt(nested_base_ty)) {
-                        raw_array_base = nested_base_ty != null &&
-                            ord((nested_base_ty as Type*).kind) == ord(TY_ARRAY);
-                    }
-                }
-
-                let final_base = be_emit_expr(self, expr.expr_a);
-                if (!raw_array_base && be_should_materialize_arc_temp(self, expr.expr_a, base_ty_for_index as Type*)) {
-                    /* Keep all array elements owned, including across an early index exit. */
-                    final_base = be_materialize_arc_temp(self, final_base, base_ty_for_index as Type*);
-                } else if (base_has_effects && !raw_array_base) {
-                    let base_temp = cem_fresh_tmp(self.emitter, "base");
-                    cem_emit_temp_decl(self.emitter, cem_emit_type(base_ty_for_index as Type*), base_temp, final_base);
-                    final_base = base_temp;
-                }
-
-                let final_index = be_emit_expr(self, expr.expr_b);
-                if (index_has_effects) {
-                    let idx_temp = cem_fresh_tmp(self.emitter, "idx");
-                    cem_emit_temp_decl(self.emitter, "dea_int", idx_temp, final_index);
-                    final_index = idx_temp;
-                }
-
-                return be_emit_checked_index_lvalue(self, final_base, final_index, base_ty_for_index as Type*, raw_array_base, "_RT_ACCESS_WRITE");
-            }
-        }
+        EX_INDEX => { return be_emit_index(self, expr, "_RT_ACCESS_WRITE"); }
         EX_PAREN => {
             return be_emit_lvalue(self, expr.expr_a);
         }
@@ -830,14 +869,13 @@ func be_emit_slice_descriptor(self: Backend*, expr: ExprNode*, expr_id: ExprId) 
         let elem_c = cem_emit_type((src_ty as Type*).inner as Type*);
 
         let src_ref = be_emit_expr(self, src_id);
-        if (be_has_side_effects(self, src_id)) {
-            if (src_is_array) {
-                src_ref = be_materialize_slice_array_temp(self, src_ref, src_id, src_ty as Type*, "slice_src");
-            } else {
-                let src_temp = cem_fresh_tmp(self.emitter, "slice_src");
-                cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), src_temp, src_ref);
-                src_ref = src_temp;
-            }
+        if (!src_is_array) {
+            // A later range argument may replace the source descriptor through an alias.
+            let src_temp = cem_fresh_tmp(self.emitter, "slice_src");
+            cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), src_temp, src_ref);
+            src_ref = src_temp;
+        } else if (be_has_side_effects(self, src_id)) {
+            src_ref = be_materialize_slice_array_temp(self, src_ref, src_id, src_ty as Type*, "slice_src");
         }
 
         let base_len = "(" + src_ref + ").len";
@@ -847,39 +885,28 @@ func be_emit_slice_descriptor(self: Backend*, expr: ExprNode*, expr_id: ExprId) 
         let base_data = "(" + src_ref + ").data";
 
         let start_c = "((dea_int)0)";
-        if (argc >= 2) {
-            let start_temp = cem_fresh_tmp(self.emitter, "slice_start");
-            cem_emit_temp_decl(self.emitter, "dea_int", start_temp, be_emit_expr(self, id_vec_get(args, 1)));
-            start_c = start_temp;
-        }
-        let count_c = "";
-        if (argc >= 3) {
-            let count_temp = cem_fresh_tmp(self.emitter, "slice_count");
-            cem_emit_temp_decl(self.emitter, "dea_int", count_temp, be_emit_expr(self, id_vec_get(args, 2)));
-            count_c = count_temp;
-        }
-
         let len_init = base_len;
-        if (argc == 2) {
-            ccb_emit(self.emitter.out, "if ((" + start_c + ") < 0 || (" + start_c + ") > " + base_len + ") {");
-            ccb_indent(self.emitter.out);
-            ccb_emit(self.emitter.out, "_rt_panic_oob(" + start_c + ", " + base_len + ");");
-            ccb_dedent(self.emitter.out);
-            ccb_emit(self.emitter.out, "}");
+        if (argc >= 2) {
+            let start_id = id_vec_get(args, 1);
+            let start_type = be_index_c_type(self, start_id);
+            let start_temp = cem_fresh_tmp(self.emitter, "slice_start");
+            cem_emit_temp_decl(self.emitter, start_type, start_temp, be_emit_expr(self, start_id));
+
+            // Evaluate both arguments before checking either range.
+            let count_temp = "";
+            let count_type = "";
+            if (argc == 3) {
+                let count_id = id_vec_get(args, 2);
+                count_type = be_index_c_type(self, count_id);
+                count_temp = cem_fresh_tmp(self.emitter, "slice_count");
+                cem_emit_temp_decl(self.emitter, count_type, count_temp, be_emit_expr(self, count_id));
+            }
+
+            start_c = be_emit_bounds_check(self, start_temp, start_type, base_len, true);
             len_init = "((" + base_len + ") - (" + start_c + "))";
-        } else if (argc == 3) {
-            let remaining_c = "((" + base_len + ") - (" + start_c + "))";
-            ccb_emit(self.emitter.out, "if ((" + start_c + ") < 0 || (" + start_c + ") > " + base_len + ") {");
-            ccb_indent(self.emitter.out);
-            ccb_emit(self.emitter.out, "_rt_panic_oob(" + start_c + ", " + base_len + ");");
-            ccb_dedent(self.emitter.out);
-            ccb_emit(self.emitter.out, "}");
-            ccb_emit(self.emitter.out, "if ((" + count_c + ") < 0 || (" + count_c + ") > " + remaining_c + ") {");
-            ccb_indent(self.emitter.out);
-            ccb_emit(self.emitter.out, "_rt_panic_oob(" + count_c + ", " + remaining_c + ");");
-            ccb_dedent(self.emitter.out);
-            ccb_emit(self.emitter.out, "}");
-            len_init = count_c;
+            if (argc == 3) {
+                len_init = be_emit_bounds_check(self, count_temp, count_type, len_init, true);
+            }
         }
 
         let len_temp = cem_fresh_tmp(self.emitter, "slice_len");
@@ -976,6 +1003,42 @@ func be_emit_positional_call_args(self: Backend*, expr: ExprNode*, func_ty: Type
 }
 
 /**
+ * Emit an integer conversion using the source domain and destination width.
+ *
+ * @param self Backend for nullable result temporaries.
+ * @param op Conversion intrinsic name or "as" for a checked real cast.
+ * @param value Lowered source, evaluated once.
+ * @param source Declared operand type.
+ * @param dst Resolved integer destination.
+ * @return Checked result, predicate, nullable value or saturated integer.
+ */
+func be_emit_integer_conversion(self: Backend*, op: string, value: string, source: Type*, dst: Type*) -> string {
+    let target = "DEA_TO_" + dst.name;
+    let call = "";
+    if (be_is_int_assignable(source)) {
+        let domain = "unsigned";
+        if (be_is_signed_int(source)) domain = "signed";
+        call = "_rt_convert_" + domain + "(" + cem_emit_cast(cem_emit_type(source), value) + ", " + target + ")";
+    } else {
+        let checked = "0";
+        if (op == "as") checked = "1";
+        let operand = value;
+        if (type_is_builtin(source, "float")) operand = cem_emit_cast("float", value);
+        call = "_rt_convert_real(" + operand + ", " + target + ", " + checked + ")";
+    }
+    if (op == "fits") return call + ".fits";
+    let field = ".unsigned_value";
+    if (be_is_signed_int(dst)) field = ".signed_value";
+    if (op == "try_cast") {
+        let tmp = cem_fresh_tmp(self.emitter, "conversion");
+        cem_emit_temp_decl(self.emitter, "dea_int_conversion", tmp, call);
+        return "((" + cem_opt_wrapper_name_for_inner(dst) + "){.has_value = " + tmp +
+            ".fits, .value = " + cem_emit_cast(cem_emit_type(dst), tmp + field) + "})";
+    }
+    return cem_emit_cast(cem_emit_type(dst), call + field);
+}
+
+/**
  * Emit one call expression.
  *
  * @param self Backend state to inspect.
@@ -993,6 +1056,19 @@ func be_emit_call(self: Backend*, expr_id: ExprId) -> string {
     if (ord(callee.kind) == ord(EX_VAR_REF) &&
         (resolution == null || (resolution as int) != ord(VAR_RES_LOCAL))) {
         callee_sym = be_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
+
+        if (dea_is_conversion(callee_sym)) {
+            let arg_id = id_vec_get(expr.ids as VectorBase*, 0);
+            with (let source = be_expr_type(self, arg_id) => type_free_opt(source),
+                  let dst = analysis_get_intrinsic_target(self.result, self.current_module as string, expr_id)
+                  => type_free_opt(dst)) {
+                if (source == null || dst == null) {
+                    return be_ice_string("[ICE-2275] missing integer conversion type");
+                }
+                return be_emit_integer_conversion(self, callee.text_value, be_emit_expr(self, arg_id),
+                    source as Type*, dst as Type*);
+            }
+        }
 
         if (dea_is_intrinsic_symbol(callee_sym, "sizeof") && expr.ids != null && vec_size(expr.ids as VectorBase*) == 1) {
             let arg = expr_arena_get(be_current_expr_arena(self), id_vec_get(expr.ids as VectorBase*, 0));
@@ -1480,6 +1556,9 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 with (let result_ty = be_expr_type(self, expr_id) => type_free_opt(result_ty)) {
                     if (result_ty != null) {
                         let signed_ty = result_ty as Type*;
+                        if (type_is_builtin(signed_ty, "byte") || type_is_builtin(signed_ty, "ushort")) {
+                            return cem_emit_cast(cem_emit_type(signed_ty), cem_emit_unary_op("-", c_inner));
+                        }
                         if (type_is_builtin(signed_ty, "tiny") || type_is_builtin(signed_ty, "short")) {
                             return cem_emit_checked_narrow_cast(cem_emit_type(signed_ty),
                                 cem_emit_checked_int_sub("0", c_inner));
@@ -1509,42 +1588,7 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
         }
         EX_BINARY => { return be_emit_binary_op(self, expr_id); }
         EX_CALL => { return be_emit_call(self, expr_id); }
-        EX_INDEX => {
-            let base_has_effects = be_has_side_effects(self, expr.expr_a);
-            let index_has_effects = be_has_side_effects(self, expr.expr_b);
-            with (let base_ty_for_index = be_expr_type(self, expr.expr_a) => type_free_opt(base_ty_for_index)) {
-                if (base_ty_for_index == null) {
-                    return be_ice_string("[ICE-1898] missing type for index base");
-                }
-                let raw_array_base = false;
-                let base_expr = expr_arena_get(be_current_expr_arena(self), expr.expr_a);
-                if (ord(base_expr.kind) == ord(EX_INDEX)) {
-                    with (let nested_base_ty = be_expr_type(self, base_expr.expr_a) => type_free_opt(nested_base_ty)) {
-                        raw_array_base = nested_base_ty != null &&
-                            ord((nested_base_ty as Type*).kind) == ord(TY_ARRAY);
-                    }
-                }
-
-                let final_base = be_emit_expr(self, expr.expr_a);
-                if (!raw_array_base && be_should_materialize_arc_temp(self, expr.expr_a, base_ty_for_index as Type*)) {
-                    /* Keep all array elements owned, including across an early index exit. */
-                    final_base = be_materialize_arc_temp(self, final_base, base_ty_for_index as Type*);
-                } else if (base_has_effects && !raw_array_base) {
-                    let base_temp = cem_fresh_tmp(self.emitter, "base");
-                    cem_emit_temp_decl(self.emitter, cem_emit_type(base_ty_for_index as Type*), base_temp, final_base);
-                    final_base = base_temp;
-                }
-
-                let final_index = be_emit_expr(self, expr.expr_b);
-                if (index_has_effects) {
-                    let idx_temp = cem_fresh_tmp(self.emitter, "idx");
-                    cem_emit_temp_decl(self.emitter, "dea_int", idx_temp, final_index);
-                    final_index = idx_temp;
-                }
-
-                return be_emit_checked_index_lvalue(self, final_base, final_index, base_ty_for_index as Type*, raw_array_base, "_RT_ACCESS_READ");
-            }
-        }
+        EX_INDEX => { return be_emit_index(self, expr, "_RT_ACCESS_READ"); }
         EX_FIELD => {
             with (let obj_ty = be_expr_type(self, expr.expr_a) => type_free_opt(obj_ty)) {
                 let c_obj = be_emit_expr(self, expr.expr_a);
@@ -1574,6 +1618,14 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
 
                 if (src_ty != null && type_equals(src_ty as Type*, dst_ty as Type*)) {
                     return c_inner;
+                }
+
+                if (src_ty != null && (type_is_builtin(src_ty as Type*, "float") ||
+                    type_is_builtin(src_ty as Type*, "double"))) {
+                    if (be_is_int_assignable(dst_ty)) {
+                        return be_emit_integer_conversion(self, "as", c_inner, src_ty as Type*, dst_ty as Type*);
+                    }
+                    if (type_is_builtin(dst_ty as Type*, "float")) return "_rt_narrow_float(" + c_inner + ")";
                 }
 
                 if (src_ty != null &&

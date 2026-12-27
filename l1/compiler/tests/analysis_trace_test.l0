@@ -43,6 +43,10 @@ func test_analysis_ok_main() {
         assert(!analysis_has_errors(result), "expected no analysis errors for ok_main");
         assert(analysis_diag_count(result) == 0, "expected zero diagnostics for ok_main");
         analysis_result_free(result);
+        sp_add_project_root(sp, "compiler/tests/fixtures/typing");
+        let conversions = analysis_analyze_entry(sp, "typing_conversions_ok", cfg);
+        assert(!analysis_has_errors(conversions), "expected conversions to analyze");
+        analysis_result_free(conversions);
     }
     sp_free(sp);
 }

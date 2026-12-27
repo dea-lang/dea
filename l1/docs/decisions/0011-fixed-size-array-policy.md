@@ -1,7 +1,7 @@
 # ADR-0011: Fixed-Size Array Policy
 
 - Decision date: 2026-05-10
-- Last edited: 2026-12-15
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -21,8 +21,9 @@ expression:
   when the element type has a valid default under [docs/decisions/0030-valid-default-initialization.md][defaults-adr].
   Apply the same rule to nested rows after choosing between an outer literal and a row fill.
 - Array fill constructor: `T[N](value)` fills all elements with `value`.
-- Array indexing is **safe**: generated code evaluates base and index once, checks `index < 0 || index >= N`, and calls
-  `_rt_panic_oob(index, N)` on failure.
+- Array indexing evaluates the base and index once and checks `index < 0 || index >= N` before narrowing the index. The
+  check uses the operand's full integer range for both reads and writes. A panic reports the offending value. An
+  assignment keeps the checked index even if the right-hand side changes the variable that supplied it.
 - Raw pointer indexing (`ptr[i]` where `ptr: T*`) remains a source-unsafe operation and requires an `unsafe func` body
   (see [ADR-0010][adr-unsafe]); checked runtime builds may still validate the access dynamically.
 
@@ -50,6 +51,7 @@ expression:
 - [l1/work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md][const-contexts]
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
 - [work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md][defaults]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
@@ -59,6 +61,7 @@ expression:
 [adr-unsafe]: 0010-unsafe-marker-and-raw-pointer-indexing.md
 [arrays]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
 [const-contexts]: ../../work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [defaults]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md
 [defaults-adr]: ../../../docs/decisions/0030-valid-default-initialization.md
 [design-decisions]: ../reference/design-decisions.md

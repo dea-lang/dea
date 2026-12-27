@@ -946,6 +946,31 @@ dea_ulong _rt_ulshl(dea_ulong a, dea_ulong b);
 /* Shift an unsigned 64-bit integer right with a checked count. */
 dea_ulong _rt_ulshr(dea_ulong a, dea_ulong b);
 
+/* Destination indexes for the runtime integer range table. */
+typedef enum {
+    DEA_TO_tiny, DEA_TO_byte, DEA_TO_short, DEA_TO_ushort,
+    DEA_TO_int, DEA_TO_uint, DEA_TO_long, DEA_TO_ulong
+} dea_int_target;
+
+/* Read the saturated payload in the destination's signedness. */
+typedef struct {
+    dea_bool fits;
+    dea_long signed_value;
+    dea_ulong unsigned_value;
+} dea_int_conversion;
+
+/* Convert a signed integer to the selected integer range. */
+dea_int_conversion _rt_convert_signed(dea_long value, dea_int_target target);
+
+/* Convert an unsigned integer to the selected integer range. */
+dea_int_conversion _rt_convert_unsigned(dea_ulong value, dea_int_target target);
+
+/* Truncate a real to the selected integer range. */
+dea_int_conversion _rt_convert_real(double value, dea_int_target target, dea_bool checked);
+
+/* Round binary64 to binary32 with signed infinity on overflow. */
+float _rt_narrow_float(double value);
+
 /* Checked cast from signed 64-bit to dea_tiny. */
 dea_tiny _rt_cast_dea_tiny_from_signed(dea_long value);
 

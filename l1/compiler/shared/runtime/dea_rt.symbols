@@ -20,6 +20,9 @@ _rt_cast_dea_ushort_from_signed
 _rt_cast_dea_ushort_from_unsigned
 _rt_check_index_ptr_site_slow
 _rt_check_ptr_site_slow
+_rt_convert_real
+_rt_convert_signed
+_rt_convert_unsigned
 _rt_dea_string_from_const_literal
 _rt_drop_begin_impl
 _rt_drop_finish_impl
@@ -53,6 +56,7 @@ _rt_narrow_dea_tiny
 _rt_narrow_dea_uint
 _rt_narrow_dea_ulong
 _rt_narrow_dea_ushort
+_rt_narrow_float
 _rt_new_dea_string
 _rt_panic
 _rt_panic_fmt

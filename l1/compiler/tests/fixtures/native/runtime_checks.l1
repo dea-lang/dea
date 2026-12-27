@@ -83,6 +83,30 @@ unsafe func check_map() -> bool {
 }
 
 /**
+ * Force two eager argument evaluations.
+ *
+ * @param a First argument.
+ * @param b Second argument.
+ * @return First argument.
+ */
+func first(a: int, b: int) -> int {
+    return a;
+}
+
+/**
+ * Check the offset before an absent assignment value can propagate.
+ *
+ * @param p Destination pointer.
+ * @param index Wide offset.
+ * @param input Optional value.
+ * @return Zero for a completed store.
+ */
+unsafe func store_optional(p: int*, index: long, input: int?) -> int? {
+    p[index] = input?;
+    return 0;
+}
+
+/**
  * Exercise one operation per process so an earlier failure cannot mask a later one.
  *
  * @param op Requested operation.
@@ -102,6 +126,18 @@ unsafe func probe(op: string, zero: int) -> int {
     if (op == "multiply") { return hi * (one + 1); }
     if (op == "narrow") { return ((255 + one) as byte) as int; }
     if (op == "negative") { return ((-one) as byte) as int; }
+    if (op == "real_literal") { return 2147483647.0f as int; }
+    if (op == "real_finite") { return ((-1.0 - (zero as double)) as byte) as int; }
+    if (op == "real_nan") { return (0.0 / (zero as double)) as int; }
+    if (op == "real_narrow") { return (1.0e39 as float) as int; }
+    if (op == "real_wrap") {
+        let wrapped: int? = 2147483647.0f as int;
+        return wrapped as int;
+    }
+    if (op == "real_first") { return (2147483647.0f as int) + one / zero; }
+    if (op == "real_second") { return one / zero + (2147483647.0f as int); }
+    if (op == "real_args") { return first(2147483647.0f as int, one / zero); }
+    if (op == "real_source") { return dea::saturate(one / zero, int); }
     if (op == "absent") { return value(zero != 0) as int; }
     if (op == "null_pointer") { return *(cell(zero != 0) as int*); }
     if (op == "static_write") {
@@ -164,6 +200,35 @@ unsafe func probe(op: string, zero: int) -> int {
     if (op == "expired") { return *foreign; }
     let items: int[2] = [10, 20];
     let view: int[] = items;
+    let large: long = 4294967296;
+    let huge: ulong = 18446744073709551615;
+    if (op == "wide_read") { return items[(large)]; }
+    if (op == "wide_write") { items[4294967296.0 as long] = 9; return items[0]; }
+    if (op == "wide_slice_read") { return view[-large]; }
+    if (op == "wide_slice_write") { view[(large as ulong) + (one as ulong)] = 9; return items[1]; }
+    if (op == "wide_uint") { return view[(large - one) as uint]; }
+    if (op == "wide_unsigned") { return items[(huge)]; }
+    if (op == "wide_pointer") {
+        let p = new int(0);
+        let item = p[large];
+        drop p;
+        return item;
+    }
+    if (op == "wide_pointer_store") {
+        let p = new int(0);
+        p[huge] = dea::try_cast(one / zero, int) as int;
+        drop p;
+        return 1;
+    }
+    if (op == "wide_pointer_optional") {
+        let p = new int(0);
+        let result = store_optional(p, large, null);
+        drop p;
+        if (result == null) return 1;
+        return 2;
+    }
+    if (op == "wide_start") { return len(slice(items, large, zero)); }
+    if (op == "wide_count") { return len(slice(view, one, large)); }
     if (op == "array_low") { return items[-one]; }
     if (op == "array_high") { return items[one + 1]; }
     if (op == "slice_low") { return view[-one]; }
@@ -181,6 +246,11 @@ unsafe func probe(op: string, zero: int) -> int {
     let d = zero as double;
     if (!is_inf_f(1.0f / f) || !is_nan_f(f / f)) { return 15; }
     if (!is_inf_d(1.0 / d) || !is_nan_d(d / d)) { return 16; }
+    if (!dea::fits(2147483647.0, int) || 2147483647.0 as int != hi || dea::fits(2147483647.0f, int)) return 18;
+    let overflow = 1.0e39 as float;
+    if (!is_inf_f(overflow) || overflow < 0.0f || dea::saturate(overflow, int) != hi) return 19;
+    if (dea::try_cast(f / f, ulong) != null || dea::saturate(d / d, byte) != 0) return 20;
+    if (zero != 0 && (2147483647.0f as int) == 1) return 21;
     if (op != "valid") { return 5; }
     if (hi + zero != hi || lo - zero != lo || hi * one != hi) { return 6; }
     if (lo / one != lo || lo % one != 0 || (lo + one) / -one != hi) { return 7; }

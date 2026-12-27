@@ -1,0 +1,235 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module util.real;
+
+import std.string;
+import std.text;
+import util.numbers;
+
+/**
+ * Positive decimal magnitude equal to digits times ten to the given power.
+ */
+struct RealDecimal {
+    digits: string;
+    power: int;
+}
+
+/**
+ * Multiply decimal digits by a small factor and add a carry.
+ *
+ * @param digits Unsigned decimal coefficient.
+ * @param factor Multiplier no greater than 2^26, keeping every step in int.
+ * @param carry Initial addend, zero or one.
+ * @return Product plus addend.
+ */
+func real_multiply(digits: string, factor: int, carry: int) -> string {
+    with (let buf = cb_create() => cb_free(buf)) {
+        for (let i = len_s(digits) - 1; i >= 0; i = i - 1) {
+            let n = to_digit(char_at_s(digits, i)) * factor + carry;
+            cb_append(buf, digit_to_char(n % 10));
+            carry = n / 10;
+        }
+        while (carry > 0) {
+            cb_append(buf, digit_to_char(carry % 10));
+            carry = carry / 10;
+        }
+        cb_reverse(buf);
+        return cb_to_string(buf);
+    }
+}
+
+/**
+ * Scale exactly by a signed power of two using 2^-k = 5^k * 10^-k.
+ *
+ * @param input Input magnitude.
+ * @param shift Binary exponent adjustment.
+ * @return Scaled magnitude.
+ */
+func real_scale(input: RealDecimal, shift: int) -> RealDecimal {
+    let value = input;
+    while (shift != 0) {
+        let factor = 1;
+        if (shift > 0) {
+            while (shift > 0 && factor < 67108864) {
+                factor = factor * 2;
+                shift = shift - 1;
+            }
+        } else {
+            while (shift < 0 && factor < 48828125) {
+                factor = factor * 5;
+                value.power = value.power - 1;
+                shift = shift + 1;
+            }
+        }
+        value.digits = real_multiply(value.digits, factor, 0);
+    }
+    return value;
+}
+
+/**
+ * Round a scaled decimal magnitude to an integer, breaking ties to even.
+ *
+ * @param value Exact coefficient and decimal power.
+ * @param sticky Whether the input had additional nonzero digits.
+ * @return Nearest integer significand.
+ */
+func real_significand(value: RealDecimal, sticky: bool) -> string {
+    let digits = value.digits;
+    let cut = len_s(digits) + value.power;
+    if (cut < 0) return "0";
+    if (value.power >= 0) {
+        for (let i = 0; i < value.power; i = i + 1) { digits = digits + "0"; }
+        return digits;
+    }
+    let whole = "0";
+    if (cut > 0) whole = slice_s(digits, 0, cut);
+    let next = char_at_s(digits, cut);
+    if (next == '5') {
+        for (let i = cut + 1; i < len_s(digits); i = i + 1) {
+            if (char_at_s(digits, i) != '0') sticky = true;
+        }
+        if (!sticky && to_digit(char_at_s(whole, len_s(whole) - 1)) % 2 == 0) return whole;
+    }
+    if (next < '5') return whole;
+    return real_multiply(whole, 1, 1);
+}
+
+/**
+ * Spell an exact finite dyadic value in the decimal grammar shared by C and L1.
+ *
+ * @param value Nonzero rounded magnitude.
+ * @return Unsigned decimal with a fractional part.
+ */
+func real_decimal_text(value: RealDecimal) -> string {
+    let digits = value.digits;
+    let end = len_s(digits);
+    let point = end + value.power;
+    while (end > 1 && char_at_s(digits, end - 1) == '0') { end = end - 1; }
+    with (let buf = cb_create() => cb_free(buf)) {
+        if (point <= 0) {
+            cb_append_s(buf, "0.");
+            for (let i = point; i < 0; i = i + 1) { cb_append(buf, '0'); }
+            cb_append_slice(buf, digits, 0, end);
+        } else if (point >= end) {
+            cb_append_slice(buf, digits, 0, end);
+            for (let i = end; i < point; i = i + 1) { cb_append(buf, '0'); }
+            cb_append_s(buf, ".0");
+        } else {
+            cb_append_slice(buf, digits, 0, point);
+            cb_append(buf, '.');
+            cb_append_slice(buf, digits, point, end - point);
+        }
+        return cb_to_string(buf);
+    }
+}
+
+/**
+ * Round one decimal literal to binary32 or binary64 without host floating arithmetic.
+ * Every binary64 rounding boundary has at most 768 significant decimal digits
+ * (a 54-bit integer times at most 5^1075). Keeping 800 and a sticky bit therefore
+ * distinguishes exact halfway inputs even for arbitrarily long decimal tails.
+ *
+ * @param text Signed decimal integer or real, optionally suffixed.
+ * @param single Select binary32 instead of binary64.
+ * @return Exact target-typed decimal or signed canonical overflow literal.
+ */
+func real_round(text: string, single: bool) -> string {
+    let sign = "";
+    let suffix = "";
+    let precision = 53;
+    let minimum = -1074;
+    let maximum = 971;
+    let limit = "9007199254740992";
+    if (single) {
+        suffix = "f";
+        precision = 24;
+        minimum = -149;
+        maximum = 104;
+        limit = "16777216";
+    }
+    let i = 0;
+    if (starts_with_s(text, "-")) {
+        sign = "-";
+        i = 1;
+    }
+    let zero = sign + "0.0" + suffix;
+    let infinity = sign + "1.0e999" + suffix;
+    let point = 0;
+    let fraction = false;
+    let sticky = false;
+    let digits = "";
+    with (let buf = cb_create() => cb_free(buf)) {
+        while (i < len_s(text)) {
+            let ch = char_at_s(text, i);
+            if (ch == 'e' || ch == 'f') break;
+            i = i + 1;
+            if (ch == '.') {
+                fraction = true;
+                continue;
+            }
+            if (!fraction) point = point + 1;
+            if (cb_size(buf) == 0 && ch == '0') {
+                point = point - 1;
+            } else if (cb_size(buf) < 800) {
+                cb_append(buf, ch);
+            } else if (ch != '0') {
+                sticky = true;
+            }
+        }
+        digits = cb_to_string(buf);
+    }
+    if (digits == "") return zero;
+    if (i < len_s(text) && char_at_s(text, i) == 'e') {
+        i = i + 1;
+        let negative = char_at_s(text, i) == '-';
+        if (negative || char_at_s(text, i) == '+') i = i + 1;
+        let exponent = 0;
+        while (i < len_s(text) && is_digit(char_at_s(text, i))) {
+            if (exponent > 214748363) {
+                if (negative) return zero;
+                return infinity;
+            }
+            exponent = exponent * 10 + to_digit(char_at_s(text, i));
+            i = i + 1;
+        }
+        if (negative) {
+            if (point < -324) return zero;
+            if (exponent > 324 && point < exponent - 324) return zero;
+            point = point - exponent;
+        } else {
+            if (point > 309 || point > 309 - exponent) return infinity;
+            point = point + exponent;
+        }
+    }
+    if (point > 309) return infinity;
+    if (point < -323) return zero;
+
+    // Start just below the binade, then increase the quantum until the
+    // unrounded significand fits. Subnormals share the minimum quantum.
+    let quantum = ((point - 1) * 3322) / 1000 - precision - 1;
+    if (quantum < minimum) quantum = minimum;
+    if (quantum > maximum) return infinity;
+    let value = RealDecimal(digits, point - len_s(digits));
+    value = real_scale(value, -quantum);
+    while (true) {
+        let cut = len_s(value.digits) + value.power;
+        if (cut < len_s(limit)) break;
+        if (cut == len_s(limit) && value.power <= 0 &&
+            bigint_compare_digits(slice_s(value.digits, 0, cut), limit) < 0) break;
+        // A positive decimal power requires padding the integral part.
+        if (cut == len_s(limit) && value.power > 0 &&
+            bigint_compare_digits(real_significand(value, false), limit) < 0) break;
+        quantum = quantum + 1;
+        if (quantum > maximum) return infinity;
+        value = real_scale(value, -1);
+    }
+    let rounded = real_significand(value, sticky);
+    if (rounded == "0") return zero;
+    if (quantum == maximum && rounded == limit) return infinity;
+    let result = RealDecimal(rounded, 0);
+    result = real_scale(result, quantum);
+    return sign + real_decimal_text(result) + suffix;
+}

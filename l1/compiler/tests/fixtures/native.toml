@@ -124,6 +124,8 @@ typing_const_ok_dep = { expect = "accept", support = true }
 typing_const_value_contexts_ok = { expect = "accept", warnings = ["TYP-0031"] }
 typing_contextual_array_literals_err = "TYP-0802"
 typing_contextual_array_literals_ok = "accept"
+typing_conversions_err = "TYP-0860"
+typing_conversions_ok = { expect = "accept", warnings = ["TYP-0111"], compile = true, exit = 0 }
 typing_dea_import_shadow_helper = { expect = "accept", warnings = ["RES-0021"], support = true }
 typing_dea_import_shadow_main = { expect = "accept", warnings = ["RES-0021", "RES-0021"], imports = ["dea", "typing_dea_import_shadow_helper"] }
 typing_dea_intrinsic_ref_err = "TYP-0244"

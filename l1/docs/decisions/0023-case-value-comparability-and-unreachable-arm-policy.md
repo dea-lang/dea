@@ -1,7 +1,7 @@
 # ADR-0023: L1 Case Value Comparability and Unreachable-Arm Policy
 
 - Decision date: 2026-06-08
-- Last edited: 2026-07-27
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -31,6 +31,10 @@ An always-false arm is accepted with warning `TYP-0111`. It is not a viable runt
 definite-return analysis, but its body is still type-checked. Lowering must omit the arm or emit an explicitly false
 condition; it must not materialize an overflowing C label, unsafe cast, or checked arithmetic operation.
 
+Compare each integer arm's exact value with the scrutinee range, including named constants above the bootstrap
+compiler's `int` maximum. Use the mathematical integer value as the duplicate key for viable arms. Radix, padding,
+declared width and interface serialization cannot change the result.
+
 Real-valued arms use ordinary real equality. This decision introduces no special NaN matching behavior.
 
 ## Rationale
@@ -54,6 +58,7 @@ skipping semantic analysis of statically impossible arm bodies.
 
 - [l1/work/plans/bug-fixes/closed/2026-06-08-stage1-case-builtin-literal-support-noref.md][case-plan]
 - [work/plans/tools/closed/2026-07-27-shared-historical-adr-backlog-publication-noref.md][publication-plan]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
@@ -63,6 +68,7 @@ skipping semantic analysis of statically impossible arm bodies.
 - [l1/docs/reference/grammar.md][grammar]: accepted `case` arm value forms
 
 [case-plan]: ../../work/plans/bug-fixes/closed/2026-06-08-stage1-case-builtin-literal-support-noref.md
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [diagnostics]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [grammar]: ../reference/grammar.md

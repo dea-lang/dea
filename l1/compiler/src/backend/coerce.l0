@@ -301,31 +301,7 @@ func be_common_int_type(left: Type*, right: Type*) -> Type*? {
     if (!be_is_int_assignable(left) || !be_is_int_assignable(right)) {
         return null;
     }
-    if ((type_is_builtin(left, "tiny") || type_is_builtin(left, "byte") || type_is_builtin(left, "short") ||
-         type_is_builtin(left, "ushort") || type_is_builtin(left, "int")) &&
-        (type_is_builtin(right, "tiny") || type_is_builtin(right, "byte") || type_is_builtin(right, "short") ||
-         type_is_builtin(right, "ushort") || type_is_builtin(right, "int"))) {
-        return type_builtin_int();
-    }
-    if ((type_is_builtin(left, "byte") || type_is_builtin(left, "ushort") || type_is_builtin(left, "uint")) &&
-        (type_is_builtin(right, "byte") || type_is_builtin(right, "ushort") || type_is_builtin(right, "uint"))) {
-        return type_builtin_uint();
-    }
-    if ((type_is_builtin(left, "tiny") || type_is_builtin(left, "byte") || type_is_builtin(left, "short") ||
-         type_is_builtin(left, "ushort") || type_is_builtin(left, "int") || type_is_builtin(left, "uint") ||
-         type_is_builtin(left, "long")) &&
-        (type_is_builtin(right, "tiny") || type_is_builtin(right, "byte") || type_is_builtin(right, "short") ||
-         type_is_builtin(right, "ushort") || type_is_builtin(right, "int") || type_is_builtin(right, "uint") ||
-         type_is_builtin(right, "long"))) {
-        return type_builtin_long();
-    }
-    if ((type_is_builtin(left, "byte") || type_is_builtin(left, "ushort") || type_is_builtin(left, "uint") ||
-         type_is_builtin(left, "ulong")) &&
-        (type_is_builtin(right, "byte") || type_is_builtin(right, "ushort") || type_is_builtin(right, "uint") ||
-         type_is_builtin(right, "ulong"))) {
-        return type_builtin_ulong();
-    }
-    return null;
+    return type_builtin_from_name(type_common_int_name(left.name, right.name));
 }
 
 /**
@@ -380,6 +356,11 @@ func be_convert_expr_with_expected_type(self: Backend*, c_expr: string, natural_
         return cem_emit_some_value_for_nullable(expected, payload);
     }
 
+    // Only the integer constant exception in etc_check_assign_expr reaches this path.
+    if (type_is_builtin(natural, "int") &&
+        (type_is_builtin(expected, "float") || type_is_builtin(expected, "double"))) {
+        return cem_emit_cast(cem_emit_type(expected), c_expr);
+    }
     if (type_can_widen_int(expected, natural)) {
         return cem_emit_widen_int(c_expr, natural, expected);
     }

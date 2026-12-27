@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-12-22
+Version: 2026-12-27
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -552,7 +552,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0191` | All     | Struct constructor argument count mismatch                                                             |
 | `TYP-0200` | All     | Variant has no type information                                                                        |
 | `TYP-0201` | All     | Variant constructor argument count mismatch                                                            |
-| `TYP-0210` | All     | Index expression must have type `int`                                                                  |
+| `TYP-0210` | All     | Index expression must have type `int` (L1 also accepts other builtin integer types)                    |
 | `TYP-0211` | All     | Cannot index into a nullable base expression                                                           |
 | `TYP-0212` | L0 only | Cannot index into expression of the given type; indexing is not yet supported                          |
 | `TYP-0213` | L1+     | Cannot index into a non-pointer expression                                                             |
@@ -633,6 +633,9 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0817` | L1+     | Array length constant is not positive                                                                  |
 | `TYP-0818` | L1      | Slice backing does not provably outlive destination binding or storage                                 |
 | `TYP-0819` | L1      | Omitted array elements require a valid default for the element type                                    |
+| `TYP-0860` | L1      | Numeric conversion intrinsic requires exactly two arguments                                            |
+| `TYP-0861` | L1      | Numeric conversion intrinsic requires a non-nullable integer or real source                            |
+| `TYP-0862` | L1      | Numeric conversion intrinsic requires a non-nullable integer destination type                          |
 | `TYP-9209` | All     | Internal error: variant does not produce enum type                                                     |
 | `TYP-9288` | All     | Internal error: 'new' outside function context                                                         |
 | `TYP-9289` | All     | Internal error: missing module environment for the current function                                    |

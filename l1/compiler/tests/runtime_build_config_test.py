@@ -128,6 +128,31 @@ def hash_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_float_guard(compiler: str, root: Path) -> None:
+    """Reject unsafe runtime-only flags with independent build stamps.
+
+    Args:
+        compiler: Selected runtime driver.
+        root: Isolated test directory.
+
+    Raises:
+        AssertionError: A supported unsafe mode bypasses the runtime guard.
+    """
+    for option in ("-ffast-math", "-ffinite-math-only"):
+        probe = subprocess.run(
+            [compiler, option, "-E", "-x", "c", "-"], input="#ifdef __TINYC__\ntinycc\n#endif\n",
+            text=True, capture_output=True, check=False,
+        )
+        if probe.returncode or "tinycc" in probe.stdout:
+            continue
+        result = subprocess.run(
+            ["make", "runtime", f"L1_BUILD_DIR={root / option}", f"L1_RUNTIME_CC={compiler}",
+             "L1_TCC_OBJ_CC=", f"RUNTIME_CFLAGS=-std=c99 {option}"],
+            cwd=L1_ROOT, text=True, capture_output=True, timeout=120, check=False,
+        )
+        assert result.returncode and "L1 conversions reject" in result.stderr, (option, result)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -146,6 +171,7 @@ def main() -> int:
                 )
         compiler, invocation_marker = compiler_path_for_shell_regression(resolved_compiler, tmp_dir)
 
+        check_float_guard(resolved_compiler, tmp_dir)
         first = require_runtime_build(build_dir, compiler)
         if invocation_marker is not None and not invocation_marker.is_file():
             raise AssertionError("runtime build did not invoke the selected compiler wrapper")

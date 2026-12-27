@@ -110,6 +110,24 @@ static int check_floating_negation(void) {
     return 0;
 }
 
+/**
+ * Check all non-panicking conversions or select one checked failure.
+ *
+ * @param selected Negative for all controls or the index of a failing cast.
+ * @return Zero for successful controls, nonzero on mismatch or a missing panic.
+ */
+static int check_conversions(int selected) {
+#define CONVERSION(index, name, x, expected, ok) \
+    if ((selected < 0 || selected == index) && !name(x, expected, ok, ok || selected >= 0)) { \
+        fprintf(stderr, "conversion %d: %s(%s) expected %s, fits %d\n", index, #name, #x, #expected, ok); \
+        return 1; \
+    }
+#include "conversion_cases.h"
+#undef CONVERSION
+    puts("ok");
+    return selected >= 0;
+}
+
 #define SIGNED_UNARY(name, type) \
     if (strcmp(argv[1], #name) == 0) { \
         printf("%" PRId64 "\n", (int64_t)name((type)signed_argument(argv[2]))); return 0; \
@@ -143,6 +161,7 @@ static int check_floating_negation(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "once") == 0) return check_single_evaluation();
     if (argc == 2 && strcmp(argv[1], "float") == 0) return check_floating_negation();
+    if (argc == 3 && strcmp(argv[1], "convert") == 0) return check_conversions(atoi(argv[2]));
     if (argc != 4) return 2;
     SIGNED_UNARY(neg_tiny, dea_tiny)
     SIGNED_UNARY(neg_short, dea_short)

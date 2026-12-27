@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-22
+Version: 2026-12-27
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -246,15 +246,44 @@ target is acceptable.
 Current enforcement:
 
 - generated C includes `float.h` and `math.h` and rejects targets that do not provide `INFINITY` and `NAN`
-- generated C rejects targets unless `FLT_RADIX == 2`, `FLT_MANT_DIG == 24`, `FLT_MAX_EXP == 128`, `DBL_MANT_DIG == 53`,
-  and `DBL_MAX_EXP == 1024`
+- generated C requires `FLT_RADIX == 2`, `FLT_MANT_DIG == 24`, `FLT_MIN_EXP == -125`, `FLT_MAX_EXP == 128`,
+  `DBL_MANT_DIG == 53`, `DBL_MIN_EXP == -1021` and `DBL_MAX_EXP == 1024`
 - generated C rejects macro-visible fast-math configurations such as `__FAST_MATH__` and MSVC `/fp:fast`
 - build/run mode also rejects known-invalid explicit `L1_CFLAGS` / `--c-options` such as `-ffast-math`, `-Ofast`,
   `-ffinite-math-only`, `-fno-signed-zeros`, `-funsafe-math-optimizations`, `-fassociative-math`, and
   `-freciprocal-math`
 
-This keeps plain C lowering honest: `float` and `double` remain direct C scalars only on hosts whose representation and
-build mode preserve the L1 floating-point contract.
+The runtime compiles `dea_rt_math.c` separately. Both translation units check these formats and reject fast-math,
+finite-only and MSVC `/fp:fast` macros. TinyCC reports a nonzero `__FINITE_MATH_ONLY__` even in its ordinary mode, so
+only that macro has a TinyCC exception. The runtime guard applies to all check modes, tracing and managed preparation,
+including independent `L1_RUNTIME_CC` and `RUNTIME_CFLAGS` selections.
+
+### Numeric conversion lowering
+
+The compiler rounds literals with decimal digits and integer powers of two and five. It keeps a sticky bit for discarded
+nonzero digits, rounds ties to even and emits exact typed decimals or signed C infinity constants. `_rt_narrow_float`
+handles NaNs, infinities and both overflow intervals before narrowing a finite binary64 operand. Between `FLT_MAX` and
+the midpoint `2^128 - 2^103`, the result is the signed finite maximum. At or beyond the midpoint it is signed infinity.
+The native cast runs only within the finite binary32 range.
+
+`_rt_convert_real` receives a single evaluated operand at its L1 precision, widening binary32 exactly. It rejects NaN
+and tests the following exact binary64 bounds before any C integer cast.
+
+| Destination                 | Lower bound        | Exclusive upper bound |
+| --------------------------- | ------------------ | --------------------- |
+| Unsigned width `w`          | `x > -1`           | `2^w`                 |
+| Signed width `w` through 32 | `x > -2^(w-1) - 1` | `2^(w-1)`             |
+| `long`                      | `x >= -2^63`       | `2^63`                |
+
+No binary64 value lies strictly between `-2^63 - 1` and `-2^63`. The upper half of `ulong` is converted after
+subtracting `2^63`, then restoring the high bit. Checked failures report `non-finite real to <T> cast` or
+`real to <T> cast overflow` through the arithmetic panic path, independently of pointer checks.
+
+The three conversion intrinsics read the success flag and saturated payload from the same real helper or the
+corresponding signed or unsigned integer helper. Integer lowering restores `byte` and `ushort` width after unary minus.
+Range comparisons retain the full integer domain. `try_cast` saves one result before constructing the nullable wrapper.
+Only the source contributes startup reads or runtime effects. These helpers need neither `sys.real` nor additional host
+math linkage.
 
 ### Structs, enums, pointers, and nullable values
 
@@ -350,22 +379,28 @@ Key rules:
 - raw-pointer indexing inside `unsafe func` lowers through runtime pointer validation in checked and `--check-basic`
   builds, with basic mode retaining exact-base validation while eliding interior treap lookups, and to direct C indexing
   in `--unchecked` builds; side-effectful lvalue bases or indexes are captured once so writes preserve single evaluation
-  of both operands
+  of both operands. In every mode, store the checked conversion of a wide or unsigned offset in a `dea_int` temporary
+  before evaluating the assignment value, which may have side effects or propagate absence
 - dereference lvalues group the complete C pointer operand as `(*(operand))`, so a conditional pointer selects the
   storage that receives the write
-- fixed-size array values lower at the wrapper boundary; flattened nested rows are raw C arrays only inside dedicated
-  array helper paths
-- fixed-size array indexing emits a bounds check that calls `_rt_panic_oob(index, length)` before accessing `.data`
-- slice descriptors are non-owning and do not retain or clean up elements; fixed-array rvalues materialized as slice
+- fixed-size array writes preserve the address of the selected wrapper, including fields reached through a call or
+  computed index. Flattened nested rows use the enclosing array's storage directly
+- array and slice reads and writes share index lowering. Capture nonliteral indexes in the resolved operand type,
+  including variables that a later call could change. Check the captured value before narrowing to `dea_int` and use it
+  for the access. On failure, use `_rt_panic_oob` for int-sized domains and `_rt_panic_fmt` for `uint`, `long` and
+  `ulong` so the diagnostic preserves every digit
+- capture a slice descriptor before evaluating an index or range arguments. Use the same length and data pointer through
+  the access, even when a later call replaces the descriptor through an alias
+- slice descriptors are non-owning and do not retain or clean up elements. Fixed-array rvalues materialized as slice
   backing storage are registered for normal scope cleanup when their element type transitively contains ARC-managed data
 - in per-module output, `I4fini` cleans only ARC-managed top-level `let` values owned by that module; it never cleans
   imported storage or calls another module's finalizer
 - ordinary variadic arguments are initialized into a synthetic owning fixed-array wrapper and cleaned up with the
   surrounding scope; spread forwarding emits only the contextually converted slice descriptor
-- `len(slice)` reads `.len`, `len(array)` is the compile-time length, and `len(string)` calls `rt_strlen`; slice
-  indexing checks `index < 0 || index >= .len` with `_rt_panic_oob` before `.data[index]`, and `slice(...)` range
-  construction checks `start`/`count` against the base length before forming the descriptor (a zero-length result uses
-  `len = 0` and `data = NULL`)
+- `len(slice)` reads `.len`, `len(array)` is the compile-time length, and `len(string)` calls `rt_strlen`. For
+  `slice(...)`, evaluate `start` and `count` in order at their original widths. Check `start` against the base length,
+  then `count` against the remaining length before forming the descriptor. A zero-length result uses `len = 0` and
+  `data = NULL`
 
 See [ownership.md](ownership.md) for the language-facing ownership rules that this lowering must preserve.
 
@@ -389,6 +424,10 @@ or zeroed storage, and the lifecycle emitter uses it to select exactly the assig
 wrappers use aggregate zero initialization. The deferred assignment evaluates its source once and preserves the existing
 ARC replacement and finalization rules. A local callable that shadows a module function uses the resolved local value
 for indirect dispatch.
+
+When a folded number initializes an optional binding, emit a present tag and initialize the payload at its declared
+precision. This also applies when the payload type already matches the expression type, as in
+`let optional: double? = -seed` for a `double` constant.
 
 Analysis rejects premature reads before C emission. Accepted functions use ordinary reads and calls in every runtime
 mode, including when a helper runs both during initialization and after entry. No runtime progress flag, guard, wrapper

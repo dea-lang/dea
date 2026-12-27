@@ -211,7 +211,7 @@ func mi_format_literal_in(nr: NameResolution*, env: ModuleEnv*, arena: ExprArena
                     if (i > 0) {
                         sb_append(sb, ", ");
                     }
-                    sb_append(sb, mi_format_literal_in(nr, env, arena, id_vec_get(ids, i)));
+                    sb_append(sb, mi_format_literal_in(nr, env, arena, expr_constructor_arg(node, i)));
                 }
                 sb_append(sb, ")");
                 return sb_to_string(sb);
@@ -715,7 +715,13 @@ func mi_project_surface(result: AnalysisResult*, module_name: string) -> ModuleI
                               tr_const_eval_context_free(ctx)) {
                             let value = tr_const_eval_expr(ctx, env, decl.value);
                             if (value != null) {
-                                literal = mi_format_const_value(value as ConstValue*);
+                                if (type_is_builtin(let_ty, "float") || type_is_builtin(let_ty, "double")) {
+                                    let rounded = tr_real_for_target(value as ConstValue*, let_ty.name) as ConstValue*;
+                                    literal = mi_format_const_value(rounded);
+                                    tr_const_value_free(rounded);
+                                } else {
+                                    literal = mi_format_const_value(value as ConstValue*);
+                                }
                                 tr_const_value_free(value as ConstValue*);
                                 folded_scalar = true;
                             }

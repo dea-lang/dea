@@ -1,7 +1,7 @@
 # ADR-0010: Unsafe Marker and Raw-Pointer Indexing
 
 - Decision date: 2026-05-08
-- Last edited: 2026-07-12
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -19,7 +19,8 @@ The `unsafe` keyword is a function-level contract marker:
 - `unsafe func`: declares that the function body may perform raw-memory operations whose source-level safety cannot be
   proven by the compiler.
 - Raw-pointer indexing (`ptr[i]` where `ptr: T*`) is accepted **only** inside `unsafe func` bodies; it is rejected in
-  safe function bodies.
+  safe function bodies. The runtime index is a signed `int`. Check that wider or unsigned integer operands fit this
+  domain before passing them to the runtime, including when pointer validation is disabled.
 - Ordinary pointer dereference (`*p`) and pointer field access (`p.field`) remain available in safe code.
 - Safe code may call an `unsafe func` value today; the marker is a contract annotation, not a call-site gate. This may
   be tightened in future.
@@ -49,11 +50,13 @@ The `unsafe` keyword is a function-level contract marker:
 - [l1/work/plans/features/closed/2026-05-08-unsafe-function-marker-noref.md][unsafe-marker]
 - [l1/work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md][ptr-indexing]
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §7 (pointer and ownership policy, pointer indexing)
 
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
 [ptr-indexing]: ../../work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md

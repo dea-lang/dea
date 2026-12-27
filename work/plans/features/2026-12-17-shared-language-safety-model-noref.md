@@ -37,7 +37,7 @@
   - [docs/decisions/0031-expression-evaluation-order.md][order]
   - [docs/decisions/0032-string-vector-ownership.md][vectors]
   - [l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe]
-  - [l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
+  - [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
   - [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]
 
 ## Summary
@@ -60,19 +60,20 @@ statement of the expected behavior.
 ## Guarantee inventory
 
 This inventory covers current L0 Stage 1, L0 Stage 2 and canonical L1 behavior. The table summarizes the evidence. The
-sections below identify the source, compiler, assertion and limit for each rule. The L1 conversion section distinguishes
-the accepted language contract from current compiler coverage.
+sections below identify the source, compiler, assertion and limit for each rule. The L1 conversion section records the
+level-specific contract and its regression coverage.
 
-| Area                          | Existing suites                                | Added native coverage                             |
-| ----------------------------- | ---------------------------------------------- | ------------------------------------------------- |
-| Arithmetic                    | Negation and L1 shifts in all modes            | Direct division, remainder and narrowing failures |
-| Initialization and optionals  | Invalid defaults, widening and nested absence  | Dynamic empty unwraps                             |
-| Evaluation and cleanup        | Counters, early exits and LIFO cleanup         | Failed calls traced in Stage 2 and L1             |
-| Ownership                     | ARC traces, container cleanup and liveness     | Child pointers and native Stage 2 vector cases    |
-| Pointer access                | Tracked access failures and bounded quarantine | Stage 2 native checks beyond double drop          |
-| L1 arrays and slices          | Escape diagnostics and valid aliasing          | Exact bounds failure and evaluation count         |
-| Unsafe and foreign operations | Unsafe signatures and registration lifetime    | Invalid unregister and foreign reallocation       |
-| Failure behavior              | Diagnostic codes and selected named panics     | Named panics and abort status                     |
+| Area                          | Existing suites                                 | Added native coverage                                      |
+| ----------------------------- | ----------------------------------------------- | ---------------------------------------------------------- |
+| Arithmetic                    | Negation and L1 shifts in all modes             | Direct division, remainder and narrowing failures          |
+| L1 numeric conversions        | Source and interface rounding, intrinsic typing | Checked casts, predicates, nullable results and saturation |
+| Initialization and optionals  | Invalid defaults, widening and nested absence   | Dynamic empty unwraps                                      |
+| Evaluation and cleanup        | Counters, early exits and LIFO cleanup          | Failed calls traced in Stage 2 and L1                      |
+| Ownership                     | ARC traces, container cleanup and liveness      | Child pointers and native Stage 2 vector cases             |
+| Pointer access                | Tracked access failures and bounded quarantine  | Stage 2 native checks beyond double drop                   |
+| L1 arrays and slices          | Escape diagnostics and valid aliasing           | Exact bounds failure and evaluation count                  |
+| Unsafe and foreign operations | Unsafe signatures and registration lifetime     | Invalid unregister and foreign reallocation                |
+| Failure behavior              | Diagnostic codes and selected named panics      | Named panics and abort status                              |
 
 ### Reading the evidence
 
@@ -174,12 +175,16 @@ success and `null` on failure. A real `x as T?` remains invalid for integer `T`.
 converted value on success, clamps overflow and infinities to the corresponding endpoint and maps NaN to zero. These
 additions are outside the L1 stabilization requirements.
 
-**Implementation and evidence pending.** The Types suite accepts `typing_float_ok`. The generated C check for
-`float_ops_main` in `l1c_lib_test.l0` covers only an in-range conversion. The compiler still emits unguarded C casts,
-can lose intermediate precision during folding and can expose C promotions of narrow unsigned values.
-[l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions] owns the repairs,
-intrinsic implementation and regression coverage. Keep these gaps visible in the specification until verified, including
-both signs of narrowing overflow, contextual rounding and all integer destinations in every mode.
+**L1 evidence.** The checks in
+[l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions] cover all 16
+real casts and all 80 numeric source and integer destination pairs for each intrinsic. In all three modes,
+`integer_boundary_runtime_test.py` compares runtime results with an independent Python integer oracle, including
+adjacent representable values, signed zeros, infinities and NaNs. Child processes verify cast failures.
+`runtime_checks.l1` checks panic order, skipped operands and full-width index failures. `typing_conversions_ok.l1`
+checks narrow negation, nullable initialization and propagation, cleanup and stable assignment indexes.
+`l1c_build_run_multi_cu_test.py` compares local, folded, source-imported and interface-only values, including contextual
+rounding, narrowing overflow, integer arm diagnostics and qualified type lookup. `runtime_build_config_test.py` verifies
+the separate runtime guard against incompatible floating-point flags.
 
 ### Initialization, optionals and evaluation
 
@@ -481,7 +486,7 @@ L1 conversion contract.
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
 [cli]: ../../../docs/specs/compiler/cli-contract.md
-[conversions]: ../../../l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
+[conversions]: ../../../l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [defaults]: ../../../docs/decisions/0030-valid-default-initialization.md
 [flow]: ../../../docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md
 [l0-design]: ../../../l0/docs/reference/design-decisions.md

@@ -1,7 +1,7 @@
 # ADR-0005: Floating-Point Semantics
 
 - Decision date: 2026-04-13
-- Last edited: 2026-05-20
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -22,9 +22,17 @@ L1 defines a narrow, explicit contract for floating-point:
 - The target must provide IEEE-style behavior with signed zero, infinities, NaNs, and non-trapping arithmetic.
 - If these requirements are not met by the host C compiler and target, the backend must reject programs that use `float`
   or `double`.
-- Implicit `float → double` widening is allowed; the reverse is not.
-- Integer-to-float conversion requires an explicit `as` cast except for integer literals used in a typed float/double
-  context.
+- Widening `float` to `double` is implicit and exact. Explicit narrowing rounds the binary64 value to the nearest
+  binary32 value, breaking ties toward the even significand. Overflow rounds to signed infinity without a panic.
+  Preserve signed zero, including on underflow, and preserve infinity signs and NaN classification.
+- Mixed-precision real equality widens the `float` operand to `double`. This also governs `case` comparisons against
+  literal and named constants.
+- Integer-to-real conversion requires an explicit `as` cast except for eligible integer literals. Round those literals
+  directly to the contextual real precision, using nearest with ties to even. Inexact results are valid.
+- A real-to-integer `as` cast truncates toward zero. It panics on non-finite inputs or a truncated value outside the
+  destination range, independently of pointer checks. Check the range before any C integer cast.
+- Both generated C and separately compiled runtime conversions require binary32 and binary64 formats and must reject
+  incompatible floating-point optimizations, including fast-math and finite-only assumptions.
 
 ## Rationale
 
@@ -45,11 +53,13 @@ L1 defines a narrow, explicit contract for floating-point:
 - [l1/work/plans/features/closed/2026-04-04-l1-float-double-literals-noref.md][fp-literals]
 - [l1/work/plans/features/closed/2026-04-13-l1-float-backend-contract-followup-noref.md][fp-contract]
 - [l1/work/plans/features/closed/2026-04-14-l1-std-real-module-noref.md][std-real]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §12 (floating-point semantics and backend contract)
 
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [fp-contract]: ../../work/plans/features/closed/2026-04-13-l1-float-backend-contract-followup-noref.md
 [fp-literals]: ../../work/plans/features/closed/2026-04-04-l1-float-double-literals-noref.md

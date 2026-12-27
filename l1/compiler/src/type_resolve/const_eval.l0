@@ -15,6 +15,7 @@ import parser.token_value;
 import symbols;
 import tokens;
 import types;
+import util.numbers;
 import type_resolve.const_value;
 import type_resolve.lookup;
 
@@ -60,7 +61,7 @@ func tr_const_eval_interface_literal_raw(literal: string) -> ConstValue*? {
                         if (is_float) {
                             kind = CV_FLOAT;
                         }
-                        return tr_const_value_new(kind, 0, false, "-" + real_text, 0);
+                        return tr_real_literal(kind, "-" + real_text);
                     }
                     TT_BIGINT(text2, base) => { return null; }
                     _ => { return null; }
@@ -86,7 +87,7 @@ func tr_const_eval_interface_literal_raw(literal: string) -> ConstValue*? {
                     if (is_float) {
                         kind = CV_FLOAT;
                     }
-                    return tr_const_value_new(kind, 0, false, token_real_text(tok) as string, 0);
+                    return tr_real_literal(kind, token_real_text(tok) as string);
                 }
                 TT_TRUE => { return tr_const_value_new(CV_BOOL, 0, true, "", 0); }
                 TT_FALSE => { return tr_const_value_new(CV_BOOL, 0, false, "", 0); }
@@ -170,6 +171,44 @@ func tr_const_safe_bitwise_not(value: int) -> int? {
         return tr_const_int_min_value();
     }
     return -(value + 1);
+}
+
+/**
+ * Evaluate a signed unary operation without losing the operand's domain.
+ *
+ * @param value Evaluated operand.
+ * @param negate Select unary minus instead of bitwise complement.
+ * @return Owned result, or null on overflow or for unsupported operands.
+ */
+func tr_const_signed_unary(value: ConstValue*, negate: bool) -> ConstValue*? {
+    let name = tr_const_integer_name(value);
+    if (name == "long") {
+        let decimal = tr_const_integer_decimal(value)?;
+        let negative = bigint_is_negative(decimal);
+        let magnitude = bigint_significant_digits(decimal);
+        // ~x = -x - 1. Adjust the magnitude before applying the new sign
+        // so complementing LONG_MIN never requires a signed intermediate.
+        if (!negate) magnitude = tr_const_magnitude_sum(magnitude, "1", negative, 0)?;
+        let result_negative = !negative && magnitude != "0";
+        let limit = bigint_limit_text_for_name(name, 10, result_negative)?;
+        if (bigint_compare_digits(magnitude, limit) > 0) return null;
+        if (result_negative) magnitude = "-" + magnitude;
+        return tr_const_decimal_payload(name, magnitude);
+    }
+    if (!tr_const_value_is_integer_like(value)) return null;
+    if (name != "tiny" && name != "short" && name != "int") return null;
+    let payload: int? = null;
+    if (negate) {
+        payload = tr_const_safe_negate(value.int_value);
+    } else {
+        payload = tr_const_safe_bitwise_not(value.int_value);
+    }
+    if (payload == null) return null;
+    let n = payload as int;
+    if (name == "tiny" && !fits_in_tiny(n)) return null;
+    if (name == "short" && !fits_in_short(n)) return null;
+    if (name == "int") return tr_const_int_value(n);
+    return tr_const_value_new(CV_OTHER_INT, n, false, name, 0);
 }
 
 /**
@@ -403,56 +442,69 @@ func tr_const_eval_integer_binary_payload(op: string, lhs: int, rhs: int) -> int
 }
 
 /**
- * Fold one integer binary operator.
+ * Compare typed integers exactly across the two payload representations.
  *
- * @param op Operator spelling.
- * @param lhs Left integer payload.
- * @param rhs Right integer payload.
- * @return Folded integer value, or `null` for invalid operations.
+ * @param left Left integer operand.
+ * @param right Right integer operand.
+ * @return Negative, zero or positive order, or null for invalid magnitudes.
  */
-func tr_const_eval_integer_binary(op: string, lhs: int, rhs: int) -> ConstValue*? {
-    let payload = tr_const_eval_integer_binary_payload(op, lhs, rhs);
-    if (payload == null) {
-        return null;
+func tr_const_integer_order(left: ConstValue*, right: ConstValue*) -> int? {
+    if (tr_const_value_is_integer_like(left) && tr_const_value_is_integer_like(right)) {
+        if (left.int_value < right.int_value) return -1;
+        if (left.int_value > right.int_value) return 1;
+        return 0;
     }
-    return tr_const_int_value(payload as int);
+    let a = tr_const_integer_decimal(left)?;
+    let b = tr_const_integer_decimal(right)?;
+    if (bigint_is_negative(a) != bigint_is_negative(b)) {
+        if (bigint_is_negative(a)) return -1;
+        return 1;
+    }
+    let order = bigint_compare_digits(bigint_significant_digits(a), bigint_significant_digits(b));
+    if (bigint_is_negative(a)) return -order;
+    return order;
 }
 
 /**
- * Fold one integer comparison operator.
+ * Fold typed integer operations using the same promotions as runtime expressions.
  *
  * @param op Operator spelling.
- * @param lhs Left integer payload.
- * @param rhs Right integer payload.
- * @return Folded boolean value, or `null` when `op` is not a comparison.
+ * @param left Left integer operand.
+ * @param right Right integer operand.
+ * @return Owned typed value or null for invalid or unsupported operations.
  */
-func tr_const_eval_integer_compare(op: string, lhs: int, rhs: int) -> ConstValue*? {
-    if (op == "<") {
-        return tr_const_bool_value(lhs < rhs);
+func tr_const_eval_integer_binary(op: string, left: ConstValue*, right: ConstValue*) -> ConstValue*? {
+    let lhs = tr_const_integer_name(left);
+    let rhs = tr_const_integer_name(right);
+    if (lhs == "" || rhs == "") return null;
+    let common = type_common_int_name(lhs, rhs);
+    if (common == "") return null;
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {
+        let order = tr_const_integer_order(left, right)?;
+        if (op == "==") return tr_const_bool_value(order == 0);
+        if (op == "!=") return tr_const_bool_value(order != 0);
+        if (op == "<") return tr_const_bool_value(order < 0);
+        if (op == "<=") return tr_const_bool_value(order <= 0);
+        if (op == ">") return tr_const_bool_value(order > 0);
+        return tr_const_bool_value(order >= 0);
     }
-    if (op == "<=") {
-        return tr_const_bool_value(lhs <= rhs);
+    if ((common == "uint" || common == "ulong") && (op == "+" || op == "-")) {
+        return tr_const_unsigned_sum(common, tr_const_integer_decimal(left)?, tr_const_integer_decimal(right)?, op == "-", 0);
     }
-    if (op == ">") {
-        return tr_const_bool_value(lhs > rhs);
-    }
-    if (op == ">=") {
-        return tr_const_bool_value(lhs >= rhs);
-    }
-    return null;
+    if (!tr_const_value_is_integer_like(left) || !tr_const_value_is_integer_like(right)) return null;
+    let payload = tr_const_eval_integer_binary_payload(op, left.int_value, right.int_value)?;
+    if (common == "int") return tr_const_int_value(payload);
+    return tr_const_value_new(CV_OTHER_INT, payload, false, common, 0);
 }
 
 /**
- * Compare two supported scalar constant values for equality.
+ * Compare boolean or string constants for equality.
  *
  * @param left Left constant value.
  * @param right Right constant value.
  * @return Equality result, or `null` when the value families are unsupported.
  */
 func tr_const_eval_values_equal(left: ConstValue*, right: ConstValue*) -> bool? {
-    if (tr_const_value_is_integer_like(left) && tr_const_value_is_integer_like(right)) {
-        return left.int_value == right.int_value;
-    }
     if (ord(left.kind) == ord(CV_BOOL) && ord(right.kind) == ord(CV_BOOL)) {
         return left.bool_value == right.bool_value;
     }

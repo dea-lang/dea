@@ -895,6 +895,31 @@ func test_typing_float_ok() {
 }
 
 /**
+ * Check conversion calls and verify the primary diagnostic at each invalid operand.
+ */
+func test_typing_conversions() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let good = analysis_analyze_entry(sp, "typing_conversions_ok", cfg);
+        assert(!analysis_has_errors(good), "expected conversion support");
+        analysis_result_free(good);
+        let bad = analysis_analyze_entry(sp, "typing_conversions_err", cfg);
+        assert(count_diag_code(bad, "TYP-0860") == 3 && has_diag_start(bad, "TYP-0860", 20, 20), "conversion arity");
+        assert(count_diag_code(bad, "TYP-0861") == 5 && has_diag_start(bad, "TYP-0861", 23, 15), "source span");
+        assert(count_diag_code(bad, "TYP-0862") == 7 && has_diag_start(bad, "TYP-0862", 28, 18), "target span");
+        assert(!has_diag_code(bad, "TYP-0051"), "failed conversion should not cascade into let inference");
+        assert(has_diag_code(bad, "TYP-0742") && has_diag_code(bad, "TYP-0760"), "expected call form errors");
+        assert(has_diag_code(bad, "TYP-0290") && has_diag_code(bad, "TYP-0702"), "expected source context errors");
+        assert(count_diag_code(bad, "TYP-0180") == 6, "integer and struct values are not callable");
+        assert(count_diag_code(bad, "TYP-0181") == 2, "a local enum value hides the variant in both call forms");
+        assert(has_diag_code(bad, "TYP-0244"), "expected intrinsic reference errors");
+        assert(has_diag_code(bad, "TYP-0230"), "real as nullable integer must remain invalid");
+        analysis_result_free(bad);
+    }
+    sp_free(sp);
+}
+
+/**
  * Tests rejected nonliteral implicit conversions and contextual bigint diagnostics for large integers.
  */
 func test_typing_large_int_err() {
@@ -1882,6 +1907,7 @@ func main() {
     test_typing_contextual_array_literals_ok();
     test_typing_contextual_array_literals_err();
     test_typing_float_ok();
+    test_typing_conversions();
     test_typing_float_err();
     test_typing_string_concat_ok();
     test_typing_string_concat_err();

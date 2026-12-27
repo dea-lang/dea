@@ -534,6 +534,23 @@ def test_startup_reads(artifact_dir: Path) -> None:
     Raises:
         TopletFailure: If an unsafe program passes or a control fails.
     """
+    run_ok(
+        "startup_named_static_aggregates",
+        0,
+        """
+        module main;
+        struct Bucket { data: int[2]; n: int; }
+        enum Choice { Select(data: int[2], n: int); }
+        let first: int = bucket.data[0] + read(choice);
+        let bucket: Bucket = Bucket(n: 5, data: [6, 7]);
+        let choice: Choice = Select(n: 8, data: [9, 10]);
+        func read(c: Choice) -> int {
+            match (c) { Select(data, n) => { return data[0] + n; } }
+        }
+        func main() -> int { return first - 23; }
+        """,
+        artifact_dir,
+    )
     for name, ty, setup, maker, cleanup in [
         ("object", "Box*", "struct Box { x: int; }", "new Box(7)", "let owner = later; drop owner;"),
         ("function", "func() -> int", "func value() -> int { return 7; }", "value", ""),
@@ -569,6 +586,11 @@ def test_startup_reads(artifact_dir: Path) -> None:
     failures = {
         "self": ("let seen: int = seen;", "seen -> seen"),
         "forward": ("let seen: int = later;", "seen -> later"),
+        "fits": ("let seen: bool = dea::fits(later, byte);", "seen -> later"),
+        "try_cast": ("let seen: byte? = try_cast(read(), byte);", "seen -> read -> later"),
+        "saturate": ("let seen: int = saturate(later, int);", "seen -> later"),
+        "conversion_shadow": ("""let seen: int = invoke(read);
+            func invoke(fits: func() -> int) -> int { return fits(); }""", "indirect call -> read -> later"),
         "cycle": ("""let seen: int = one(1);
                      func one(n: int) -> int { return two(n); }
                      func two(n: int) -> int { if (n == 0) { return later; } return one(n - 1); }""",

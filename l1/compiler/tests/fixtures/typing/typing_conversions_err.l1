@@ -1,0 +1,77 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_conversions_err;
+
+enum Shade { Red; }
+
+/**
+ * Exercise invalid sources, destinations and call syntax.
+ *
+ * @param v Nullable input.
+ * @param x Integer input.
+ * @param p Pointer input.
+ * @param d Real input.
+ * @return Absent.
+ */
+func bad(v: int?, x: int, p: int*, d: double) -> int? {
+    let bad_call = dea::fits(); // TYP-0860
+    dea::try_cast(x, byte, int); // TYP-0860
+    dea::saturate(x); // TYP-0860
+    dea::fits(true, int); // TYP-0861
+    dea::try_cast(p, int); // TYP-0861
+    dea::saturate(Red, int); // TYP-0861
+    dea::fits(v, int); // TYP-0861
+    dea::saturate(null, int); // TYP-0861
+    dea::fits(x, x); // TYP-0862
+    dea::fits(x, double); // TYP-0862
+    dea::try_cast(x, byte?); // TYP-0862
+    dea::saturate(x, bool); // TYP-0862
+    dea::saturate(x, int*); // TYP-0862
+    dea::saturate(x, Shade); // TYP-0862
+    dea::saturate(x, 10); // TYP-0862
+    dea::fits(1, byte...); // TYP-0742
+    dea::fits(value: 1, target: byte); // TYP-0760
+    dea::fits(v?, byte); // TYP-0290
+    dea::try_cast(int, byte); // TYP-0290
+    dea::fits(4294967296, uint); // TYP-0702
+    let a: int = dea::fits; // TYP-0244
+    let b: int = dea::try_cast; // TYP-0244
+    let c: int = dea::saturate; // TYP-0244
+    let z: int? = d as int?; // TYP-0230
+    let fits = 2;
+    let try_cast = 2;
+    let saturate = 2;
+    fits(x); // TYP-0180
+    try_cast(x); // TYP-0180
+    saturate(x); // TYP-0180
+    return null;
+}
+
+struct Box { x: int; }
+
+/**
+ * Struct values cannot serve as constructors, even when they shadow intrinsics.
+ *
+ * @param fits Struct parameter hiding the prelude binding.
+ */
+func bad_calls(fits: Box) {
+    let len = Box(1);
+    len(2); // TYP-0180
+    fits(3); // TYP-0180
+    Box(4)(5); // TYP-0180
+}
+
+enum Value { Make(x: int); }
+
+/**
+ * A parameter hides the variant for positional and named calls.
+ *
+ * @param Make Local enum value.
+ */
+func shadow_variant(Make: Value) {
+    Make(1); // TYP-0181
+    Make(x: 2); // TYP-0181
+}

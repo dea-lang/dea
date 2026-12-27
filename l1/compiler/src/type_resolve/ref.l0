@@ -7,6 +7,7 @@ module type_resolve.ref;
 
 import std.hashset;
 import std.hashmap;
+import std.string;
 import std.vector;
 import util.diag;
 import ast;
@@ -69,11 +70,7 @@ func tr_const_eval_cast(ctx: ConstEvalContext*, env: ModuleEnv*, arena: ExprAren
         }
     } else if ((ord(src.kind) == ord(CV_FLOAT) || ord(src.kind) == ord(CV_DOUBLE)) &&
                ord(dst.kind) == ord(TY_BUILTIN) && (dst.name == "float" || dst.name == "double")) {
-        let target_kind = CV_DOUBLE;
-        if (dst.name == "float") {
-            target_kind = CV_FLOAT;
-        }
-        result = tr_const_value_new(target_kind, 0, false, tr_real_text_for_target(src.text_value, dst.name), 0);
+        result = tr_real_for_target(src, dst.name);
     } else if (ord(src.kind) == ord(CV_BOOL) && type_is_builtin(dst, "bool")) {
         result = tr_const_value_clone(src);
     } else if (ord(src.kind) == ord(CV_STRING) && type_is_builtin(dst, "string")) {
@@ -106,20 +103,14 @@ func tr_const_eval_unary(ctx: ConstEvalContext*, env: ModuleEnv*, arena: ExprAre
         if (ord(value.kind) == ord(CV_BOOL)) {
             result = tr_const_bool_value(!value.bool_value);
         }
-    } else if (expr.text_value == "-") {
-        if (tr_const_value_is_integer_like(value)) {
-            let negated = tr_const_safe_negate(value.int_value);
-            if (negated != null) {
-                result = tr_const_int_value(negated as int);
-            }
-        }
-    } else if (expr.text_value == "~") {
-        if (tr_const_value_is_integer_like(value)) {
-            let inverted = tr_const_safe_bitwise_not(value.int_value);
-            if (inverted != null) {
-                result = tr_const_int_value(inverted as int);
-            }
-        }
+    } else if (expr.text_value == "-" && (ord(value.kind) == ord(CV_FLOAT) || ord(value.kind) == ord(CV_DOUBLE))) {
+        let text = "-" + value.text_value;
+        if (starts_with_s(value.text_value, "-")) text = slice_s(value.text_value, 1, len_s(value.text_value));
+        result = tr_const_value_new(value.kind, 0, false, text, 0);
+    } else if (expr.text_value == "-" || expr.text_value == "~") {
+        let negate = expr.text_value == "-";
+        result = tr_const_unsigned_unary(value, negate);
+        if (result == null) result = tr_const_signed_unary(value, negate);
     }
 
     tr_const_value_free(value);
@@ -180,7 +171,9 @@ func tr_const_eval_binary(ctx: ConstEvalContext*, env: ModuleEnv*, arena: ExprAr
     let right = right_opt as ConstValue*;
     let result: ConstValue*? = null;
 
-    if (op == "==" || op == "!=") {
+    if (tr_const_value_is_integer(left) && tr_const_value_is_integer(right)) {
+        result = tr_const_eval_integer_binary(op, left, right);
+    } else if (op == "==" || op == "!=") {
         let equal = tr_const_eval_values_equal(left, right);
         if (equal != null) {
             if (op == "==") {
@@ -188,11 +181,6 @@ func tr_const_eval_binary(ctx: ConstEvalContext*, env: ModuleEnv*, arena: ExprAr
             } else {
                 result = tr_const_bool_value(!(equal as bool));
             }
-        }
-    } else if (tr_const_value_is_integer_like(left) && tr_const_value_is_integer_like(right)) {
-        result = tr_const_eval_integer_binary(op, left.int_value, right.int_value);
-        if (result == null) {
-            result = tr_const_eval_integer_compare(op, left.int_value, right.int_value);
         }
     }
 
@@ -289,8 +277,8 @@ func tr_const_eval_expr_in_env(ctx: ConstEvalContext*, env: ModuleEnv*, arena: E
         EX_BYTE => { return tr_const_value_new(CV_BYTE, expr.int_value, false, expr.text_value, 0); }
         EX_BOOL => { return tr_const_value_new(CV_BOOL, 0, expr.bool_value, "", 0); }
         EX_STRING => { return tr_const_value_new(CV_STRING, 0, false, expr.text_value, 0); }
-        EX_FLOAT => { return tr_const_value_new(CV_FLOAT, 0, false, expr.text_value, 0); }
-        EX_DOUBLE => { return tr_const_value_new(CV_DOUBLE, 0, false, expr.text_value, 0); }
+        EX_FLOAT => { return tr_real_literal(CV_FLOAT, expr.text_value); }
+        EX_DOUBLE => { return tr_real_literal(CV_DOUBLE, expr.text_value); }
         EX_NULL => { return tr_const_value_new(CV_NULL, 0, false, "", 0); }
         EX_PAREN => { return tr_const_eval_expr_in_env(ctx, env, arena, expr.expr_a); }
         EX_VAR_REF => {

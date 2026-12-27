@@ -1,7 +1,7 @@
 # ADR-0015: Slice Types and `len`/`slice` Intrinsics
 
 - Decision date: 2026-06-16
-- Last edited: 2026-10-29
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -26,9 +26,11 @@ Slices are first-class non-owning views spelled `T[]`, layered on top of fixed a
   initialization, and assignment to an existing slice variable. There is no unconstrained C-style array decay.
 - Two compiler-owned `dea` prelude intrinsics are added (see [ADR-0002][adr-prelude]): `len(x)` returns the `int` length
   of a fixed array or slice, and `slice(x)`, `slice(x, start)`, `slice(x, start, count)` build a `T[]` over a fixed
-  array or slice. The third argument is `count`, not an end index. Index, `start`, and `count` operands must be `int`.
-- Slice indexing and slice-range construction are bounds-checked with `_rt_panic_oob` before any pointer arithmetic or
-  dereference; a zero-length result uses `len = 0` and `data = NULL`.
+  array or slice. The third argument specifies the element count.
+- Check integer indexes, starts and counts at their original widths before converting to `int` or performing pointer
+  arithmetic. An index must identify an element. An assignment uses the checked index even if the right-hand side
+  changes its source. A start may equal the length and the count must fit the remaining length. A zero-length result
+  uses `len = 0` and `data = NULL`.
 
 ## Rationale
 
@@ -70,6 +72,8 @@ require an explicit owning array binding before borrowing their payload.
 
 - [l1/work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md][arrays-plan]
 
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
+
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §7.2 (slice policy) and §10 (`dea` prelude)
@@ -84,6 +88,7 @@ require an explicit owning array binding before borrowing their payload.
 [adr-variadics]: 0017-l1-variadic-functions.md
 [arrays-plan]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
 [backend]: ../reference/c-backend-design.md
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
 [lifetime-fix]: ../../work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md

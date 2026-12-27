@@ -7,6 +7,7 @@ module expr_types.lookup;
 
 import std.hashmap;
 import std.hashset;
+import std.string;
 import std.text;
 import std.vector;
 import util.diag;
@@ -445,6 +446,11 @@ func etc_diag_type_ref_failure(self: ExpressionTypeChecker*, tref: TypeRef*, fal
  *         or `null` when the identifier should be treated as a value expression.
  */
 func etc_try_resolve_type_name(self: ExpressionTypeChecker*, expr: ExprNode*) -> Type*? {
+    if (expr.name_qualifier != null || contains_s(expr.text_value, "::")) {
+        etc_diag_error(self, "TYP-0158", etc_nested_symbol_path_message(expr),
+            (self.current_unit as DriverUnit*).path, expr.span);
+        return type_builtin_int();
+    }
     if (expr.module_path == null) {
         let builtin = type_builtin_from_name(expr.text_value);
         if (builtin != null) {

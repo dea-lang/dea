@@ -72,6 +72,17 @@ func dea_is_intrinsic_symbol(sym: Symbol*?, name: string) -> bool {
 }
 
 /**
+ * Identify a compiler-owned integer conversion intrinsic.
+ *
+ * @param sym Resolved callee, or null for a local binding.
+ * @return True for the three conversion operations in the virtual prelude.
+ */
+func dea_is_conversion(sym: Symbol*?) -> bool {
+    return dea_is_intrinsic_symbol(sym, "fits") || dea_is_intrinsic_symbol(sym, "try_cast") ||
+        dea_is_intrinsic_symbol(sym, "saturate");
+}
+
+/**
  * Create the synthetic parsed module node used by the `dea` environment.
  *
  * @return New empty module node for `dea`.
@@ -137,6 +148,9 @@ func dea_add_type_alias(locals: StringPtrMap*, all: StringPtrMap*, alias_name: s
  * @param all Prelude visible-symbol map to populate.
  */
 func dea_populate_locals(locals: StringPtrMap*, all: StringPtrMap*) {
+    dea_add_intrinsic(locals, all, "fits", "number", "type", type_builtin_bool());
+    dea_add_intrinsic(locals, all, "try_cast", "number", "type", type_new_nullable(type_new_builtin("T")));
+    dea_add_intrinsic(locals, all, "saturate", "number", "type", type_new_builtin("T"));
     dea_add_intrinsic(locals, all, "sizeof", "type", null, type_builtin_int());
     dea_add_intrinsic(locals, all, "ord", "enum", null, type_builtin_int());
     dea_add_intrinsic(locals, all, "is", "enum", "variant", type_builtin_bool());

@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-19
+Version: 2026-12-27
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -93,11 +93,10 @@ implementation. In addition, `in` remains reserved for a future extension.
 
 Note: the current bootstrap implementation uses `&` only as the binary bitwise-AND operator. No forward-looking design
 decision has been made yet on whether prefix address-of will become part of the L<sub>1</sub> language surface. Postfix
-indexing syntax is part of the current surface: `ptr[index]` is the raw-pointer indexing form, accepted only in
-`unsafe func` bodies, with `int` indexes for sized non-`void` pointee types. In checked builds it still participates in
-runtime pointer validation; in `--check-basic` builds it keeps exact-base validation and hash-miss overflow/alignment
-checks; in `--unchecked` builds it lowers to direct C pointer access. `arr[index]` on fixed-size arrays and
-`slice[index]` on slices are safe, bounds checked before any pointer access, and also require an `int` index.
+indexing accepts a builtin integer operand. Fixed arrays and slices check the full index against the length before
+converting to an `int` offset or accessing an element. The raw-pointer form `ptr[index]` requires an `unsafe func` body
+and a sized non-`void` pointee type. Its offset must fit `int` in every mode. Checked builds validate the pointer. Basic
+builds keep exact-base validation and hash-miss overflow and alignment checks. Unchecked builds omit pointer validation.
 
 ### 1.5 Special identifier `_`
 
@@ -228,7 +227,13 @@ references, supported scalar operators, and selected scalar casts. 32-bit `int` 
 representable; overflow, invalid shifts, and divide/modulo by zero are non-evaluable. `&&` and `||` short-circuit during
 const evaluation. Cast folding supports all builtin integer types with exact target-range checking, `float` to/from
 `double`, and identity casts for `bool` and `string`. Integer/real cross-casts, nullable casts, pointer casts, and
-aggregate casts remain runtime-only or unsupported in `const` initializers.
+aggregate casts remain runtime-only or unsupported in `const` initializers. The conversion intrinsics are runtime calls.
+An eligible integer literal in a real context rounds directly to that precision. Real constants retain the rounding of
+each literal, narrowing cast and widening step, including overflow to signed infinity.
+
+Unary `-` and `~` fold at the operand's full integer width. For example, given `const high: long = 2147483648;`, `-high`
+folds to `-2147483648` and `~high` to `-2147483649`. Negating a signed type's minimum overflows, even if a later
+conversion would widen the result.
 
 ## 4. Types
 
@@ -266,7 +271,10 @@ For example, given `const N: int = 3;` and `const WIDTH: int = N + 1;`, `int[WID
 belongs in the constant initializer. The parser rejects `int[N + 1]`.
 
 Scalar constant initializers support checked 32-bit `int` arithmetic, bitwise and shift operators over non-negative
-32-bit `int` values, short-circuit boolean operators, scalar equality and comparison, and selected scalar casts.
+32-bit `int` values, short-circuit boolean operators, scalar equality and comparison, and selected scalar casts. A
+folded integer binary expression retains the common integer type of its operands. Typed unsigned addition and
+subtraction check the full promoted range. Negation and complement use the resulting width. Comparisons cover the full
+range of compatible typed integers, including `ulong`.
 
 Examples (all syntactically valid types in L<sub>1</sub>):
 
@@ -504,7 +512,13 @@ the enum with valid named arms makes the wildcard unreachable and produces one `
 `CaseArmValue` expressions are resolved semantically. In this bootstrap stage, they may be scalar/string/bool literals
 or references to visible `const` declarations with comparable scalar/string/bool values. Referenced scalar constants may
 use the same supported compile-time scalar expression subset as other const-value contexts. Direct binary expressions in
-case arm syntax remain out of scope for this bootstrap subset.
+case arm syntax remain out of scope for this bootstrap subset. Mixed-precision real arms use the same comparison as
+`==`. A `float` scrutinee widens to compare against a `double` arm, including a named constant. Real arms that compare
+equal after exact widening produce `TYP-0108`. This includes `1.0f` and `1.0`, and both signs of zero.
+
+For integer arms, compare the exact value with the scrutinee range. Out-of-range arms produce `TYP-0111` and cannot
+match. Among the remaining arms, equal integer values produce `TYP-0108` regardless of base, leading zeros, declared
+width or whether a constant came from an interface.
 
 Patterns (current L<sub>1</sub> bootstrap subset):
 
@@ -565,6 +579,10 @@ Evaluate an indirect callee before its arguments. Named arguments follow written
 declaration order. Labels determine where each result goes. Array literal elements and packed variadic arguments also
 follow written order.
 
+For an indexed assignment, evaluate the base once, then evaluate the index and complete its bounds or offset check
+before the right-hand side. A fixed-array assignment writes through the selected storage. A slice access uses the
+original descriptor's length and data pointer even when a later operand changes the descriptor or index variable.
+
 The right operand of `&&` runs only when the left is true. The right operand of `||` runs only when the left is false.
 If `?` propagates absence, skip the remaining operands and the enclosing operation. Run the usual cleanup for acquired
 owners and active `with` resources, including pending fields of an unfinished value.
@@ -596,7 +614,8 @@ unsigned `>>` is logical. Invalid counts and signed left-shift overflow produce 
 pointer-checking mode. These runtime rules do not expand the conservative compile-time expression subset.
 
 Signed unary `-` preserves `tiny`, `short`, `int`, or `long` and reports overflow when negating that type's minimum
-value. Floating-point negation remains a separate operation.
+value. A later widening cannot prevent the overflow. Such a `const` initializer is non-evaluable (`SIG-0200`). An
+ordinary `let` performs the checked operation at runtime, including during module initialization.
 
 ```ebnf
 Expr                ::=     OrExpr
@@ -674,10 +693,27 @@ Notes:
 - Type suffixes apply left-to-right. `T?*`, `T*?`, and `T??` are distinct types.
 - The `?` type suffix denotes nullable types in the `Type` grammar.
 - `?` as a postfix operator is the **null propagation operator** (also known as the **try operator**).
-- `TypeExpr` allows types in argument position for intrinsics such as `sizeof(int*)` a.k.a. `dea::sizeof(int*)`.
+- `TypeExpr` allows types in argument position for intrinsics such as `dea::sizeof(int*)`. Qualified type names use
+  `module.path::name`. A nested path such as `numbers::Bogus::Octet` is invalid even if `numbers::Octet` exists.
+- `dea::fits(x, T)`, `dea::try_cast(x, T)` and `dea::saturate(x, T)` use ordinary calls with exactly two positional
+  arguments and no spread. The first is a non-nullable integer or real expression, inferred independently of `T`. The
+  second names a non-nullable integer type, including visible qualified aliases. Only `x` is evaluated. The result types
+  are `bool`, `T?` and `T`, respectively. An oversized literal still needs a source context, as in
+  `dea::fits(4294967296 as long, uint)`.
+- For a real operand, `x as int` truncates toward zero and checks the resulting value. `x as int?` is invalid. Use
+  `dea::try_cast(x, int)` to return `null` for overflow, infinity or NaN. In a nullable-returning function,
+  `dea::try_cast(x, int)?` propagates a failed conversion. To propagate absence before conversion use
+  `dea::fits((v?), byte)` or `dea::fits(get()?, byte)`. In `dea::fits(v?, byte)` the parser reads `v?` as a type.
+- These intrinsics are available unqualified through the virtual prelude. Local bindings, parameters, module
+  declarations and imports can shadow the unqualified names. The qualified calls remain available.
+- A struct constructor requires a struct name or a transparent alias for that type. Calling a struct value produces
+  `TYP-0180`, including when the value shadows a prelude name.
+- An enum constructor requires a resolved variant. Calling a local enum value that hides a variant produces `TYP-0181`
+  for both positional and named arguments.
 - Call and `new` argument lists must be all positional or all named. Named arguments are accepted for function calls,
   struct constructors, and enum-variant constructors; labels are checked semantically against the required parameter,
-  field, or payload names.
+  field, or payload names. Static constructors use the declared type of each labeled field for contextual conversion.
+  The same mapping applies to enum payloads and to constructors exported in a module interface.
 - A variadic call supplies the fixed prefix followed by zero or more values of the variadic element type. Variadic calls
   are positional-only. A final `pack...` forwards an existing compatible `T[]` (or contextually converted `T[N]`) as the
   complete variadic tail; individual trailing values cannot be combined with a spread pack.
@@ -699,6 +735,7 @@ Notes:
   resolves whether the callee is one of the implicit `dea` prelude symbols or an ordinary user-defined function.
 - `len(x)` returns the `int` length of a fixed array, slice, or string. `slice(x)`, `slice(x, start)`, and
   `slice(x, start, count)` build a `T[]` view over a fixed array or slice; the third argument is `count`, not an end
-  index. Slice index, `start`, and `count` operands must be `int`.
+  index. Check the original integer values of `start` and `count` against the base length and remaining length,
+  respectively. A zero-length slice may start at the end.
 - A fixed array `T[N]` converts to a slice `T[]` only in known slice target contexts: function arguments, annotated
   local initialization, and assignment to an existing slice variable. There is no unconstrained C-style array decay.

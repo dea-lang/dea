@@ -23,6 +23,7 @@ import types;
 import symbols;
 import util.log;
 import util.numbers;
+import util.real;
 import name_resolver.query;
 import name_resolver.state;
 
@@ -520,6 +521,27 @@ func test_tr_const_eval_interface_string_bytes() {
 }
 
 /**
+ * Check halfway rounding directly, including discarded digits beyond the retained prefix.
+ */
+func test_real_rounding() {
+    assert(real_round("16777217.0", true) == "16777216.0f", "even lower float");
+    assert(real_round("16777219.0", true) == "16777220.0f", "even upper float");
+    assert(real_round("16777217.0000000001", true) == "16777218.0f", "direct binary32 rounding");
+    assert(real_round(real_round("16777217.0000000001", false), true) == "16777216.0f",
+        "binary64 rounding before narrowing");
+    assert(real_round("9007199254740993.0", false) == "9007199254740992.0", "even lower double");
+    assert(real_round("-1e-9999999999999999", false) == "-0.0", "negative underflow");
+    assert(real_round("0e9999999999999999", true) == "0.0f", "zero with a huge exponent");
+    assert(real_round("-1e9999999999999999", true) == "-1.0e999f", "negative overflow");
+    with (let buf = cb_create() => cb_free(buf)) {
+        cb_append_s(buf, "9007199254740993.");
+        for (let i = 0; i < 1000; i = i + 1) { cb_append(buf, '0'); }
+        cb_append(buf, '1');
+        assert(real_round(cb_to_string(buf), false) == "9007199254740994.0", "nonzero discarded tail");
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
@@ -531,5 +553,6 @@ func main() {
     test_tr_const_eval_split_interface_literals();
     test_bigint_canonical_decimal_boundaries();
     test_tr_const_eval_interface_string_bytes();
+    test_real_rounding();
     printl_s("type_resolve_test: all tests passed");
 }

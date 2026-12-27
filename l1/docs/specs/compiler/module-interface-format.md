@@ -1,6 +1,6 @@
 # Dea/L1 Module Interface Format
 
-Version: 2026-12-16
+Version: 2026-12-27
 
 Status: Finalized
 
@@ -329,8 +329,17 @@ The variadic parameter marker `...` applies to the parameter as a whole. A varia
 
 Const declarations contain canonical folded values. Supported forms include scalar literals, zero-field enum variants,
 struct and enum constructors with interface literals, and empty, flat, or nested array literals. Scalar expressions are
-folded rather than preserved as source expressions. Constructors and arrays use comma-plus-space separators and no
-trailing comma. Signed numeric tokens are emitted without whitespace between sign and magnitude.
+folded before export. Constructors list their arguments positionally in declaration order, even when the source uses
+labels in a different order. Constructors and arrays use comma-plus-space separators and no trailing comma. Signed
+numeric tokens are emitted without whitespace between sign and magnitude.
+
+Scalar real constants use the declared type after rounding each source literal and each intervening conversion to
+nearest, ties to even. Finite values use an exact decimal expansion with a decimal point and at least one fractional
+digit. Binary32 values carry `f`. Preserve the sign of zero, including underflow. For example, `2147483647.0f as double`
+exports `2147483648.0`. The canonical overflow spellings are `1.0e999f` and `1.0e999`, with a leading minus for negative
+infinity. They recover the same infinity even when a binary32 overflow was widened to binary64. These spellings use the
+existing literal grammar and fingerprint algorithm. Rebuild interfaces and their dependents when a folded public value
+changes.
 
 Canonical integer and byte values use unsigned or signed decimal without redundant leading zeroes. Integer literal
 values must lie in at least one implemented integer domain: negative values are bounded by `long` and non-negative

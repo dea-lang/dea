@@ -373,13 +373,7 @@ func etc_classify_case_literal(self: ExpressionTypeChecker*, scrut_ty: Type*, li
             }
             return CASE_LIT_ALWAYS_FALSE;
         }
-        if (etc_is_int(lit_ty)) {
-            let const_int = etc_cast_const_int(self, literal_expr);
-            if (const_int != null && !int_value_fits_builtin(scrut_ty, const_int as int)) {
-                return CASE_LIT_ALWAYS_FALSE;
-            }
-            return CASE_LIT_POSSIBLE;
-        }
+        if (etc_is_int(lit_ty)) return CASE_LIT_POSSIBLE;
     }
 
     // An unmatched bigint literal (for example in a non-int scrutinee context) defers to
@@ -391,47 +385,29 @@ func etc_classify_case_literal(self: ExpressionTypeChecker*, scrut_ty: Type*, li
 }
 
 /**
- * Build a stable duplicate-detection key for a `case` literal.
+ * Key a viable arm by its comparison value. Widen rounded real values exactly
+ * and merge the two zero signs for equality without changing stored constants.
  *
- * @param expr Literal expression node.
- * @return A type-prefixed key, or `null` if the expression is unsupported.
- */
-func etc_case_literal_key(expr: ExprNode*) -> string? {
-    match (expr.kind) {
-        EX_INT => { return "int:" + int_to_string(expr.int_value); }
-        EX_BIGINT => { return "bigint:" + int_to_string(expr.base_value) + ":" + expr.text_value; }
-        EX_BYTE => { return "byte:" + int_to_string(expr.int_value); }
-        EX_FLOAT => { return "float:" + expr.text_value; }
-        EX_DOUBLE => { return "double:" + expr.text_value; }
-        EX_BOOL => {
-            if (expr.bool_value) return "bool:true";
-            return "bool:false";
-        }
-        EX_STRING => { return "string:" + expr.text_value; }
-        _ => { return null; }
-    }
-}
-
-/**
- * Build a stable duplicate-detection key for an evaluated `case` arm value.
- *
- * @param value Evaluated compile-time constant value.
- * @return Type-prefixed duplicate-detection key.
+ * @param value Evaluated constant known to fit the scrutinee domain.
+ * @return Family-prefixed duplicate-detection key.
  */
 func etc_case_const_value_key(value: ConstValue*) -> string {
+    if (tr_const_value_is_integer(value)) {
+        return "integer:" + (tr_const_integer_decimal(value) as string);
+    }
+    if (ord(value.kind) == ord(CV_FLOAT) || ord(value.kind) == ord(CV_DOUBLE)) {
+        with (let real = tr_real_for_target(value, "double") as ConstValue* => tr_const_value_free(real)) {
+            if (real.text_value == "-0.0") return "real:0.0";
+            return "real:" + real.text_value;
+        }
+    }
     match (value.kind) {
-        CV_INT => { return "int:" + int_to_string(value.int_value); }
-        CV_OTHER_INT => { return value.text_value + ":" + int_to_string(value.int_value); }
-        CV_BIGINT => { return "bigint:" + int_to_string(value.base_value) + ":" + value.text_value; }
-        CV_BYTE => { return "byte:" + int_to_string(value.int_value); }
-        CV_FLOAT => { return "float:" + value.text_value; }
-        CV_DOUBLE => { return "double:" + value.text_value; }
         CV_BOOL => {
             if (value.bool_value) return "bool:true";
             return "bool:false";
         }
         CV_STRING => { return "string:" + value.text_value; }
-        CV_NULL => { return "null"; }
+        _ => { return "null"; }
     }
 }
 

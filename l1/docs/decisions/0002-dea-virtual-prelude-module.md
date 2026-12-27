@@ -1,7 +1,7 @@
 # ADR-0002: The `dea` Virtual Prelude Module
 
 - Decision date: 2026-04-03
-- Last edited: 2026-05-20
+- Last edited: 2026-12-27
 - Status: Accepted
 
 ## Context
@@ -43,10 +43,12 @@ The compiler synthesizes a virtual module named `dea` that is implicitly opened 
 ## Related Plans
 
 - [l1/work/plans/features/closed/2026-04-03-dea-virtual-module-noref.md][dea-plan]
+- [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §10 (The `dea` Prelude Module)
 
+[conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [dea-plan]: ../../work/plans/features/closed/2026-04-03-dea-virtual-module-noref.md
 [design-decisions]: ../reference/design-decisions.md

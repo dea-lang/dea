@@ -11,6 +11,7 @@ import std.vector;
 import string_escape;
 import types;
 import util.numbers;
+import util.real;
 import c_emitter.abi;
 import c_emitter.declarations;
 import c_emitter.state;
@@ -189,6 +190,20 @@ func cem_emit_typed_bigint_literal(text: string, base: int, ty: Type*) -> string
  * @return C spelling for the literal.
  */
 func cem_emit_real_literal(text: string) -> string {
+    return cem_emit_rounded_real(real_round(text, ends_with_s(text, "f")));
+}
+
+/**
+ * Emit a rounded decimal value, using C infinity constants for overflow.
+ *
+ * @param text Exact decimal or canonical overflow spelling.
+ * @return Constant expression at the declared precision.
+ */
+func cem_emit_rounded_real(text: string) -> string {
+    if (text == "1.0e999f") return "INFINITY";
+    if (text == "-1.0e999f") return "(-INFINITY)";
+    if (text == "1.0e999") return "((double)INFINITY)";
+    if (text == "-1.0e999") return "(-(double)INFINITY)";
     return text;
 }
 

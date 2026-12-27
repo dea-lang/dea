@@ -9,7 +9,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import os
+import struct
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -22,7 +25,7 @@ from l1c_compile_only_test import stage1_compiler, resolve_host_c_compiler
 LEVEL_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_ROOT = LEVEL_ROOT / "compiler/shared/runtime"
 FIXTURES = Path(__file__).resolve().parent / "fixtures/integer_boundary"
-SANITIZER_FLAGS = ("-fsanitize=undefined", "-fno-sanitize-recover=all")
+SANITIZER_FLAGS = ("-fsanitize=undefined", "-fsanitize=float-cast-overflow", "-fno-sanitize-recover=all")
 SANITIZER_REPORT = re.compile(r"runtime error:|UndefinedBehaviorSanitizer", re.IGNORECASE)
 MODES = (
     ("default", (), ()),
@@ -83,6 +86,100 @@ def require_success(command: list[str], *, cwd: Path) -> subprocess.CompletedPro
     return result
 
 
+INTEGERS = {
+    name: (-(1 << (width - 1)), (1 << (width - 1)) - 1) if signed else (0, (1 << width) - 1)
+    for width, names in zip((8, 16, 32, 64), (("tiny", "byte"), ("short", "ushort"), ("int", "uint"), ("long", "ulong")))
+    for name, signed in zip(names, (True, False))
+}
+REALS = ("float", "double")
+
+
+def conversion_inputs(source: str, low: int, high: int) -> list[int | float]:
+    """Supply runtime operands on both sides of each truncation boundary.
+
+    Args:
+        source: Declared source type.
+        low: Exact destination minimum.
+        high: Exact destination maximum.
+
+    Returns:
+        Values normalized to the source precision, including both signed zeros.
+    """
+    if source in INTEGERS:
+        first, last = INTEGERS[source]
+        return sorted(x for x in {first, last, -1, 0, 1, low - 1, low, high, high + 1} if first <= x <= last)
+    fmt, bits = ("f", "I") if source == "float" else ("d", "Q")
+    maximum = float.fromhex("0x1.fffffep127") if source == "float" else sys.float_info.max
+    subnormal = struct.unpack(fmt, struct.pack(bits, 1))[0]
+    values = [0.0, -0.0, subnormal, -subnormal, -0.75, 0.75, -1.0, math.nan,
+              math.inf, -math.inf, maximum, -maximum]
+    for x in (low - 0.75, high + 0.75, -2147483648.75):
+        values.append(struct.unpack(fmt, struct.pack(fmt, x))[0])
+    for cutoff in {low - 1, low, high + 1} - {0}:
+        center = struct.unpack(bits, struct.pack(fmt, float(cutoff)))[0]
+        values.extend(struct.unpack(fmt, struct.pack(bits, center + diff))[0] for diff in (-1, 0, 1))
+    return values
+
+
+def c_number(value: int | float) -> str:
+    """Spell an oracle operand exactly for the separately compiled caller.
+
+    Args:
+        value: Source or expected integer destination.
+
+    Returns:
+        C99 numeric expression with no overflowing signed intermediate.
+    """
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NAN"
+        if math.isinf(value):
+            return "INFINITY" if value > 0 else "(-INFINITY)"
+        return value.hex()
+    if value == -(1 << 63):
+        return "INT64_MIN"
+    return f"{value}ULL" if value >= 0 else f"({value}LL)"
+
+
+def write_conversions(directory: Path) -> dict[int, str]:
+    """Generate the 80 typed L1 functions and independent native expectations.
+
+    Args:
+        directory: Case directory containing the temporary bounds module.
+
+    Returns:
+        Isolated panic case numbers and required messages.
+    """
+    module = [(FIXTURES / "bounds.l1").read_text(encoding="utf-8")]
+    calls = []
+    failures = {}
+    for src in (*INTEGERS, *REALS):
+        for dst, (low, high) in INTEGERS.items():
+            name = f"convert_{src}_{dst}"
+            module.append(f"""
+func {name}(x: {src}, expected: {dst}, ok: bool, checked: bool) -> bool {{
+    let result: {dst}? = dea::try_cast(x, {dst});
+    if (dea::fits(x, {dst}) != ok || (result != null) != ok) {{ return false; }}
+    if (dea::saturate(x, {dst}) != expected) {{ return false; }}
+    if (ok && result as {dst} != expected) {{ return false; }}
+    if (checked && x as {dst} != expected) {{ return false; }}
+    return true;
+}}
+""")
+            for x in conversion_inputs(src, low, high):
+                finite = math.isfinite(x)
+                n = int(x) if finite else (0 if math.isnan(x) else (high if x > 0 else low))
+                ok = finite and low <= n <= high
+                saturated = max(low, min(high, n))
+                index = len(calls)
+                calls.append(f"CONVERSION({index}, {name}, {c_number(x)}, {c_number(saturated)}, {int(ok)})")
+                if not ok and src in REALS:
+                    failures[index] = (f"real to {dst} cast overflow" if finite else f"non-finite real to {dst} cast")
+    (directory / "bounds.l1").write_text("".join(module), encoding="utf-8")
+    (directory / "conversion_cases.h").write_text("\n".join(calls) + "\n", encoding="utf-8")
+    return failures
+
+
 def signatures() -> dict[str, tuple[str, tuple[str, ...]]]:
     """Return fixture signatures for a header naming the generated functions.
 
@@ -108,6 +205,9 @@ def signatures() -> dict[str, tuple[str, tuple[str, ...]]]:
         "right_once": ("int", ("int", "int")),
         "neg_once": ("int", ("int",)),
     })
+    for src in (*INTEGERS, *REALS):
+        for dst in INTEGERS:
+            result[f"convert_{src}_{dst}"] = ("bool", (src, dst, "bool", "bool"))
     return result
 
 
@@ -237,13 +337,14 @@ def compile_matrix(
     for mode, cli_flags, defines in MODES:
         directory = work / mode
         directory.mkdir()
+        failures = write_conversions(directory)
         generated = directory / "bounds.c"
         require_success([
             str(compiler), "--gen", "--no-managed-stdlib", "--no-line-directives", *cli_flags,
-            "--project-root", str(FIXTURES), "-o", str(generated), "bounds",
+            "--project-root", str(directory), "-o", str(generated), "bounds",
         ], cwd=directory)
         write_names(generated, directory / "probe_names.h")
-        flags = [*cflags, "-std=c99", "-O1", *instrumentation, *defines]
+        flags = ["-O2", *cflags, "-std=c99", *instrumentation, *defines]
         includes = ["-I", str(directory), "-I", str(RUNTIME_ROOT / "include"),
                     "-I", str(RUNTIME_ROOT / "internal")]
         objects = []
@@ -259,6 +360,14 @@ def compile_matrix(
         env = os.environ.copy()
         if instrumentation:
             env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=0"
+        for index, message in {-1: "", **failures}.items():
+            result = run([str(executable), "convert", str(index)], cwd=directory, env=env)
+            assert not SANITIZER_REPORT.search(result.stderr), (mode, index, result.stderr)
+            if message:
+                assert result.returncode != 0 and f"Software Failure: {message}" in result.stderr, (mode, index, result)
+            else:
+                assert result.returncode == 0 and result.stdout == "ok\n", (mode, result)
+        print(f"L1 conversions: {mode} PASS (80 pairs, {len(failures)} panic cases)", flush=True)
         for case in cases():
             arguments = [str(executable), case.operation, str(case.left), str(case.right)]
             result = run(arguments, cwd=directory, env=env)
@@ -305,7 +414,9 @@ def ubsan_available(cc: str, cflags: list[str], work: Path) -> bool:
  */
 int main(int argc, char **argv) {
     volatile int32_t value = INT32_MAX;
+    volatile double overflow = 0x1p64;
     (void)argv;
+    if (argc == 3) return (int)overflow;
     if (argc > 1) return 0;
     return value + 1;
 }
@@ -318,11 +429,13 @@ int main(int argc, char **argv) {
         return False
     control = run([str(executable), "control"], cwd=work)
     fault = run([str(executable)], cwd=work)
-    (work / "ubsan-capability-run.log").write_text(control.stderr + fault.stderr, encoding="utf-8")
+    cast = run([str(executable), "cast", "overflow"], cwd=work)
+    (work / "ubsan-capability-run.log").write_text(control.stderr + fault.stderr + cast.stderr, encoding="utf-8")
     if control.returncode != 0 or fault.returncode == 0 or not SANITIZER_REPORT.search(fault.stderr):
         print("L1 integer boundaries: UBSan SKIP (working instrumentation was not demonstrated)", flush=True)
         return False
-    print("L1 integer boundaries: UBSan capability PASS (deliberate overflow detected)", flush=True)
+    assert cast.returncode != 0 and SANITIZER_REPORT.search(cast.stderr), cast
+    print("L1 integer boundaries: UBSan capability PASS (integer and float cast controls detected)", flush=True)
     return True
 
 

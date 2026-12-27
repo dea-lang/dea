@@ -5,11 +5,121 @@
 
 #include "../include/dea_rt.h"
 
-/* =========================================================================
- * Runtime support for safe integer arithmetic, narrowing, and checked casts.
- * All operations panic on overflow, division by zero, or out-of-range
- * conversion.
- * ========================================================================= */
+#include <float.h>
+#include <math.h>
+
+/* Match cem_emit_float_contract_guard even for separately built runtime archives. */
+#if !defined(INFINITY) || !defined(NAN) || FLT_RADIX != 2 || \
+    FLT_MANT_DIG != 24 || FLT_MAX_EXP != 128 || FLT_MIN_EXP != -125 || \
+    DBL_MANT_DIG != 53 || DBL_MAX_EXP != 1024 || DBL_MIN_EXP != -1021
+#error "L1 conversions require binary32, binary64, infinities and NaNs"
+#endif
+#if defined(__FAST_MATH__) || defined(_M_FP_FAST)
+#error "L1 conversions reject fast-math"
+#endif
+#if defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ != 0 && !defined(__TINYC__)
+#error "L1 conversions reject finite-math-only"
+#endif
+
+/* Bounds are exclusive for reals except the inclusive lower bound of long.
+ * No binary64 value lies strictly between -2^63 - 1 and -2^63. */
+static const struct integer_range {
+    const char *name;
+    dea_long min;
+    dea_ulong max;
+    double lower;
+    double upper;
+} ranges[] = {
+    [DEA_TO_tiny]   = {"tiny",   INT8_MIN,  INT8_MAX,   -129.0,         128.0},
+    [DEA_TO_byte]   = {"byte",   0,         UINT8_MAX,  -1.0,           256.0},
+    [DEA_TO_short]  = {"short",  INT16_MIN, INT16_MAX,  -32769.0,       32768.0},
+    [DEA_TO_ushort] = {"ushort", 0,         UINT16_MAX, -1.0,           65536.0},
+    [DEA_TO_int]    = {"int",    INT32_MIN, INT32_MAX,  -2147483649.0,  2147483648.0},
+    [DEA_TO_uint]   = {"uint",   0,         UINT32_MAX, -1.0,           4294967296.0},
+    [DEA_TO_long]   = {"long",   INT64_MIN, INT64_MAX,  -0x1p63,        0x1p63},
+    [DEA_TO_ulong]  = {"ulong",  0,         UINT64_MAX, -1.0,           0x1p64}
+};
+
+/**
+ * Convert an unsigned integer to the selected integer range.
+ *
+ * @param value Full unsigned source value.
+ * @param target Destination integer type.
+ * @return Success flag and the exact or clamped result in the destination domain.
+ */
+dea_int_conversion _rt_convert_unsigned(dea_ulong value, dea_int_target target) {
+    const struct integer_range *range = &ranges[target];
+    dea_int_conversion result = {value <= range->max, 0, 0};
+    if (!result.fits) value = range->max;
+    if (range->min < 0) result.signed_value = (dea_long)value;
+    else result.unsigned_value = value;
+    return result;
+}
+
+/**
+ * Convert a signed integer to the selected integer range.
+ *
+ * @param value Full signed source value.
+ * @param target Destination integer type.
+ * @return Success flag and the exact or clamped result in the destination domain.
+ */
+dea_int_conversion _rt_convert_signed(dea_long value, dea_int_target target) {
+    if (value >= 0) return _rt_convert_unsigned((dea_ulong)value, target);
+    dea_long minimum = ranges[target].min;
+    dea_int_conversion result = {value >= minimum, value < minimum ? minimum : value, 0};
+    return result;
+}
+
+/**
+ * Truncate a real to the selected integer range.
+ *
+ * @param value Source at its declared precision, widened exactly to double.
+ * @param target Destination integer type.
+ * @param checked Panic on non-finite inputs or finite overflow when nonzero.
+ * @return Success flag and saturated payload, with zero for NaN.
+ */
+dea_int_conversion _rt_convert_real(double value, dea_int_target target, dea_bool checked) {
+    const struct integer_range *range = &ranges[target];
+    dea_int_conversion result = {0, 0, 0};
+    if (value != value) {
+        if (checked) _rt_panic_fmt("non-finite real to %s cast", range->name);
+        return result;
+    }
+    int below = target == DEA_TO_long ? value < range->lower : value <= range->lower;
+    if (below || value >= range->upper) {
+        if (checked) {
+            if (value < -DBL_MAX || value > DBL_MAX) _rt_panic_fmt("non-finite real to %s cast", range->name);
+            _rt_panic_fmt("real to %s cast overflow", range->name);
+        }
+        if (below) result.signed_value = range->min;
+        else if (range->min < 0) result.signed_value = (dea_long)range->max;
+        else result.unsigned_value = range->max;
+        return result;
+    }
+
+    /* Split at 2^63 so even hosts using signed instructions preserve the high bit. */
+    result.fits = 1;
+    if (range->min < 0) result.signed_value = (dea_long)value;
+    else if (value >= 0x1p63) result.unsigned_value = (UINT64_C(1) << 63) + (dea_long)(value - 0x1p63);
+    else result.unsigned_value = (dea_ulong)(dea_long)value;
+    return result;
+}
+
+/**
+ * Round binary64 to binary32 with signed infinity on overflow.
+ *
+ * @param value Evaluated binary64 operand.
+ * @return Nearest binary32 value, preserving signed zeros, infinities and NaN classification.
+ */
+float _rt_narrow_float(double value) {
+    if (value != value) return NAN;
+    if (value == INFINITY || value == -INFINITY) return value < 0 ? -INFINITY : INFINITY;
+
+    /* The overflow midpoint is 2^128 - 2^103, exactly representable in binary64. */
+    if (value > FLT_MAX) return value < 0x1.ffffffp127 ? FLT_MAX : INFINITY;
+    if (value < -FLT_MAX) return value > -0x1.ffffffp127 ? -FLT_MAX : -INFINITY;
+    return (float)value;
+}
 
 /**
  * Safe integer division.

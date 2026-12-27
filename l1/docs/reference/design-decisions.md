@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-22
+Version: 2026-12-27
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -163,8 +163,8 @@ No design decision has been finalized yet on whether address-of (`&`) will becom
 Current bootstrap status:
 
 - `&` is reserved in the current implementation and is not yet assigned address-of semantics
-- postfix pointer indexing is finalized as a raw-pointer operation: for `ptr: T*` and `index: int`, `ptr[index]` is
-  accepted only inside `unsafe func` bodies and rejects nullable bases and `void*`
+- postfix pointer indexing `ptr[index]` is accepted only inside `unsafe func` bodies and rejects nullable bases and
+  `void*`. The integer offset must fit the runtime's signed `int` index in every pointer-checking mode
 - ordinary pointer dereference (`*p`) and pointer field access remain available in safe code; only postfix pointer
   indexing is gated on `unsafe func`
 
@@ -228,9 +228,10 @@ Array constructor expressions are restricted to array type calls with one argume
 `int[10][20]([1, 2, 3])` contextually builds one `int[20]` row and broadcasts that row across the ten outer elements.
 Array lengths resolve to concrete values before signature and backend lowering.
 
-Array indexing is safe: generated code evaluates the base and index once, checks `index < 0 || index >= N`, and calls
-`_rt_panic_oob(index, N)` on failure. Raw pointer indexing has no source-level upper bound; checked builds may still
-catch invalid allocation/range/provenance at runtime, while unchecked builds trust the `unsafe func` contract.
+Array indexing evaluates the base and index once, then checks `index < 0 || index >= N` at the index's original width. A
+failed check reports the full value. Array and slice assignments use the checked index even if evaluating the value to
+store changes the index variable. Raw pointer indexing has no source-level upper bound. Checked builds may still catch
+invalid allocation/range/provenance at runtime, while unchecked builds trust the `unsafe func` contract.
 
 `std.bytes` supplies opaque owned dynamic binary buffers separately from language arrays. Checked `int` lengths,
 explicit cleanup, copied borrowed inputs, and byte-exact string conversion preserve the public ownership boundary.
@@ -275,8 +276,9 @@ ownership explicit. The conversion forms a descriptor from the array length and 
 
 `len(x)` returns the `int` length of a fixed array, slice, or string. `slice(x)`, `slice(x, start)`, and
 `slice(x, start, count)` build a `T[]` over a fixed array or slice; the third argument is `count`, not an end index.
-Index, `start`, and `count` operands must be `int`. Slice indexing and slice-range construction are bounds-checked with
-`_rt_panic_oob` before any pointer arithmetic or dereference, and a zero-length result uses `len = 0` and `data = NULL`.
+Index, `start`, and `count` accept builtin integers. Check each operand before narrowing it to `int` or performing
+pointer arithmetic. A start may equal the length. The count must fit the remaining length. A zero-length result uses
+`len = 0` and `data = NULL`.
 
 - `ptr[index] = value` follows the same slot-replacement ARC discipline as other ordinary assignments when `T`
   transitively contains ARC-managed data
@@ -384,19 +386,18 @@ Current contents:
 - `dea::is`
 - `dea::len`
 - `dea::slice`
+- `dea::fits`, `dea::try_cast` and `dea::saturate`
 
 Current policy:
 
 - `dea` is a virtual module owned by the compiler, not a source file loaded from disk
 - `dea` is opened into every module automatically
 - `dea` has the lowest import precedence, so user locals and explicit imports shadow it normally
-- `dea::sizeof`, `dea::ord`, `dea::is`, `dea::len`, and `dea::slice` remain the stable qualified escape hatch when user
-  code intentionally reuses those names
 - this behavior does not change the surface grammar: `dea` is a semantic prelude mechanism, not a special import syntax
 - qualified `dea::*` intrinsics are always available even when the unqualified names are shadowed
 - shadowing uses the normal name-resolution rules and warning behavior rather than bespoke intrinsic-specific fallback
 - `dea::is(value, Variant)` compares enum tags only and does not evaluate or synthesize payload values for `Variant`
-- `sizeof`, `ord`, `is`, `len`, and `slice` do not accept named arguments
+- compiler intrinsics take positional arguments only
 
 Rationale:
 
@@ -440,7 +441,10 @@ The bootstrap compiler keeps integer behavior defined rather than inheriting hos
 - `ulong` is 64-bit unsigned semantics
 - overflow-sensitive arithmetic and narrowing go through checked runtime helpers
 - unary negation of `tiny`, `short`, `int`, or `long` preserves its signed domain and reports overflow for that domain's
-  minimum value, including in basic and unchecked pointer-runtime modes
+  minimum value, including in basic and unchecked pointer-runtime modes. Folding preserves this domain through
+  complement and negation. An overflow prevents folding even when the destination is wider
+- unsigned negation and complement operate at the declared width before any conversion, including in folded expressions.
+  For `const u: uint = 1`, `(-u) as long` is `4294967295`
 - integer literals that fit `int` remain ordinary `int` literals
 - integer literals outside `int` are carried as opaque bigint payloads until a contextual `uint`, `long`, or `ulong`
   target is known
@@ -502,22 +506,58 @@ Current conversion and typing policy stays intentionally narrow:
 - implicit `int -> float` and `int -> double` are not generally allowed
 - implicit `float -> int` and `double -> int` are not allowed
 - mixed integer and real binary arithmetic requires an explicit cast to a matching floating type
-- explicit numeric `as` casts among `int`, `float`, and `double` are part of the current bootstrap surface
+- explicit `as` conversions support both real types and all eight integer types
 - `float` to/from `double` casts are compile-time evaluable for constant operands; integer/real cross-casts remain
   outside the `const` initializer subset
 
 Direct integer literal conversion is a narrow contextual rule:
 
-- an integer literal expression may be used directly in a typed `float` or `double` context when the literal value is
-  representable by the target real type
+- an eligible integer literal rounds directly to the expected real precision, even when the result is inexact
 - this rule applies to parenthesized integer literals and unary-minus integer literals
-- this rule applies to annotated `let` initializers, function call arguments, return expressions, and constructor
-  arguments where the destination type is known
+- this rule applies to annotated `let` and `const` initializers, function call arguments, return expressions, and
+  constructor arguments where the destination type is known
 - this rule does not apply to nonliteral integer expressions or variables
 - this rule does not create general implicit `int -> float` or `int -> double` promotion
 - mixed integer and real binary arithmetic still requires an explicit cast to a matching floating type
 
-Current operator policy for real values:
+### 12.1 Rounding and checked integer conversions
+
+Round real literals and each real conversion to nearest, breaking ties toward the even significand. Widening a `float`
+to `double` is exact. Narrowing a `double` to `float` preserves signed zero, infinities and NaN classification. Overflow
+yields infinity with the source sign. Each rounding step applies to local expressions, folded module bindings and
+imported constants. For example, `16777217.0000000001 as float` first rounds to the `double` value `16777217`, then to
+`16777216`. A contextual `float` literal `16777219` rounds up to `16777220`.
+
+For an integer destination `T`, a conversion succeeds when the original integer or the finite real truncated toward zero
+lies in the inclusive range of `T`. Both zeros and `-0.75` convert to zero even for an unsigned destination. Discarding
+a fractional part is allowed. The source retains its declared width. For `let b: byte = 1`, both `(-b) as int` and
+`dea::saturate(-b, int)` yield `255`.
+
+| Operation             | Result on success | Below range or negative infinity | Above range or positive infinity | NaN     |
+| --------------------- | ----------------- | -------------------------------- | -------------------------------- | ------- |
+| Real `x as T`         | Truncated `T`     | Panic                            | Panic                            | Panic   |
+| `dea::fits(x, T)`     | `true`            | `false`                          | `false`                          | `false` |
+| `dea::try_cast(x, T)` | Present `T?`      | `null`                           | `null`                           | `null`  |
+| `dea::saturate(x, T)` | Converted `T`     | Minimum                          | Maximum                          | Zero    |
+
+A failed real cast panics only on evaluation, including under `--check-basic` and `--unchecked`. The three intrinsics
+accept integer and real sources and evaluate the source once. Errors and propagation while evaluating the operand still
+apply. They leave the existing constant integer range diagnostics and checked dynamic integer casts unchanged.
+
+```l1
+let exact: int = 2147483647.0 as int;
+let rounded: double = 2147483647.0f as double; // 2147483648.0
+let ok = dea::fits(rounded, int);              // false
+let missing: int? = dea::try_cast(rounded, int);
+let capped: byte = dea::saturate(300, byte);   // 255
+let zero: byte? = dea::try_cast(-0.75, byte);  // present 0
+```
+
+A real `x as T?` remains invalid for integer `T`. To panic on failure and then wrap the result, write
+`let n: int? = x as int`. The three calls and explicit integer/real cross-casts are outside the `const` initializer
+subset.
+
+### 12.2 Real operators and backend requirements
 
 - unary `-` is allowed for `float` and `double`
 - binary `+`, `-`, `*`, and `/` require matching real types after the allowed `float -> double` widening step
@@ -604,8 +644,11 @@ Current decision:
 
 - integer literals outside Dea's 32-bit `int` range are represented as arbitrary-width `TT_BIGINT(text, base)` payloads;
   `text` is sign-inclusive, prefix-stripped, and lowercase, while `base` is `2`, `8`, `10`, or `16`
-- the compiler does not perform compile-time arithmetic on bigint payloads; it only performs textual range checks where
-  a contextual integer target is known
+- untyped bigint literals require an eligible integer context. Typed integer constants retain their domain whether the
+  compiler stores them as a 32-bit payload or as digits. Comparisons use exact integer values across both forms
+- folded binary expressions use the same common integer type as runtime expressions. Checked unsigned addition and
+  subtraction and unsigned unary operations cover the full width of that type. For example, with `u: uint = 1` and
+  `v: uint = 0`, `(-(u + v)) as long` is `4294967295`, while `(-(u + 0)) as long` is `-1` because `0` is an `int`
 - contextual checks and canonical-interface conversion reuse the same textual builtin range table; canonical decimal
   conversion rejects values outside the implemented `long` / `ulong` domain before decimal normalization or bounded
   non-decimal multiply-add
@@ -638,8 +681,8 @@ Rationale:
 
 Consequences:
 
-- compile-time constant folding for non-native numeric types is intentionally unavailable in the current bootstrap
-  compiler
+- compile-time folding covers the integer operations above and real literal rounding, negation and real-to-real
+  conversions. General floating-point arithmetic remains outside this subset
 - code generation must preserve literal value/base information and emit an equivalent typed C spelling faithfully
 - the compiler and emitted C must not disagree about the meaning of floating literals, arithmetic, division by zero, or
   non-finite results

@@ -91,10 +91,10 @@ func cem_emit_float_contract_guard(self: CEmitter*) {
     ccb_emit(self.out, "#if FLT_RADIX != 2");
     ccb_emit(self.out, "#error \"L1 float programs require binary-radix C floating-point\"");
     ccb_emit(self.out, "#endif");
-    ccb_emit(self.out, "#if FLT_MANT_DIG != 24 || FLT_MAX_EXP != 128");
+    ccb_emit(self.out, "#if FLT_MANT_DIG != 24 || FLT_MAX_EXP != 128 || FLT_MIN_EXP != -125");
     ccb_emit(self.out, "#error \"L1 float programs require IEEE-style binary32 C float semantics\"");
     ccb_emit(self.out, "#endif");
-    ccb_emit(self.out, "#if DBL_MANT_DIG != 53 || DBL_MAX_EXP != 1024");
+    ccb_emit(self.out, "#if DBL_MANT_DIG != 53 || DBL_MAX_EXP != 1024 || DBL_MIN_EXP != -1021");
     ccb_emit(self.out, "#error \"L1 float programs require IEEE-style binary64 C double semantics\"");
     ccb_emit(self.out, "#endif");
     ccb_emit(self.out, "#if defined(__FAST_MATH__)");

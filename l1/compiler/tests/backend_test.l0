@@ -2019,7 +2019,11 @@ func test_backend_generate_pointer_indexing_contract() {
 
         let generated = bt_generate_entry(result, opts, cfg);
         assert(contains_s(generated, "_rt_check_index_ptr_site(&dea_site_") &&
-                contains_s(generated, ", (void*)(p), (dea_int)(i), (dea_int)(sizeof(dea_int)), (dea_int)(_RT_ALIGNOF(dea_int))"),
+                bt_count_substring(generated, " = i;") == 2 &&
+                bt_count_substring(generated, " = p;") == 2 &&
+                bt_count_substring(generated, ", (void*)(dea_base_") == 4 &&
+                bt_count_substring(generated, ", (dea_int)(dea_idx_") == 4 &&
+                contains_s(generated, "), (dea_int)(sizeof(dea_int)), (dea_int)(_RT_ALIGNOF(dea_int))"),
             "pointer-index read/write should lower through checked indexed pointer access");
         assert(!contains_s(generated, "((dea_int*)(p) + (i))"),
             "pointer-index read/write must not form the indexed C pointer before validation");
@@ -2140,8 +2144,11 @@ func test_backend_generate_fixed_arrays() {
         assert(!contains_s(generated, "__deaA3_i dea_base_"),
             "nested row indexing should not materialize a flattened row as a wrapper");
         assert(contains_s(generated, "_rt_check_index_ptr_site(&dea_site_") &&
-            contains_s(generated, ", (void*)(p), (dea_int)(i), (dea_int)(sizeof(__deaA3_i)), (dea_int)(_RT_ALIGNOF(__deaA3_i))") &&
-            contains_s(generated, ".data[j]"),
+            contains_s(generated, " = i;") && contains_s(generated, " = j;") &&
+            contains_s(generated, " = p;") && contains_s(generated, ", (void*)(dea_base_") &&
+            contains_s(generated, ", (dea_int)(dea_idx_") &&
+            contains_s(generated, "), (dea_int)(sizeof(__deaA3_i)), (dea_int)(_RT_ALIGNOF(__deaA3_i))") &&
+            contains_s(generated, ".data[dea_idx_"),
             "pointer-to-array indexing should check the row pointer and keep wrapper boundary before row access");
         assert(!contains_s(generated, "((__deaA3_i*)(p) + (i))"),
             "pointer-to-array indexing must not form the row pointer before validation");
@@ -2334,12 +2341,14 @@ func test_backend_generate_slices() {
             "three-argument slice range checks must not add start and count");
         assert(contains_s(generated, "_rt_check_index_ptr_site(&dea_site_"),
             "expected slice element access through checked indexed pointer validation");
-        assert(contains_s(generated, ", (void*)((s).data),"),
-            "expected slice function parameter access to validate the descriptor data pointer");
+        assert(contains_s(generated, " = s;") && contains_s(generated, ", (void*)((dea_base_") &&
+            contains_s(generated, ").data), (dea_int)(dea_idx_"),
+            "expected slice access to validate data from the captured descriptor");
         assert(contains_s(generated, "(whole).len"), "expected len(slice) to read the descriptor length");
         assert(contains_s(generated, "rt_strlen(text)"), "expected len(string) to call rt_strlen");
         assert(contains_s(generated, "rt_strlen(dea_arc_"), "expected len(string rvalue) to use a cleanup temp");
-        assert(contains_s(generated, "(s).len"), "expected slice index check against the descriptor length");
+        assert(contains_s(generated, " >= (dea_base_") && !contains_s(generated, "(s).len"),
+            "expected slice index check against the captured length");
 
         analysis_result_free(result);
     }
@@ -2706,9 +2715,10 @@ func test_backend_generate_signed_negation() {
         assert(contains_s(generated, "return (_rt_isub(0, value()));") &&
             bt_count_substring(generated, "value()") == 1, "negation must evaluate a call operand once");
         assert(contains_s(generated, "N7literal = -5;"), "static negative constants must remain C constant initializers");
-        assert(contains_s(generated, "return (-b);") && contains_s(generated, "return (-us);") &&
+        assert(contains_s(generated, "return ((dea_byte)((-b)));") &&
+            contains_s(generated, "return ((dea_ushort)((-us)));") &&
             contains_s(generated, "return (-u);") && contains_s(generated, "return (-ul);"),
-            "signed negation repair must preserve unsigned lowering");
+            "unsigned negation must undo narrow integer promotions");
         assert(contains_s(generated, "return (-f);") && contains_s(generated, "return (-d);"),
             "floating negation must retain its existing representation");
         analysis_result_free(result);
@@ -2883,7 +2893,7 @@ func test_backend_generate_float_double_ops() {
         assert(contains_s(generated, "float diff = (lhs - rhs);"), "float subtraction should lower to direct C subtraction");
         assert(contains_s(generated, "float prod = (rhs * 4.0f);"), "float multiplication should lower to direct C multiplication");
         assert(contains_s(generated, "double quot = (9.0 / 2.0);"), "double division should lower to direct C division");
-        assert(contains_s(generated, "float narrowed = ((float)(quot));"), "double-to-float cast lowering mismatch");
+        assert(contains_s(generated, "float narrowed = _rt_narrow_float(quot);"), "double-to-float cast lowering mismatch");
         assert(contains_s(generated, "double widened = ((double)(lhs));"), "float-to-double cast lowering mismatch");
         assert(!contains_s(generated, "_rt_isub("), "float subtraction should not use checked integer subtraction");
         assert(!contains_s(generated, "_rt_imul("), "float multiplication should not use checked integer multiplication");

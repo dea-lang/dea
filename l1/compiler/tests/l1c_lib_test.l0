@@ -1293,8 +1293,8 @@ func test_run_float_ops_build_and_keep_c() {
     assert(contains_s(c_text as string, "float diff = (lhs - rhs);"), "float_ops_main subtraction lowering mismatch");
     assert(contains_s(c_text as string, "float prod = (rhs * 4.0f);"), "float_ops_main multiplication lowering mismatch");
     assert(contains_s(c_text as string, "double quot = (9.0 / 2.0);"), "float_ops_main division lowering mismatch");
-    assert(contains_s(c_text as string, "float narrowed = ((float)(quot));"), "float_ops_main narrowing cast mismatch");
-    assert(contains_s(c_text as string, "dea_int back_to_int = ((dea_int)(from_int));"),
+    assert(contains_s(c_text as string, "float narrowed = _rt_narrow_float(quot);"), "float_ops_main narrowing cast mismatch");
+    assert(contains_s(c_text as string, "dea_int back_to_int = ((dea_int)(_rt_convert_real(from_int, DEA_TO_int, 1).signed_value));"),
         "float_ops_main double-to-int cast mismatch");
     assert(!contains_s(c_text as string, "_rt_isub("), "float_ops_main subtraction should not use checked integer subtraction");
     assert(!contains_s(c_text as string, "_rt_imul("), "float_ops_main multiplication should not use checked integer multiplication");

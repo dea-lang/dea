@@ -429,6 +429,28 @@ func type_is_builtin(self: Type*, name: string) -> bool {
 }
 
 /**
+ * Select the first integer domain containing both operand types.
+ *
+ * @param left Builtin integer name of the left operand.
+ * @param right Builtin integer name of the right operand.
+ * @return Common type in promotion order (int, uint, long, ulong), or an empty string for incompatible operands.
+ */
+func type_common_int_name(left: string, right: string) -> string {
+    let both_unsigned = (left == "byte" || left == "ushort" || left == "uint" || left == "ulong") &&
+                        (right == "byte" || right == "ushort" || right == "uint" || right == "ulong");
+    if (left == "ulong" || right == "ulong") {
+        if (both_unsigned) return "ulong";
+        return "";
+    }
+    if (left == "long" || right == "long") return "long";
+    if (left == "uint" || right == "uint") {
+        if (both_unsigned) return "uint";
+        return "long";
+    }
+    return "int";
+}
+
+/**
  * Check whether an implicit integer widening is supported.
  *
  * @param dst Destination type.

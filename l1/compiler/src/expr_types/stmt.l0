@@ -9,7 +9,6 @@ import std.hashset;
 import std.hashmap;
 import std.vector;
 import util.intset;
-import util.numbers;
 import ast;
 import driver.state;
 import locals;
@@ -464,7 +463,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         declare_local = true;
                     }
                     type_free(expr_ty);
-                } else {
+                } else if (!etc_is_conversion_call(self, stmt.expr_a)) {
+                    // Failed conversion intrinsics already identify the offending argument.
                     etc_diag_error(self, "TYP-0051", "initializer for '" + stmt.name + "' type mismatch",
                         unit.path, stmt.span);
                 }
@@ -911,10 +911,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                                     if (ord(class_code) == ord(CASE_LIT_POSSIBLE) && etc_is_int(val_ty3 as Type*) &&
                                         const_value != null) {
                                         let evaluated = const_value as ConstValue*;
-                                        if ((ord(evaluated.kind) == ord(CV_INT) ||
-                                             ord(evaluated.kind) == ord(CV_BYTE) ||
-                                             ord(evaluated.kind) == ord(CV_OTHER_INT)) &&
-                                            !int_value_fits_builtin(val_ty3 as Type*, evaluated.int_value)) {
+                                        if (tr_const_value_is_integer(evaluated) &&
+                                            !tr_const_integer_fits(evaluated, val_ty3 as Type*)) {
                                             class_code = CASE_LIT_ALWAYS_FALSE;
                                         }
                                     }
@@ -952,7 +950,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                                         );
                                     }
                                 }
-                                if (case_literal_ok && ord(class_code) != ord(CASE_LIT_ALWAYS_FALSE)) {
+                                if (case_literal_ok && case_ty_ok && ord(class_code) != ord(CASE_LIT_ALWAYS_FALSE)) {
                                     if (const_value != null) {
                                         let case_key = etc_case_const_value_key(const_value as ConstValue*);
                                         if (ss_has(seen_literals, case_key)) {
