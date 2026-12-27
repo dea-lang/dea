@@ -37,6 +37,7 @@
   - [docs/decisions/0031-expression-evaluation-order.md][order]
   - [docs/decisions/0032-string-vector-ownership.md][vectors]
   - [l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe]
+  - [l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
   - [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]
 
 ## Summary
@@ -58,9 +59,9 @@ statement of the expected behavior.
 
 ## Guarantee inventory
 
-This inventory covers current L0 Stage 1, L0 Stage 2 and canonical L1 behavior. It is ready to inform the specification
-and [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation]. The table
-summarizes the evidence. The sections below identify the source, compiler, assertion and limit for each rule.
+This inventory covers current L0 Stage 1, L0 Stage 2 and canonical L1 behavior. The table summarizes the evidence. The
+sections below identify the source, compiler, assertion and limit for each rule. The L1 conversion section distinguishes
+the accepted language contract from current compiler coverage.
 
 | Area                          | Existing suites                                | Added native coverage                             |
 | ----------------------------- | ---------------------------------------------- | ------------------------------------------------- |
@@ -146,10 +147,39 @@ failures from library precondition failures.
   `real_classify_main`, rejects `-fno-signed-zeros` and builds `float_zero_div_main`. The native runner executes `float`
   and `double` division by zero and checks infinity and NaN in every mode.
 
-- **Converting an L1 `float` or `double` to `int` requires an explicit cast.** The Types suite accepts
-  `typing_float_ok`. In `l1c_lib_test.l0`, the generated C check for `float_ops_main` covers an in-range conversion from
-  `double` to `int`. The reviewed rules and tests leave the outcome for NaN, infinity and out-of-range values open.
-  Resolve that question during specification review before setting test expectations.
+### L1 numeric conversions
+
+The L1 conversion contract was accepted on 2026-12-27. It applies in default, `--check-basic` and `--unchecked` modes.
+Both L0 stages retain their existing rules.
+
+- **Checked integer casts.** Converting `float` or `double` to any of the eight integer types requires an explicit
+  conversion. An `as` cast truncates toward zero, then checks the destination range. Both signs of zero and
+  `-0.75 as byte` yield zero. NaN, either infinity and a truncated value outside the range cause an arithmetic panic
+  only when the cast is evaluated, including for real literals. Explicit integer/real cross-casts remain outside the
+  `const` initializer subset.
+- **Real precision.** Round at each declared precision to nearest, breaking ties toward the even significand. `float`
+  widens exactly to `double`. Explicit `double` to `float` narrowing produces infinity with the source sign on overflow
+  without panicking. A subsequent checked cast of that infinity to an integer panics.
+- **Contextual integer literals.** In an existing typed `float` or `double` context, round an eligible integer literal
+  directly from its exact value to the destination precision, even when the result is inexact. `let x: float = 16777217`
+  yields `16777216`, while the same literal in a `double` context stays `16777217`. This exception does not extend to
+  integer variables or mixed arithmetic.
+- **Consistent source values.** Preserve the source width before conversion, including after unsigned negation. Local
+  expressions, folded initializers, constants and imported interfaces must agree on each intermediate rounding step. For
+  example, `2147483647.0f as double` yields `2147483648.0`, which fails a checked cast to `int`.
+
+The accepted L1 prelude additions use the same success test for real and integer sources. `dea::fits(x, T)` returns true
+exactly when conversion succeeds, even if it discards a fraction. `dea::try_cast(x, T)` returns a present result on
+success and `null` on failure. A real `x as T?` remains invalid for integer `T`. `dea::saturate(x, T)` returns the
+converted value on success, clamps overflow and infinities to the corresponding endpoint and maps NaN to zero. These
+additions are outside the L1 stabilization requirements.
+
+**Implementation and evidence pending.** The Types suite accepts `typing_float_ok`. The generated C check for
+`float_ops_main` in `l1c_lib_test.l0` covers only an in-range conversion. The compiler still emits unguarded C casts,
+can lose intermediate precision during folding and can expose C promotions of narrow unsigned values.
+[l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions] owns the repairs,
+intrinsic implementation and regression coverage. Keep these gaps visible in the specification until verified, including
+both signs of narrowing overflow, contextual rounding and all integer destinations in every mode.
 
 ### Initialization, optionals and evaluation
 
@@ -413,8 +443,8 @@ its level directory. Native checks used the existing development compilers.
   `python compiler/tests/runtime_pointer_validation_test.py`.
 
 The companion [work/plans/tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md][validation] records
-the native compilation sweep, runtime probes and available platform evidence. The specification work retains
-responsibility for unresolved language questions, including out-of-range floating conversions.
+the native compilation sweep, runtime probes and available platform evidence. That evidence predates acceptance of the
+L1 conversion contract.
 
 ## Specification and guide
 
@@ -436,11 +466,12 @@ responsibility for unresolved language questions, including out-of-range floatin
 
 ## Boundaries and verification
 
-- Preserve existing semantics, APIs, runtime defaults and diagnostic codes. Track any implementation defect separately.
-  Exclude L2 and new safety mechanisms.
+- Document the accepted L1 conversion rules as a level-specific extension. Keep compiler repairs, new APIs and their
+  tests in the L1 plan. Otherwise preserve existing semantics, APIs, runtime defaults and diagnostic codes. Track any
+  implementation defect separately. Exclude L2 and new shared mechanisms.
 - Review every inventory row against both L0 stages and the L1 compiler where applicable. Identify the responsible test
-  and expected observation, or record the precise gap and its disposition. The companion tooling plan owns new compiler
-  coverage. Keep the normative text independent of test filenames.
+  and expected observation, or record the precise gap and its disposition. Keep the normative text independent of test
+  filenames.
 - Compile and run valid guide examples with the applicable compilers. Check rejection examples for the documented
   reason. Verify links, version dates, Markdown formatting and consistent wording of the safety claim.
 - At closure, add the shared ADR, index entry and links to the closed plan and current specification. Update the
@@ -450,6 +481,7 @@ responsibility for unresolved language questions, including out-of-range floatin
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
 [cli]: ../../../docs/specs/compiler/cli-contract.md
+[conversions]: ../../../l1/work/plans/features/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [defaults]: ../../../docs/decisions/0030-valid-default-initialization.md
 [flow]: ../../../docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md
 [l0-design]: ../../../l0/docs/reference/design-decisions.md

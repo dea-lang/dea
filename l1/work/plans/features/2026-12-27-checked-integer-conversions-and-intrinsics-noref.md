@@ -4,6 +4,7 @@
 
 - Date: 2026-12-27
 - Status: Draft
+- Language contract: Accepted on 2026-12-27. Implementation and verification are pending.
 - Title: Check L1 `float` and `double` casts to every integer type and add `dea::fits`, `dea::try_cast` and
   `dea::saturate`
 - Kind: Feature
@@ -11,7 +12,8 @@
 - Subsystem: Numeric conversions, constant evaluation, module interfaces, virtual prelude, C backend and runtime
 - Modules:
   - `l1/compiler/src/type_resolve/ref.l0`, `l1/compiler/src/type_resolve/const_value.l0`,
-    `l1/compiler/src/type_resolve/const_eval.l0`, `l1/compiler/src/interface_projection.l0`
+    `l1/compiler/src/type_resolve/const_eval.l0`, `l1/compiler/src/interface_projection.l0`,
+    `l1/compiler/src/interface_literal.l0`
   - `l1/compiler/src/dea_prelude.l0`, `l1/compiler/src/parser/expr.l0`, `l1/compiler/src/sem_context.l0`
   - `l1/compiler/src/expr_types/expr.l0`, `l1/compiler/src/expr_types/convert.l0`,
     `l1/compiler/src/expr_types/lookup.l0`
@@ -22,6 +24,7 @@
 - Test modules:
   - `l1/compiler/tests/type_resolve_test.l0`, `l1/compiler/tests/signatures_test.l0`,
     `l1/compiler/tests/fixtures/typing/typing_const_casts_ok.l1`
+  - `l1/compiler/tests/fixtures/typing/typing_float_ok.l1`, `l1/compiler/tests/fixtures/typing/typing_float_err.l1`
   - `l1/compiler/tests/interface_test.l0`, `l1/compiler/tests/interface_replay_test.l0`,
     `l1/compiler/tests/interface_fingerprint_test.l0`, `l1/compiler/tests/l1c_build_run_multi_cu_test.py`
   - `l1/compiler/tests/parser_test.l0`, `l1/compiler/tests/name_resolver_test.l0`,
@@ -62,6 +65,17 @@ model without adding the new intrinsics to the stabilization gate or changing L0
   - ADR: `l1/docs/decisions/0005-floating-point-semantics.md`
   - Rationale: Define the conversion boundary while preserving non-panicking floating arithmetic, including division by
     zero.
+- Decision: Use round-to-nearest, ties-to-even when narrowing `double` to `float` and produce signed infinity on
+  overflow.
+  - Scope: L1
+  - Disposition: Amend ADR
+  - ADR: `l1/docs/decisions/0005-floating-point-semantics.md`
+  - Rationale: Real narrowing is non-panicking. Its rounded result determines whether a later integer cast succeeds.
+- Decision: Round eligible integer literals directly to the expected real type even when the result is inexact.
+  - Scope: L1
+  - Disposition: Amend ADR
+  - ADR: `l1/docs/decisions/0005-floating-point-semantics.md`
+  - Rationale: Define rounding within the existing literal exception without adding implicit conversions for variables.
 - Decision: Apply the floating-point contract to separately compiled conversion helpers.
   - Scope: L1
   - Disposition: Amend ADR
@@ -89,7 +103,7 @@ model without adding the new intrinsics to the stabilization gate or changing L0
   - ADR: `l1/docs/decisions/0002-dea-virtual-prelude-module.md`
   - Rationale: Existing compiler-owned symbols already support these lookup rules.
 
-## Proposed language contract
+## Accepted language contract
 
 Apply checked `as T` to both `float` and `double` for every destination below (16 pairs). The three intrinsics also
 accept any of the eight integer sources, including identity, widening, narrowing and changes of signedness. This gives
@@ -123,6 +137,31 @@ let missing: byte? = dea::try_cast(-1.0, byte); // null
 let cap: byte = dea::saturate(300, byte);       // 255
 let last: int = 2147483647.75 as int;           // 2147483647 after truncation
 ```
+
+### Rounding to a real type
+
+Round to the nearest value at each declared real precision, breaking ties toward the even significand. Widening `float`
+to `double` is exact. Explicit `double` to `float` narrowing rounds the already evaluated binary64 value to binary32.
+**Overflow produces positive or negative infinity with the source sign and never panics.** Preserve signed zeros, the
+sign of a result rounded to zero, infinities and NaN classification. A subsequent checked integer cast of either
+infinity panics.
+
+An integer literal eligible in a typed `float` or `double` context is valid even when it cannot be represented exactly.
+Round the exact integer once, directly to the expected type, using the same nearest, ties-to-even rule. This applies to
+annotated initializers, arguments, returns and constructor fields, including parenthesized and negated literals. Keep
+existing literal eligibility and bigint rules. Integer variables and mixed integer/real arithmetic still require
+explicit conversion.
+
+```l1
+let high: float = 1.0e39 as float;   // positive infinity
+let low: float = (-1.0e39) as float; // negative infinity
+let a: float = 16777217;             // 16777216, tie rounds down
+let b: float = 16777219;             // 16777220, tie rounds up
+let c: double = 16777217;            // 16777217, exact
+```
+
+Real-to-integer conversions truncate the resulting source value toward zero. For example, `a as int` yields `16777216`,
+while `c as int` yields `16777217`.
 
 ### Source precision at the upper limit of `int`
 
@@ -168,15 +207,14 @@ constant imported from a compiled interface.
 - Evaluate the source once in normal expression order, even when the answer is statically known. Preserve short
   circuiting, cleanup and `?` propagation. A failure while evaluating the source still propagates. Only an evaluated
   checked conversion can panic for its own invalid value, including a real literal outside the target range.
-- Keep integer/real cross-casts and the new calls outside the `const` initializer subset. Preserve integer constant
-  evaluation and the integer-to-real rules. Repair folding of the already supported real-to-real conversions without
-  adding compile-time floating arithmetic.
+- Keep explicit integer/real cross-casts and the new calls outside the `const` initializer subset. Contextual literal
+  typing is distinct from an explicit cast. Preserve integer constant evaluation and repair folding of supported
+  real-to-real conversions without adding compile-time floating arithmetic.
 
 ## Implementation phases
 
-During L1 specification review, confirm the conversion table before fixing test expectations, as requested by the shared
-safety plan. Include truncation before the range test, saturation of NaN to zero, the distinction between a checked cast
-followed by wrapping and a fallible conversion, and the proposed rounding rule for real constants.
+Use the accepted contract above to set test expectations. Phases 1 to 3 repair existing behavior. Phase 4 adds the
+intrinsics separately from the stabilization requirements.
 
 ### 1. Guard all existing real-to-integer casts
 
@@ -205,7 +243,16 @@ binary formats, NaN and infinity support and floating-mode restrictions in the h
 fast-math, finite-only and `/fp:fast` detection. Keep the existing TinyCC handling of `__FINITE_MATH_ONLY__` and verify
 its actual behavior. Apply the guard to all runtime variants and preparation paths.
 
-### 2. Repair real constant folding and interface emission
+### 2. Apply real rounding at runtime, during folding and across interfaces
+
+Handle both signs of overflow before emitting a C narrowing cast. The largest finite binary32 magnitude is
+`2^128 - 2^104`. Magnitudes above that maximum but below the midpoint `2^128 - 2^103` round back to the signed finite
+maximum. At or above the midpoint return signed infinity. Classify infinities and NaNs separately. Evaluate the operand
+once and use a native cast only where the backend guarantees the required rounding.
+
+Keep the contextual literal path in `etc_check_assign_expr`. Convert an eligible integer to the expected real precision
+before widening or further conversion. Carry that value through local and static initializers, argument and return
+lowering and constant references. Avoid a new exactness diagnostic.
 
 Replace suffix editing in `tr_real_text_for_target` with a shared, precision-aware conversion used by
 `tr_const_eval_cast`, `tr_const_value_for_type` and `tr_const_value_for_decl`. Resolve the literal at its source
@@ -216,11 +263,11 @@ toward the even significand. Verify agreement with local L1 expressions. Impleme
 using L0 integer operations on significand digits and exponents, independently of host floating precision and locale.
 Bound the work for extreme exponents and retain enough information about discarded digits to distinguish exact ties.
 
-Use the rounded value for static `let` initializers, emitted `const` values and `mi_format_const_value`. For finite
-results emit a target-typed decimal literal that round-trips through both C and the existing `.l1m` grammar. Keep the
-public interface format and fingerprint algorithm unchanged. Recompute fingerprints from the corrected literals and
-regenerate affected interfaces. A consumer using only a provider's `.l1m` must observe the same value as one using the
-source.
+Use the rounded value for static `let` initializers, emitted `const` values and `mi_format_const_value`. Emit finite
+values as target-typed decimal literals that round-trip through C and the existing `.l1m` grammar. For folded infinities
+emit signed infinity constants in C. Use a canonical decimal overflow spelling with the correct sign and final real type
+in `.l1m`. Recover the same infinity on import, even after widening. Keep the interface grammar and fingerprint
+algorithm unchanged. Regenerate affected interfaces and fingerprints from the corrected values.
 
 ### 3. Preserve integer source width
 
@@ -264,8 +311,9 @@ nonconstant initializers where applicable. Avoid cascading diagnostics and new p
 Track the standalone plan in [l1/docs/roadmap.md][roadmap] when opened for implementation. Update
 [l1/docs/reference/design-decisions.md][design], [l1/docs/reference/grammar.md][grammar] and
 [l1/docs/reference/c-backend-design.md][backend] with the contract, examples, rounding rules and runtime build guards.
-Document folded real literals in [l1/docs/specs/compiler/module-interface-format.md][interfaces]. Reconcile the L1 entry
-in the shared safety model. At closure update the ADRs, index, plan links and roadmap.
+Document folded real literals in [l1/docs/specs/compiler/module-interface-format.md][interfaces]. Replace the
+implementation gaps in [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety] with verified
+coverage as repairs land. At closure update the ADRs, index, plan links and roadmap.
 
 ## Verification and acceptance
 
@@ -283,6 +331,12 @@ in the shared safety model. At closure update the ADRs, index, plan links and ro
    widening. The halfway cases `16777217.0 as float` and `16777219.0 as float` must produce `16777216` and `16777220`
    respectively. Also check `16777217.0000000001 as float`, which rounds first to binary64 `16777217` and then to
    binary32 `16777216`.
+   - Check both signs at the binary32 finite maximum and immediately below, at and above the overflow midpoint using
+     binary64 neighbors. Verify the infinity sign after narrowing and widening, including folded and imported constants.
+     A narrowing overflow alone must succeed in every mode. A subsequent `as int` must report a non-finite operand.
+   - Test contextual `16777217`, `16777219` and their negatives against the expected `float` and `double` values in each
+     eligible context. Include `let f: float = 2147483647`, which rounds to `2147483648` so `dea::fits(f, int)` is
+     false. Retain rejection tests for uncast integer variables and mixed arithmetic.
 4. Compare direct `-b` and a typed temporary for `byte` and `ushort` with inputs zero, one and the type maximum. For
    one, `fits` must succeed at the original width and `as int`, `try_cast` to `int` and `saturate` to `int` must yield
    `255` or `65535` as appropriate. Include a side-effecting operand and verify a single evaluation.
