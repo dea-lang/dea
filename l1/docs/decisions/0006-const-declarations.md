@@ -1,7 +1,7 @@
 # ADR-0006: Const Declarations
 
 - Decision date: 2026-04-18
-- Last edited: 2026-05-20
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -42,11 +42,13 @@ Top-level `const` is a distinct declaration form from `let`:
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
 - [l1/work/plans/features/closed/2026-04-18-l1-const-declarations-noref.md][const-decls]
 
 ## Current Docs
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §17 (top-level `const` and `let`)
 
+[assignment-targets]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
 [const-decls]: ../../work/plans/features/closed/2026-04-18-l1-const-declarations-noref.md
 [design-decisions]: ../reference/design-decisions.md

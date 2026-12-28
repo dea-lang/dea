@@ -4,8 +4,8 @@
 - Status: Baseline collected, repairs pending
 - Scope: L0 Python Stage 1, L0 Stage 2, canonical L1
 - Source plans:
-  - [work/plans/bug-fixes/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][targets]
-  - [work/plans/bug-fixes/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][evaluation]
+  - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][targets]
+  - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][evaluation]
 
 ## Method and coverage
 
@@ -187,7 +187,7 @@ normative specifications and ADRs unchanged.
 
 [collector]: reproduce.py
 [common]: common_probes.py
-[evaluation]: ../../2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[evaluation]: ../../closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [experiments]: ../2026-12-28-assignment-experiments/README.md
 [l1-probes]: l1_probes.py
-[targets]: ../../2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[targets]: ../../closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

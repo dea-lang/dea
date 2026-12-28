@@ -1,7 +1,7 @@
 # ADR-0008: ARC Ownership Model
 
 - Decision date: 2025-12-29
-- Last edited: 2026-11-25
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -19,14 +19,19 @@ Strings (and any future ARC-managed types) use automatic reference counting (ARC
 
 The ARC model:
 
-- Every assignment to an ARC-managed slot retains the incoming value and releases the previous occupant
-  (slot-replacement semantics).
-- Temporaries produced during expression evaluation are retained on materialization and released after the statement
-  that consumes them.
-- Parameters of ARC-managed type are borrowed (not retained on entry) unless they are reassigned inside the function
-  body, in which case an entry retain is inserted defensively.
+- Select and validate the destination before evaluating the RHS. Secure the converted incoming value by retaining a
+  borrowed value or transferring ownership. After possible invalidation, revalidate the selected slot before accessing
+  it. Release its current occupant once and install the secured value. Propagation skips the outer replacement.
+- Keep owned temporaries alive through their use and clean up those whose ownership has not transferred.
+- The caller protects each borrowed ARC argument from evaluation through later arguments, invocation and callee cleanup.
+  This includes the last argument and calls with unknown effects. Release protection even when propagation skips the
+  call. An existing owner suffices only if it covers the entire interval on every path.
+- A read-only parameter borrows its ARC contents. If the callee can replace the parameter or its embedded storage,
+  acquire independent ownership on entry and balance it on exit. A write through a pointer changes separate storage.
+- An ARC payload binding owns its value independently of the matched source from arm entry. On every exit, release each
+  owner once unless it transferred to the result. A cleanup that cancels a return must discard its saved result.
 - The `with` statement provides deterministic cleanup at block exit.
-- `drop` frees `new`-allocated heap objects early; it operates on raw pointers, not on ARC-managed values.
+- `drop` releases an object allocated by `new` through its owning pointer. Cleanup releases any ARC fields it owns.
 
 The C kernel owns `rt_string_retain` and `rt_string_release`. The Stage 1 Python backend and Stage 2 L0 backend handle
 ARC insertion logic.
@@ -42,12 +47,16 @@ ARC insertion logic.
 - The backend must correctly handle ARC cleanup in all control-flow paths: `if`, `while`, `for`, `with`, `match`,
   `break`, `continue`, `return`, and the null-propagation operator `?`.
 - Several early bug-fix plans addressed ARC correctness in edge cases (see Related Plans below).
-- The slot-replacement rule is normative: reassignment of an ARC-managed variable always releases the old value before
-  retaining the new one.
-- Borrowed parameter reassignment requires an entry retain; the rule is documented in `l0/docs/reference/ownership.md`.
+- Self-assignment is safe because the incoming value is secured first. In `*p = replace_and_return(p)`, if the call
+  replaces A with B and returns C, the call releases A. The outer store releases B and installs C. If the RHS propagates
+  instead, B remains in place.
+- Callee entry ownership cannot protect a borrow from mutation during evaluation of later arguments. Retaining an ARC
+  payload does not extend the lifetime of a manually managed allocation containing it.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [l0/work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md](../../work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md)
   covers borrowed calls with converted temporaries and cleanup of allocated optional slots.
 - [l0/work/plans/bug-fixes/closed/2026-02-15-arc-bug-fixes-noref.md](../../work/plans/bug-fixes/closed/2026-02-15-arc-bug-fixes-noref.md):
@@ -72,3 +81,6 @@ ARC insertion logic.
 - [l0/docs/reference/ownership.md](../reference/ownership.md): normative ownership rules, ARC contract, and normative
   rules matrix
 - [l0/docs/reference/design-decisions.md](../reference/design-decisions.md): §11 (string value semantics)
+
+[assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[assignment-targets]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

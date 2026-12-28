@@ -1,7 +1,7 @@
 # ADR-0010: Checked Runtime Pointer Access Validation
 
 - Decision date: 2026-07-03
-- Last edited: 2026-09-01
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -27,9 +27,10 @@ pointee size and alignment, so an invalid cast to a larger owned type fails befo
 Base pointers use a hash table; interior pointers resolve through an address-ordered tree. Released owned records remain
 in a bounded quarantine so common temporal errors report diagnostics instead of falling through to allocator reuse.
 
-Every generated checked access site owns a static pointer-site cache. Fast-path hits validate the cached record
-generation and access range; slow-path misses perform the full runtime lookup and refill the cache. Generated cache
-declarations must not shift source locations reported by runtime diagnostics.
+A checked access site can cache lookup results. Check the generation and access range on a tracked hit. A miss requires
+a lookup under the active mode's rules. Cached untracked results must account for subsequent registrations. Keep pending
+evidence local to each evaluation because a recursive call can refresh the same cache. Generated declarations must
+preserve the reported source location.
 
 Runtime-managed string byte storage is registered as read-only tracked storage lazily at the exact pointer exposed by
 `rt_string_bytes_ptr`; strings that never hand out raw bytes stay out of the tracker. Exposed results may be read
@@ -39,10 +40,24 @@ before handing out the pointer.
 
 Externally owned memory crosses the checked boundary through `rt_register_foreign(ptr, bytes, read_only)` and
 `rt_unregister_foreign(ptr)`. Registration records an explicit lifetime and accessible extent without transferring
-ownership; unregistration removes that tracking without freeing the payload. A later access fails as unregistered in the
-fully checked runtime; basic mode retains its general hash-miss-as-untracked contract. In checked modes, repeating an
-identical live registration is idempotent, while conflicting registrations and invalid unregistrations panic. Unchecked
-builds still validate the registration arguments but intentionally keep no tracker state.
+ownership. Unregistration removes the record without freeing the payload. Repeating an identical live registration
+preserves its identity. Conflicting registrations and invalid unregistrations panic in checked modes. Unchecked builds
+validate the registration arguments without tracking lifetimes.
+
+For a pending access, preserve the identity of every recognized backing allocation or registration still needed. Capture
+it before a potentially invalidating subexpression, including an index. Validate the destination before the RHS. After a
+possible invalidation, recheck identity, permission, range and alignment before access, including an ARC read or
+release. A skipped access needs no final check.
+
+Release, unregistration and successful reallocation end that identity immediately, even at the same address. Quarantine
+eviction, cache misses and record reuse cannot turn a known hit into an untracked access or authorize a replacement.
+Panic before a generation could repeat. These checks do not pin storage. After loading a pointer to an independently
+allocated child, an access that needs only the child no longer depends on the parent.
+
+Full mode recognizes exact and interior addresses. A fresh ordinary pointer access without a live record fails in full
+mode. L1 still permits initially untracked slice backing, including local arrays. Basic mode can miss a fresh interior
+address, but an embedded field or row selected through a recognized enclosing base keeps that identity. Neither mode
+reconstructs history lost before selection.
 
 Unchecked runtime builds remain an explicit opt-out: `L0_RT_UNCHECKED` for the L0 header runtime and `DEA_RT_UNCHECKED`
 for the L1 archive runtime. The opt-out is surfaced as the `--unchecked` driver flag (valid in `--build`, `--run`, and
@@ -58,14 +73,17 @@ alignment checks for hash-miss accesses while compiling out the interior-pointer
 links `libdea_rt_check_basic.a` for build/run and warns on `--gen` so callers link the matching archive or compile the
 runtime sources with `DEA_RT_CHECK_BASIC`.
 
-Native compiler executables use a compiler-specific checked-runtime profile. L0 Stage 2 and the L0-hosted L1 Stage 1
-compiler default to basic checks with a 256-record quarantine cap. Their Make interfaces retain explicit full and
-unchecked selections plus compiler-specific quarantine overrides. This profile affects only the runtime embedded in the
-compiler executable: generated user programs remain full checked by default, and L1 continues to build and select its
-distinct full, basic, unchecked, and traced runtime archives independently.
+Native compiler executables use a compiler-specific checked-runtime profile. L0 Stage 2 and the L0-hosted L1 compiler
+default to basic checks with a 256-record quarantine cap. Their Make interfaces retain explicit full and unchecked
+selections plus compiler-specific quarantine overrides. This profile affects only the runtime embedded in the compiler
+executable: generated user programs remain full checked by default, and L1 continues to build and select its distinct
+full, basic, unchecked, and traced runtime archives independently.
 
 ## Rationale
 
+- An early check prevents RHS effects on an already invalid destination. Checking just the address again could accept
+  storage released and replaced during the RHS. The allocation generation distinguishes those lifetimes without delaying
+  release or changing pointer representation.
 - Checked-by-default access keeps Dea's "no undefined behavior in the language itself" goal intact when raw aliases
   escape static ownership checks.
 - Runtime validation fits the current C backend and bootstrap constraints without adding ownership types, borrow
@@ -82,6 +100,8 @@ distinct full, basic, unchecked, and traced runtime archives independently.
 
 ## Consequences
 
+- Delayed accesses can require another lookup or generation check. Backends may omit redundant work when they can prove
+  the intervening evaluation preserves the backing. A basic-mode miss alone cannot establish that proof.
 - Backends for each Dea level must lower all pointer-shaped accesses and generated drop cleanup through the runtime
   check helpers.
 - Runtime helpers that expose raw or interior pointers to checked code must register or validate the underlying storage
@@ -89,12 +109,12 @@ distinct full, basic, unchecked, and traced runtime archives independently.
 - Allocation families are not interchangeable: raw memory uses `rt_free`/`rt_realloc`, `new` memory uses `drop`, ARC
   storage uses its ARC lifetime, and foreign registration never authorizes runtime release.
 - Diagnostics for invalid pointer access are runtime diagnostics, not compiler diagnostic-code entries.
-- Temporal detection is bounded by quarantine retention and allocation-record tracking; unchecked builds make no
-  temporal validation guarantee.
+- Quarantine limits detection of stale aliases at fresh selection. A pending access to known backing remains protected
+  even with zero quarantine. Unchecked builds provide no temporal validation.
 - AddressSanitizer builds poison quarantined user payloads until eviction, preserving sanitizer visibility for direct
   stale C accesses without making tracker metadata inaccessible. Eviction unpoisons each range before allocator release.
 - Basic checked builds preserve temporal diagnostics for exact base pointers while treating hash-miss interior pointers
-  as untracked alignment-checked storage.
+  as untracked alignment-checked storage on fresh lookups.
 - Level runtimes may keep different implementation layouts and symbol surfaces, but the default semantics remain shared.
 - Tracker hash-table rebuilds are sized from the live record count, so sustained alloc/free churn purges tombstones at a
   stable capacity and long-running services do not accumulate table growth from lifetime frees. Removal also rebuilds
@@ -127,11 +147,12 @@ distinct full, basic, unchecked, and traced runtime archives independently.
   flags, checked-mode defines, or baked tuning values rebuilds the affected archives and tcc objects; repeating an
   identical configuration remains an incremental no-op.
 - Compiler-build runtime controls are separate from generated-program controls. In particular, the L1 compiler's
-  level-named compiler variables configure the L0 runtime embedded in `l1c-stage1.native`; they do not alter L1 runtime
+  level-named compiler variables configure the L0 runtime embedded in the L1 compiler; they do not alter L1 runtime
   archives or the runtime mode selected for programs compiled by that executable.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [work/plans/features/closed/2026-06-30-shared-runtime-pointer-access-validation-noref.md](../../work/plans/features/closed/2026-06-30-shared-runtime-pointer-access-validation-noref.md)
 - [l0/work/plans/features/closed/2026-06-30-runtime-pointer-access-validation-noref.md](../../l0/work/plans/features/closed/2026-06-30-runtime-pointer-access-validation-noref.md)
 - [l1/work/plans/features/closed/2026-06-30-runtime-pointer-access-validation-noref.md](../../l1/work/plans/features/closed/2026-06-30-runtime-pointer-access-validation-noref.md)
@@ -146,6 +167,8 @@ distinct full, basic, unchecked, and traced runtime archives independently.
 
 ## Current Docs
 
+- [l0/docs/reference/ownership.md](../../l0/docs/reference/ownership.md)
+- [l1/docs/reference/ownership.md](../../l1/docs/reference/ownership.md)
 - [l0/docs/reference/design-decisions.md](../../l0/docs/reference/design-decisions.md): L0 runtime pointer validation
   policy and release-mode notes
 - [l0/docs/reference/standard-library.md](../../l0/docs/reference/standard-library.md): L0 `sys.memory` and `sys.rt`
@@ -155,3 +178,5 @@ distinct full, basic, unchecked, and traced runtime archives independently.
 - [l1/docs/reference/design-decisions.md](../../l1/docs/reference/design-decisions.md): L1 compiler and runtime build
   defaults
 - [l1/docs/roadmap.md](../../l1/docs/roadmap.md): L1 bootstrap baseline status
+
+[assignment-order]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md

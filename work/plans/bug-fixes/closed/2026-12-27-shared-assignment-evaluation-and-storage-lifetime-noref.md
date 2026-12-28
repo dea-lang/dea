@@ -2,9 +2,9 @@
 
 ## Assignment target evaluation and storage lifetime
 
-- Date: 2026-12-27
+- Date: 2026-12-28
 - Last edited: 2026-12-28
-- Status: In progress
+- Status: Completed
 - Title: Assignment target evaluation and storage lifetime in L0 and L1
 - Kind: Bug Fix
 - Severity: High
@@ -17,9 +17,9 @@
   rule.
 - Porting rule: Apply the selected contract to both L0 stages and L1. Keep L1 indexing and its fixtures in L1.
 - Target status:
-  - L0 Stage 1: In Progress
-  - L0 Stage 2: In Progress
-  - L1 canonical compiler: In Progress
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Subsystem: Assignment lowering, expression sequencing, checked pointer access and ARC slot replacement
 - Modules:
   - `l0/compiler/stage1_py/l0_backend_lowering.py`, `l0/compiler/stage1_py/l0_backend_convert.py`,
@@ -47,7 +47,7 @@
     `l1/compiler/tests/fixtures/native/runtime_checks.l1`
 - Related:
   - *Resolve writable storage, drop liveness and ARC ownership for assignments in L0 and L1*
-    ([work/plans/bug-fixes/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][companion])
+    ([work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][companion])
   - [work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md][prior]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety]
   - [docs/decisions/0031-expression-evaluation-order.md][order]
@@ -59,13 +59,12 @@
 
 ## Summary
 
-Assignments select and validate the target before the RHS, then revalidate before access after possible invalidation.
-Known tracked backing must retain continuous allocation identity. This contract applies to L0 Stage 1, L0 Stage 2 and
-L1. The three production backends now implement the contract. The runtime and regression changes are integrated with the
-companion's ownership work. Validation and performance measurements are in progress.
+Both L0 stages and the canonical L1 compiler now select and validate the target before the RHS, then revalidate before
+access after possible invalidation. In checked modes, known tracked backing must retain continuous allocation identity.
+A successful store replaces the current ARC occupant of the original slot.
 
-Severity is High. Equivalent assignments can select different objects with Clang and GCC. A stale write can bypass the
-runtime checks or release the wrong ARC value. L1 can also write through a slice after its registration disappears.
+Previously, Clang and GCC could select different objects. A stale write could bypass the runtime checks or release the
+wrong ARC value. L1 could also write through a slice after its registration disappeared.
 
 ## Accepted assignment contract
 
@@ -109,25 +108,22 @@ live child does not invalidate the child. No guarantee recovers history lost bef
 
 ## Boundary with the targets plan
 
-The companion supplies declaration and binding identity, whole-binding versus projected writes, writable storage paths,
-by-value ownership roots, original array origins and flow states. It owns call-duration protection and parameter and
-binder ownership. This plan owns dynamic selection, runtime evidence, sequencing of replacement and accepted programs'
-effects on propagation. Coordinate the edits to shared ADR-0002 and L0 ADR-0008. Reuse fixtures within each level.
-Neither plan requires the other to close before work starts.
+The companion supplies the resolved storage path, binding identity, liveness and original array backing. It also covers
+call-duration protection and ownership of parameters and pattern bindings. This plan covers dynamic selection, runtime
+checks, slot replacement and propagation. Both plans contributed to shared ADR-0002 and L0 ADR-0008.
 
 ## Investigation findings
 
 The 2026-12-28 joint report and reproducible corpus are in
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline]. All three targets were exercised
 under Clang and GCC at `-O0` and `-O2`, with valid Clang controls in full, basic and unchecked modes. Host coverage is
-Intel macOS. No compiler or runtime repair is included.
+Intel macOS. These findings describe the original compilers.
 
 - For the direct redirection repro with a plain RHS, Clang writes B and GCC writes A. A successful `?` makes both write
   B. The pointer getter selects A once in both cases. Absence skips the store after any reached target effects. Inline C
   operands explain the host difference, and emitted RHS preparation explains the propagation difference.
 - With a getter-selected field and a plain RHS that drops the object, Clang reports use after free. GCC checks the
-  pointer before the RHS drop and then performs the stale store without another check. Explicitly sequence validation
-  after effects that can invalidate the selected backing.
+  pointer before the RHS drop and then performs the stale store without another check.
 - An already-stale target with a present propagating RHS fails after RHS effects. With an absent RHS it returns without
   checking the final access. The accepted rule makes the detectable target failure win in both cases.
 - L1 captures descriptor and index snapshots correctly in the nested descriptor-array control. Base/index/RHS markers
@@ -136,15 +132,14 @@ Intel macOS. No compiler or runtime repair is included.
   has no validation at the eventual store. The corresponding read with an invalidating index reports use after free.
 - L1 slices permit stores after an index or RHS unregisters exact or interior foreign backing that stays allocated.
   Re-registration at the same address also permits the store. A saved descriptor carries no tracking history.
-- The current-occupant ARC replacement and self-assignment controls pass with balanced traces. Preserve those results
-  while repairing selection, borrowed ownership and lifetime handling.
+- The current-occupant ARC replacement and self-assignment controls pass with balanced traces.
 
 ## Experimental evidence
 
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/README.md][experiment] records both isolated
 prototypes, timing controls, coverage, limitations and reproduction. The optimized lowering matched all 886 original
 observations and 157 fixture and counter controls. All 88 additional checks passed. The separate L1 effectful
-array-to-slice probes still selected a copy. Correct origin handling remains a prerequisite for those writes.
+array-to-slice probes still selected a copy. The companion restored the original backing in production.
 
 The optimized Stage 2 build kept 85 of 423 allocation guards. With matched pointer-check inlining, basic-mode median
 overhead was 1.93% to 2.62% across three Hamurabi blocks and 0.38% for self-generation. Basic text grew 0.225%. These
@@ -206,7 +201,7 @@ layout, cache or inlining strategy.
 - Decision: Report loss of recognized backing before final index conversions or bounds errors after an L1 index returns.
   - Scope: L1
   - Disposition: New ADR
-  - ADR: `l1/docs/decisions/`
+  - ADR: `l1/docs/decisions/0072-indexed-access-failure-order.md`
   - Rationale: One precedence rule covers fixed arrays, raw pointers and slices across reads and writes.
 - Decision: Panic before generation exhaustion could permit a tracked allocation identity to repeat.
   - Scope: Shared
@@ -214,26 +209,16 @@ layout, cache or inlining strategy.
   - ADR: `docs/decisions/0010-checked-runtime-pointer-access-validation.md`
   - Rationale: Counter reuse can make a retired allocation appear live to an active evaluation.
 
-## Lowering and runtime work
+## Lowering and runtime constraints
 
-L0 Stage 1 builds a C target string in `_emit_lvalue_with_caching`. Both native backends use `be_emit_lvalue`. A
-constructed C expression can still read a mutable field after emitted RHS preparation. Materialize the selected place
-before that preparation. Keep the checked slot for the store and any required cleanup. Preserve source locations through
-generated declarations and helpers.
+A C expression for a target can still read a mutable field after emitted RHS preparation. Each backend captures the slot
+before that preparation. The L1 index and slice paths preserve the storage selected by `boxes[next()].items` through
+range arguments and later writes as specified in [l1/docs/reference/grammar.md][grammar].
 
-- Use the resolved location from the companion plan. For L1 `be_emit_index` and `be_emit_checked_index_lvalue`, preserve
-  [l1/docs/reference/grammar.md][grammar] through nested projections, raw pointers and slice conversions. Evaluate
-  `boxes[next()].items` once. Preserve that row through range arguments and writes in explicit and implicit views. Only
-  genuine array values receive separate temporary backing with an appropriate lifetime.
-- The prototype saved a stable allocation record, generation and checked offset per active evaluation. For
-  `p[f()] = g()` capture before `f()`. Confirm liveness and generation before deriving any address after an effect.
-  Never evaluate a dangling payload pointer. A static `_rt_ptr_site` can be refreshed or overwritten by recursion. Keep
-  evidence independent of that cache. Exercise recycled records and zero quarantine under the current single-threaded
-  tracker assumptions.
-- Omit a repeated check only with proof that no intervening operation can invalidate the location or change observable
-  failure order. Unknown effects require protection. Never infer stack origin solely from a tracking miss. If caching
-  misses, invalidate them on new registrations and test read-only changes. Verify runtime helper visibility, L1 archive
-  variants, multi-unit linking and mode parity. Measure the production build with ordinary compiler settings.
+Recursive calls can refresh the same static `_rt_ptr_site`. Each evaluation therefore keeps its own allocation evidence.
+A lookup miss alone cannot prove stack origin. The production implementation preserves the access location in runtime
+failures and requires no new entry in [docs/specs/compiler/diagnostic-code-catalog.md][catalog]. General temporal safety
+for arbitrary escaped pointers, new L0 indexing syntax and L2 remain outside this plan.
 
 ## ARC and control flow
 
@@ -250,23 +235,6 @@ required interval. Keep the companion's call and binding protection separate fro
 - On propagation from either operand, preserve completed effects, skip the outer replacement and clean up acquired
   owners and active `with` resources once. Distinguish propagation from a runtime panic. Balance temporary protection on
   each normal or propagating exit.
-
-## Work sequence
-
-1. Choose how analysis passes resolved storage and ownership facts to lowering. Translate the selected expectations into
-   level-owned regression tests. Include competing index failures and forced counter exhaustion.
-2. Implement the common sequencing and identity rules in the L0 Stage 1 lowering and header runtime. Match the results
-   in Stage 2 and canonical L1, including L1's archive runtime and shared read/write paths. Keep L0 tests independent of
-   L1.
-3. Verify observable effects and cleanup before optimizing. Repeat the controlled and default-build measurements,
-   including L1 programs with changing slice owners. Report basic and full median overhead, run-to-run variation and
-   code growth separately. Update both levels' grammar, ownership, backend and runtime references and reconcile the
-   shared safety inventory and ADRs with the companion.
-
-No new compiler diagnostic is proposed. Use existing runtime failure reporting and preserve source locations. If a
-repair requires static rejection, revisit [docs/specs/compiler/diagnostic-code-catalog.md][catalog] before extending
-scope. General temporal safety for arbitrary escaped pointers, changes to writable-target classification, new L0
-indexing syntax and L2 are outside this plan.
 
 ## Regression tests
 
@@ -396,13 +364,18 @@ not establish a speedup. The L1 loops isolate deliberately frequent delayed stor
 cannot establish a general percentage bound. Keep ordinary inlining for now. An application using many changing owners
 needs separate measurement before making further performance claims.
 
-### Remaining validation
+### Final validation
 
-Run the L1 extended gate and record remaining platform gaps before closure. Keep validation of this implementation
-separate from the historical prototype replay. The timings cover one Intel macOS host. Resolve the ADR amendments
-alongside the companion after the final review.
+Unified CI passed `make -C l0 test-extended` and `make -C l1 test-ci` on Linux x86_64, Intel and ARM64 macOS and Windows
+UCRT64. The L1 gate included the extended suite, compiler traces and child fixtures. All four platforms passed the
+native fixture suites. The production benchmarks and separate Clang/GCC optimization comparisons cover Intel macOS only.
 
-## Verification criteria
+The [work/plans/bug-fixes/attachments/2026-12-28-assignment-review/README.md][review] records the toolchains, coverage
+limits and final cross-compiler traces. L1 ADR-0072 records indexed failure order. The shared decisions cover target
+selection, allocation identity and ARC replacement. The separate L1 issue with computed rows in nested array literals
+also reproduces during initialization and is outside this repair.
+
+## Reproducing validation
 
 Run valid programs in full, basic and unchecked modes. Exercise invalid lifetime cases only where the mode promises
 detection. Compare generated C and observable results under supported GCC and Clang at `-O0` and `-O2`. Inspect
@@ -415,10 +388,10 @@ check their exact order and absence of later effects. Assert the first failure c
 the failing access independently of allocation and release locations. Include two sites with the same panic category so
 a failure at the wrong site cannot pass.
 
-Run `typing_conversions_ok` explicitly in all runtime modes. The L1 aggregate selects a native sample that omits it, and
-semantic analysis alone cannot verify the fixture's runtime assertions.
+Run `typing_conversions_ok` explicitly in all runtime modes. The default L1 sample omits it. The full native suite in
+`test-ci` exercises its runtime assertions.
 
-Run the following from the owning level after implementation.
+Run the focused checks from the owning level. The hosted L1 gate adds CI-only cases to extended validation.
 
 ```sh
 # l0/
@@ -432,22 +405,20 @@ make test-compiler TESTS="backend_test l1c_build_run_multi_cu_test l1c_arc_trace
 make test-native-fixtures FIXTURE=runtime_checks
 make test-native-fixtures FULL=1 FIXTURE=typing_conversions_ok
 make test-compiler-trace TESTS="backend_test"
-make test-extended
+make test-ci
 ```
 
-Record baseline and final evidence per target, runtime mode and host compiler, including gaps. Resolve each ADR question
-and account for every target as implemented or explicitly deferred before closure.
-
-[arc]: ../../../docs/decisions/0002-arc-ownership-model.md
-[baseline]: attachments/2026-12-28-assignment-baselines/README.md
-[catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
-[checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
+[arc]: ../../../../docs/decisions/0002-arc-ownership-model.md
+[baseline]: ../attachments/2026-12-28-assignment-baselines/README.md
+[catalog]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
+[checks]: ../../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
 [companion]: 2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
-[experiment]: attachments/2026-12-28-assignment-experiments/README.md
-[grammar]: ../../../l1/docs/reference/grammar.md
-[order]: ../../../docs/decisions/0031-expression-evaluation-order.md
-[own0]: ../../../l0/docs/reference/ownership.md
-[own1]: ../../../l1/docs/reference/ownership.md
-[pairs]: attachments/2026-12-28-assignment-experiments/production-pairs.csv
-[prior]: closed/2026-12-15-shared-expression-evaluation-order-noref.md
-[safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
+[experiment]: ../attachments/2026-12-28-assignment-experiments/README.md
+[grammar]: ../../../../l1/docs/reference/grammar.md
+[order]: ../../../../docs/decisions/0031-expression-evaluation-order.md
+[own0]: ../../../../l0/docs/reference/ownership.md
+[own1]: ../../../../l1/docs/reference/ownership.md
+[pairs]: ../attachments/2026-12-28-assignment-experiments/production-pairs.csv
+[prior]: 2026-12-15-shared-expression-evaluation-order-noref.md
+[review]: ../attachments/2026-12-28-assignment-review/README.md
+[safety]: ../../features/2026-12-17-shared-language-safety-model-noref.md

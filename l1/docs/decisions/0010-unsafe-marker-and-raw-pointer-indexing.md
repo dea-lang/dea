@@ -1,7 +1,7 @@
 # ADR-0010: Unsafe Marker and Raw-Pointer Indexing
 
 - Decision date: 2026-05-08
-- Last edited: 2026-12-27
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -47,6 +47,7 @@ The `unsafe` keyword is a function-level contract marker:
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [l1/work/plans/features/closed/2026-05-08-unsafe-function-marker-noref.md][unsafe-marker]
 - [l1/work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md][ptr-indexing]
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
@@ -56,6 +57,7 @@ The `unsafe` keyword is a function-level contract marker:
 
 - [l1/docs/reference/design-decisions.md][design-decisions]: §7 (pointer and ownership policy, pointer indexing)
 
+[assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md

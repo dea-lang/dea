@@ -1,7 +1,7 @@
 # ADR-0011: Fixed-Size Array Policy
 
 - Decision date: 2026-05-10
-- Last edited: 2026-12-27
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -47,6 +47,7 @@ expression:
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [l1/work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md][arrays]
 - [l1/work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md][const-contexts]
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
@@ -60,6 +61,7 @@ expression:
 
 [adr-unsafe]: 0010-unsafe-marker-and-raw-pointer-indexing.md
 [arrays]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
+[assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [const-contexts]: ../../work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [defaults]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md

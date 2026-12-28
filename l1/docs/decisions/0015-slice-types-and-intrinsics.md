@@ -1,7 +1,7 @@
 # ADR-0015: Slice Types and `len`/`slice` Intrinsics
 
 - Decision date: 2026-06-16
-- Last edited: 2026-12-27
+- Last edited: 2026-12-28
 - Status: Accepted
 
 ## Context
@@ -32,8 +32,23 @@ Slices are first-class non-owning views spelled `T[]`, layered on top of fixed a
   changes its source. A start may equal the length and the count must fit the remaining length. A zero-length result
   uses `len = 0` and `data = NULL`.
 
+Explicit `slice` and implicit conversion borrow the original array location. Preserve its origin through parentheses,
+identity casts and projections, even when selecting a field or row calls a function. Evaluate each selector once. Only a
+genuine array rvalue needs temporary backing. A constant array cannot supply a mutable view (`TYP-0360`). An explicit
+mutable array copy supplies independent storage. Exposing a by-value parameter's array through a view requires
+independent ownership of its ARC elements.
+
+Capture both data and length before indexing a slice. Rebinding the descriptor cannot redirect the operation. Keep any
+known enclosing owner through an inline range or row projection. A fresh selection through a stored descriptor uses the
+active mode's lookup coverage. Initially untracked backing remains possible, but a pending access cannot forget a known
+owner or adopt a new registration at the same address. Follow
+[l1/docs/decisions/0072-indexed-access-failure-order.md][index-order] for competing failures.
+
 ## Rationale
 
+- In `slice(boxes[next()].items)[0] = v`, a temporary array copy would absorb the write. Calling `next` changes how the
+  row is selected without changing who owns it. A descriptor contains no read-only qualifier or lifetime token, so
+  forming the view must respect mutability and any pending access must preserve its own evidence.
 - A non-owning, escape-restricted descriptor is the smallest slice surface that is useful for parameters and spans
   without a general borrow checker or lifetime-parameter system.
 - Conservatively rejecting returns and long-lived storage keeps the "underlying array owns the storage" invariant
@@ -66,6 +81,10 @@ require an explicit owning array binding before borrowing their payload.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
+
+- [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
+
 - [l1/work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md][lifetime-fix]
 
 - [l1/work/plans/features/closed/2026-05-19-stage1-slices-len-slice-intrinsics-noref.md][slices]
@@ -87,10 +106,13 @@ require an explicit owning array binding before borrowing their payload.
 [adr-prelude]: 0002-dea-virtual-prelude-module.md
 [adr-variadics]: 0017-l1-variadic-functions.md
 [arrays-plan]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
+[assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[assignment-targets]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
 [backend]: ../reference/c-backend-design.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
+[index-order]: 0072-indexed-access-failure-order.md
 [lifetime-fix]: ../../work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md
 [ownership]: ../reference/ownership.md
 [slices]: ../../work/plans/features/closed/2026-05-19-stage1-slices-len-slice-intrinsics-noref.md

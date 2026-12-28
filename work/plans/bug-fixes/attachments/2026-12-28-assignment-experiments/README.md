@@ -6,9 +6,10 @@ untracked backing still cost appreciably more per store. The timings cover assig
 They exclude the companion fixes for borrowed arguments, pattern bindings and array origins.
 
 The accepted contract and implementation work live in
-[work/plans/bug-fixes/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][evaluation] and
-[work/plans/bug-fixes/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][targets]. The original failures
-and shared inputs are in [work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline].
+[work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][evaluation] and
+[work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][targets]. The original
+failures and shared inputs are in
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline].
 
 ## What changed in the prototypes
 
@@ -167,5 +168,5 @@ individual modules. The `loops` entries are complete sources including separate 
 cases, outcomes and measurement summaries without build products or raw timing logs.
 
 [baseline]: ../2026-12-28-assignment-baselines/README.md
-[evaluation]: ../../2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
-[targets]: ../../2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[evaluation]: ../../closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[targets]: ../../closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

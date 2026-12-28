@@ -2,9 +2,9 @@
 
 ## Validate assignment targets and preserve borrowed ARC values
 
-- Date: 2026-12-27
+- Date: 2026-12-28
 - Last edited: 2026-12-28
-- Status: In progress
+- Status: Completed
 - Title: Resolve writable storage, drop liveness and ARC ownership for assignments in L0 and L1
 - Kind: Bug Fix
 - Severity: High
@@ -17,9 +17,9 @@
 - Porting rule: Match those results in L0 Stage 2. Extend the same rules in L1 for fixed arrays, slices, pointer
   indexing, function values and module constants. Keep each level's fixtures independent.
 - Target status:
-  - L0 Stage 1: In Progress
-  - L0 Stage 2: In Progress
-  - L1 canonical compiler: In Progress
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Subsystem: Assignment checking, binding resolution, definite liveness, ARC lowering and scope cleanup
 - Modules:
   - `l0/compiler/stage1_py/l0_check_flow.py`, `l0/compiler/stage1_py/l0_check_state.py`,
@@ -52,7 +52,7 @@
     `l1/compiler/tests/l1c_arc_trace_regression_test.py`, `l1/compiler/tests/l1c_build_run_multi_cu_test.py`
 - Related:
   - *Assignment target evaluation and storage lifetime in L0 and L1*
-    ([work/plans/bug-fixes/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][companion])
+    ([work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][companion])
   - [work/plans/bug-fixes/closed/2026-04-21-shared-arc-borrowed-param-reassignment-noref.md][params]
   - [work/plans/bug-fixes/closed/2026-04-30-shared-arc-owned-local-reassignment-semantics-noref.md][slots]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety]
@@ -61,16 +61,12 @@
 
 ## Summary
 
-The joint investigation confirmed premature ARC release, missing ownership of replacements, incorrect local revival and
-missing writable-target validation in both L0 stages and L1. L1 also lost array backing origins and accepted mutable
-views of constant storage. Severity is High because ordinary, well-typed aggregate updates can break ownership without
-explicit memory management.
+Both L0 stages and the canonical L1 compiler now reject non-writable targets, revive a dropped local only after a
+successful whole-binding assignment and preserve ARC ownership across calls, parameter writes and pattern bindings. L1
+also preserves the original array backing when forming a mutable view and rejects such views of constant storage.
 
-The first implementation covers writable targets, whole-local revival and assignment propagation into registered
-cleanups on all targets. L1 checks constant storage at view creation and shares array storage classification between
-lifetime analysis and lowering. The second phase adds caller protection, defensive parameter ownership and independent
-pattern binding cleanup on all targets. The companion now uses the same storage classification to select and revalidate
-destinations. Generated-program traces cover the combined behavior on all three targets.
+The original faults could release the caller's last owner, leave a dropped binding readable or silently redirect a write
+to a temporary. The fixes apply to ordinary aggregate updates as well as explicit pointer operations.
 
 ## Boundary with the evaluation plan
 
@@ -82,8 +78,7 @@ stabilizes its incoming value, releases the current occupant and completes or sk
 The companion's accepted contract applies here. Select the destination once from left to right and validate it before
 the RHS. Revalidate at access after possible invalidation. In checked modes, preserve the identity of each known backing
 allocation across intervening effects. Secure the incoming value before releasing the selected slot's **current**
-occupant. If either operand propagates absence, the outer write and any resulting revival do not happen. Keep binding
-and call rules in this plan and slot replacement in the companion when amending the ARC decisions.
+occupant. If either operand propagates absence, the outer write and any resulting revival do not happen.
 
 The checkers follow typed projections to the reference or indirection selecting the storage. They mark resolved
 parameters whose own storage can be written. L1 also records array exposure when a view is formed. The following cases
@@ -127,15 +122,6 @@ printed `1 3 1` instead of `9 3 1` for both effectful array-to-slice probes. The
 changed a temporary. The production repair addresses both lifetime analysis and conversion lowering. The timings exclude
 argument protection, parameter promotion and binder ownership.
 
-## Implementation order
-
-1. Resolve storage and declaration identity, classify writable targets and L1 array origins, and propagate liveness
-   through success, absence and cleanup edges. Use the diagnostic rules in section 4.
-2. Use those facts for caller protection, writable parameter ownership and pattern binding cleanup. Test the original
-   argument and writable copy independently. Measure retains and releases with and without a proven covering owner.
-3. Integrate with the companion's selected storage, validation and ARC replacement rules. Use the corrected expectations
-   in level-owned tests. Corrupted strings and native signals are symptoms of the original bugs.
-
 ## Accepted ownership and view rules
 
 - **Borrowed arguments.** The caller protects each borrowed ARC argument from evaluation through later arguments, the
@@ -156,7 +142,7 @@ argument protection, parameter promotion and binder ownership.
 - Decision: Define which expressions designate writable storage and how a projection identifies its owning binding.
   - Scope: Shared
   - Disposition: New ADR
-  - ADR: `docs/decisions/`
+  - ADR: `docs/decisions/0035-writable-storage.md`
   - Rationale: Both grammars require an assignable location. The compilers need one rule for embedded values,
     indirection and temporary results that can also describe L1 indexing.
 - Decision: Extend defensive ARC parameter ownership to writes inside the parameter's by-value storage.
@@ -203,27 +189,9 @@ argument protection, parameter promotion and binder ownership.
   - Rationale: Whether an array owns temporary storage depends on its origin. An index call alone cannot justify copying
     an existing array into a temporary.
 
-## Defects and scope
+## Implementation rules
 
-- **Borrowed parameters.** The prologue scans for bare variable targets by spelling. It misses `(s) = value`,
-  `box.inner.text = value` and L1 `items[i] = value` on a by-value array. The assignment emitter still cleans the old
-  ARC slot. Shadowing can also trigger unnecessary ownership promotion.
-- **Borrowed arguments.** In `replace(p, *p)`, the callee can replace `*p` before reading the second parameter. If the
-  slot held the last owner, the borrowed argument can dangle despite never being assigned. L1 has the same risk in
-  `replace(view, view[0])`. Ordering arguments only protects some values through argument evaluation.
-- **Pattern bindings.** Both L0 stages and L1 declare payload copies as borrowed. Reassigning a binding releases its old
-  payload. Replacing the original matched variable can also leave a still-used binding without a live owner.
-- **Qualified writes.** After `drop p`, a store to an imported mutable `other::p` can set the local's liveness flag.
-  L1's constant check similarly stops at a same-named local before resolving `other::answer`.
-- **Writable destinations.** The parsers accept an expression before `=`. The checkers primarily compare types. L1's
-  extra constant check descends through fields and parentheses but stops at an index.
-- **L1 views.** Checking only a store through a slice loses the source array's mutability. Both slice lowering and
-  lifetime analysis currently use side effects as a reason to treat the backing array as a temporary.
-
-Implement the selected evaluation and cleanup contract with the companion. Exclude new syntax, runtime ABI changes and
-L2.
-
-## Implementation
+These changes use the existing syntax and runtime ABI. L2 remains outside this plan.
 
 ### 1. Resolve the destination once
 
@@ -295,10 +263,8 @@ and `TYP-0150` for dropped reads.
 L1 uses `TYP-0360` for both constant writes and mutable views of constant storage. Report it at view creation even if
 the program never writes through the view. Keep `TYP-0818` for backing lifetime failures.
 
-The first implementation updates the shared catalog, Stage 1 registry and triggers, native typing fixtures, L1 code and
-message fixtures, both grammar and ownership references and the L1 backend reference. Stage 1 now emits `TYP-0025` when
-a local shadows a module variable, matching Stage 2 and L1. Both levels document caller, parameter and pattern
-ownership. Coordinate decision edits with the companion at closure.
+The shared catalog, Stage 1 registry, diagnostic fixtures and both levels' grammar and ownership references record these
+rules. Stage 1 now emits `TYP-0025` when a local shadows a module variable, matching Stage 2 and L1.
 
 ## Regression tests
 
@@ -345,7 +311,7 @@ Add these L1 cases in L1-owned fixtures.
 - Reject a store to a returned fixed array element or a function declaration. Accept mutable arrays, slice views and
   function-valued variables. Assert the original index, bounds, unsafe and slice lifetime diagnostics survive.
 
-## First implementation evidence
+## Storage, liveness and array verification
 
 - The common `typing_assignment_storage` fixtures cover whole and projected stores, temporary values, a qualified
   shadow, skipped assignments, nested cleanups, partial registration and cleanup overrides. Both L0 stages and L1
@@ -414,7 +380,18 @@ The evaluation fixtures also cover a nested array field reached by calling a fun
 of structs. Explicit and implicit mutable views both update the original field. Even a constant row index requires the
 storage path here, independently of whether a later effect requires allocation evidence.
 
-## Verification criteria
+## Final validation
+
+Unified CI passed `make -C l0 test-extended` and `make -C l1 test-ci` on Linux x86_64, Intel and ARM64 macOS and Windows
+UCRT64. The L1 gate covered the extended suite and all 208 native fixtures. Both L0 stages ran all 82 native fixtures
+per platform. The final cross-compiler traces verified that a borrowed argument survives an inner write and that
+propagation preserves the inner value.
+
+Shared ADR-0035 records the writable storage rules. The two ARC decisions and L1 slice decision cover ownership and view
+formation. The [work/plans/bug-fixes/attachments/2026-12-28-assignment-review/README.md][review] records the platform
+matrix, coverage limits and joint review.
+
+## Reproducing validation
 
 Record each target's baseline, focused results and final validation separately. Check diagnostic code, count, source
 span and absence of C emission for rejected programs. Require the expected values and balanced ARC traces on accepted
@@ -433,16 +410,14 @@ make test-compiler-trace TESTS="expr_types_test backend_test slice_lifetimes_tes
 make test-native-fixtures FULL=1 FIXTURE=typing_assignment_storage
 make test-native-fixtures FULL=1 FIXTURE=typing_conversions_ok
 make test-native-fixtures FULL=1 FIXTURE=slice_lifetime_ok
-make test-extended
+make test-ci
 ```
 
-Keep the plan open until each target is implemented or explicitly deferred. At closure, resolve the ADR records, update
-the relevant indexes and backlinks, and record remaining platform gaps.
-
-[baseline]: attachments/2026-12-28-assignment-baselines/README.md
-[catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
+[baseline]: ../attachments/2026-12-28-assignment-baselines/README.md
+[catalog]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [companion]: 2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
-[experiment]: attachments/2026-12-28-assignment-experiments/README.md
-[params]: closed/2026-04-21-shared-arc-borrowed-param-reassignment-noref.md
-[safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
-[slots]: closed/2026-04-30-shared-arc-owned-local-reassignment-semantics-noref.md
+[experiment]: ../attachments/2026-12-28-assignment-experiments/README.md
+[params]: 2026-04-21-shared-arc-borrowed-param-reassignment-noref.md
+[review]: ../attachments/2026-12-28-assignment-review/README.md
+[safety]: ../../features/2026-12-17-shared-language-safety-model-noref.md
+[slots]: 2026-04-30-shared-arc-owned-local-reassignment-semantics-noref.md
