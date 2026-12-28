@@ -3,7 +3,8 @@
 ## Assignment target evaluation and storage lifetime
 
 - Date: 2026-12-27
-- Status: Draft
+- Last edited: 2026-12-28
+- Status: In progress
 - Title: Assignment target evaluation and storage lifetime in L0 and L1
 - Kind: Bug Fix
 - Severity: High
@@ -17,9 +18,9 @@
 - Porting rule: Agree on observable behavior before choosing a lowering. Apply the common cases to both L0 stages and
   L1. Keep L1 indexing and its fixtures in L1.
 - Target status:
-  - L0 Stage 1: Pending
-  - L0 Stage 2: Pending
-  - L1 canonical compiler: Pending
+  - L0 Stage 1: In Progress
+  - L0 Stage 2: In Progress
+  - L1 canonical compiler: In Progress
 - Subsystem: Assignment lowering, expression sequencing, checked pointer access and ARC slot replacement
 - Modules:
   - `l0/compiler/stage1_py/l0_backend_lowering.py`, `l0/compiler/stage1_py/l0_backend_convert.py`,
@@ -62,10 +63,11 @@
 Assignment lowering must define when the destination is selected, how intervening side effects affect that selection,
 and whether the selected storage remains valid until the assignment completes.
 
-Static review identified two risks. Equivalent ways of reading a mutable pointer can select different objects when the
-right-hand side (RHS) redirects it. A later operand can also end the lifetime of the selected storage. Severity is High
-because an assignment can write to the wrong live object or release the wrong ARC value. Establish a baseline for each
-compiler before changing it.
+The joint investigation confirmed that equivalent target spellings and RHS forms select different objects in all three
+compilers. Native C compiler choice also changes destination selection and whether a stale field write is rejected. L1
+fixed-array stores can bypass access-time validation, and formerly tracked slices can fall back to untracked access.
+Severity is High because assignment can write to invalid storage or release the wrong ARC value. Baselines are
+collected. The contract, lowering and runtime repairs remain pending.
 
 ## Boundary with the targets plan
 
@@ -74,18 +76,57 @@ slice origin and ownership facts. It owns writable destinations, call argument p
 ownership, and definite liveness through cleanup. This plan consumes those facts to evaluate each reached operand once,
 validate the selected storage, stabilize the incoming assignment value and replace the current occupant.
 
-Collect both baselines before changing a shared path. Agree on the handoff before backend work. This plan owns the slot
-replacement wording in shared ADR-0002 and L0 ADR-0008, plus the runtime cases for effectful views and propagation.
-Coordinate edits with the companion's binding and call rules. Reuse fixtures within each level.
+Use the joint baselines when changing a shared path. Follow the proposed handoff below before backend work. This plan
+owns the slot replacement wording in shared ADR-0002 and L0 ADR-0008, plus the runtime cases for effectful views and
+propagation. Coordinate edits with the companion's binding and call rules. Reuse fixtures within each level.
+
+## Investigation findings
+
+The 2026-12-28 joint report and reproducible corpus are in
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline]. All three targets were exercised
+under Clang and GCC at `-O0` and `-O2`, with valid Clang controls in full, basic and unchecked modes. Host coverage is
+Intel macOS. No compiler or runtime repair is included.
+
+- For the direct redirection repro with a plain RHS, Clang writes B and GCC writes A. A successful `?` makes both write
+  B. The pointer getter selects A once in both cases. Absence skips the store after any reached target effects. Inline C
+  operands explain the host difference, and emitted RHS preparation explains the propagation difference.
+- With a getter-selected field and a plain RHS that drops the object, Clang reports use after free. GCC checks the
+  pointer before the RHS drop and then performs the stale store without another check. Explicitly sequence validation
+  after effects that can invalidate the selected backing.
+- An already-stale target with a present propagating RHS fails after RHS effects. With an absent RHS it returns without
+  checking the final access. Early target validation would change this observable failure precedence.
+- L1 captures descriptor and index snapshots correctly in the nested descriptor-array control. Base/index/RHS markers
+  and bounds-versus-absence controls satisfy the existing indexed order.
+- L1 fixed-array writes through a heap object complete after either the index or RHS drops it. The saved field address
+  has no validation at the eventual store. The corresponding read with an invalidating index reports use after free.
+- L1 slices permit stores after an index or RHS unregisters exact or interior foreign backing that stays allocated.
+  Re-registration at the same address also permits the store. A saved descriptor carries no tracking history.
+- The current-occupant ARC replacement and self-assignment controls pass with balanced traces. Preserve those results
+  while repairing selection, borrowed ownership and lifetime handling.
+
+The companion supplies declaration/binding identity, writable storage paths, by-value ownership roots and original array
+origins. This plan uses those facts to capture reached operands once and enforce access-time lifetime checks. Keep both
+probe families together when changing a shared lowering path.
 
 ## Open decisions
 
-- **Operand order.** Compare target first, RHS first and RHS first with an exception for L1 indexed targets. Treat L1's
-  existing indexed order as the compatibility baseline. Identify any change to that contract.
-- **Check timing.** For each order, compare validation at use, early validation with rechecking and protection of
-  selected storage. Record which effects run and which failure or propagation wins.
-- **Storage lifetime.** Decide what each mode guarantees when tracked backing disappears or changes owners. Keep the
-  choice open until runtime cost and compatibility evidence is available.
+- **Operand order.** Recommend target-first, left-to-right selection, preserving L1's indexed contract and selecting A
+  for both repro spellings. Uniform RHS-first would change indexed behavior. An indexing exception complicates mixed
+  paths. Document the selected contract before converting disputed baseline values into regression expectations.
+- **Check timing.** Recommend checking intermediate reads and the selected destination during selection, then
+  revalidating before each actual access after intervening effects. The final validation must be explicitly sequenced
+  after the RHS. Read the current ARC occupant only after securing the incoming value. Early rejection of an invalid
+  target changes the observed RHS-effects and absence behavior and requires a documented compatibility decision.
+- **Storage lifetime.** Prototype evaluation-local evidence for known tracked backing before the next effectful operand.
+  Preserve the record, generation and checked offset, and reject disappearance or replacement at use instead of
+  rebinding to a new owner or the untracked path. Preserve the existing exception for backing already untracked when
+  selected. Prefer detection over deferring `drop` or changing reclamation semantics.
+- **Cost and scope.** Measure the prototype before adopting continuous allocation identity. Full mode can capture
+  interior owners. Basic mode can preserve exact hits but needs a defined interior-miss boundary. Unchecked mode keeps
+  explicit lifetime obligations. Resolve generation exhaustion and reentrancy. No guard implementation, alternative
+  ownership strategy, timing benchmark or code-size comparison is established by this investigation.
+
+These are recommendations. Keep the ADR dispositions pending until the contract and its mode boundaries are selected.
 
 ## ADR Impact
 
@@ -132,7 +173,7 @@ Coordinate edits with the companion's binding and call rules. Reuse fixtures wit
   - ADR: None
   - Rationale: Operand order determines when to secure a borrowed value and which owners need cleanup on propagation.
 
-## Current behavior and evidence to collect
+## Lowering mechanism and remaining evidence
 
 L0 Stage 1 builds a C target string in `_emit_lvalue_with_caching`. L0 Stage 2 and L1 use `be_emit_lvalue`. All three
 construct the target before lowering the RHS. They save some pointer-producing calls in temporaries, while a mutable
@@ -260,8 +301,9 @@ covers the required interval. Keep the companion's call and binding protection s
 
 ## Work sequence
 
-1. Capture the current generated C and native outcomes on each target. Separate observed differences from behavior
-   already specified by the language. Record competing outcomes for unspecified cases.
+1. Use the collected generated-C and native baselines on all three targets. Extend coverage for the remaining
+   reallocation, eviction, reentrancy, cleanup and competing-failure cases identified in the joint report. Keep observed
+   differences separate from behavior already specified by the language.
 2. Compare the candidates in a table of effects, failure precedence, destination identity, ARC ownership and mode
    coverage. Include measured costs and compatibility findings. Document the selected contract before fixing expected
    results for disputed cases.
@@ -354,6 +396,7 @@ Record baseline and final evidence per target, runtime mode and host compiler, i
 and account for every target as implemented or explicitly deferred before closure.
 
 [arc]: ../../../docs/decisions/0002-arc-ownership-model.md
+[baseline]: attachments/2026-12-28-assignment-baselines/README.md
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
 [companion]: 2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

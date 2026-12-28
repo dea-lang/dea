@@ -3,7 +3,8 @@
 ## Validate assignment targets and preserve borrowed ARC values
 
 - Date: 2026-12-27
-- Status: Draft
+- Last edited: 2026-12-28
+- Status: In progress
 - Title: Resolve writable storage, drop liveness and ARC ownership for assignments in L0 and L1
 - Kind: Bug Fix
 - Severity: High
@@ -16,9 +17,9 @@
 - Porting rule: Match those results in L0 Stage 2. Extend the same rules in L1 for fixed arrays, slices, pointer
   indexing, function values and module constants. Keep each level's fixtures independent.
 - Target status:
-  - L0 Stage 1: Pending
-  - L0 Stage 2: Pending
-  - L1 canonical compiler: Pending
+  - L0 Stage 1: In Progress
+  - L0 Stage 2: In Progress
+  - L1 canonical compiler: In Progress
 - Subsystem: Assignment checking, binding resolution, definite liveness, ARC lowering and scope cleanup
 - Modules:
   - `l0/compiler/stage1_py/l0_check_flow.py`, `l0/compiler/stage1_py/l0_check_expr.py`,
@@ -50,10 +51,10 @@
 
 ## Summary
 
-A store can release a reference still owned by the caller or a matched value, leave its replacement unowned, or revive
-the wrong local. Some invalid destinations reach C emission or absorb a write in a temporary. Severity is High because
-ordinary, well-typed aggregate updates can break ownership without any explicit memory management. Confirm each failure
-independently on each target before changing it.
+The joint investigation confirmed premature ARC release, missing ownership of replacements, incorrect local revival and
+missing writable-target validation in both L0 stages and L1. L1 additionally loses array backing origins and accepts
+mutable views of constant storage. Severity is High because ordinary, well-typed aggregate updates can break ownership
+without explicit memory management. Baselines are collected on all three targets. Implementation remains pending.
 
 ## Boundary with the evaluation plan
 
@@ -62,9 +63,44 @@ ownership of parameters and pattern bindings. It supplies the resolved storage p
 companion plan owns when those paths are evaluated, how the selected storage stays valid and how the assignment
 stabilizes its incoming value, releases the current occupant and completes or skips the store.
 
-Collect both baselines before changing a shared path. Agree on the handoff before backend work. This plan updates the
-binding and call rules in the ARC decisions. The companion owns the replacement order in those decisions and the
-corresponding runtime fixtures. Reuse the same cases within each level.
+Use the joint baselines when changing a shared path. Follow the proposed handoff below before backend work. This plan
+updates the binding and call rules in the ARC decisions. The companion owns the replacement order in those decisions and
+the corresponding runtime fixtures. Reuse the same cases within each level.
+
+## Investigation findings and recommendations
+
+The 2026-12-28 joint report and reproducer are in
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline]. The report records per-target
+results, C-compiler differences, valid controls and uncovered cases. Native evidence covers Intel macOS with Clang and
+GCC. No compiler repair is included.
+
+- Both L0 stages and L1 release the caller's original ARC value for parenthesized and projected parameter writes. Bare
+  parameter reassignment and independent read-only parameters pass. Reassigned pattern binders also release the source's
+  owner. An unchanged binder or argument can dangle when its source is replaced, even with balanced traces.
+- A qualified store can revive a dropped same-named local. An unconditional parenthesized whole-binding revival is
+  incorrectly rejected. Bare revival followed by absent `?` passes analysis even when an active cleanup reads the
+  dropped value. The flow repair must handle both false acceptance and false rejection.
+- Literal and call-result stores reach native C rejection. A returned struct field silently absorbs a write in a
+  temporary. L1 adds returned-array and function-declaration destinations, indexed constants and same-named qualified
+  constants to the confirmed classification defects.
+- L1 explicit and implicit views of constants pass analysis and can end in a native signal. An explicit mutable array
+  copy is valid. An effectful projection of a mutable array writes into copied temporary backing. Its lifetime analysis
+  also rejects an outer view reassignment that succeeds for the equivalent plain heap projection.
+
+Prioritize resolved declaration/binding identity, writable storage and propagation-edge liveness. Carry the original
+array origin into both lifetime analysis and conversion lowering. Recommend caller-owned protection through each
+borrowed ARC invocation, reusing a covering owner only when its duration is proved. Separately promote writable
+parameter value storage and retain pattern binders with arm cleanup. Preserve the valid slice-parameter case, where
+writes update separate caller-owned backing. Compare retain costs before eliding protection.
+
+The shared handoff consists of the resolved binding, whole-binding versus projected store, writable storage path,
+by-value ownership root and array backing origin. This plan supplies those facts. The companion captures dynamic
+operands and tracking evidence, secures the incoming assignment value and releases the current occupant of the selected
+slot. A side-effecting selector does not turn an existing array location into an independent array value.
+
+`TYP-0317` remains unused in the live diagnostic catalog as of this investigation. Its reservation stays provisional.
+Promote these probes to level-owned tests with repaired expectations during implementation. Do not assert damaged string
+output or native signals as the desired outcome.
 
 ## Required behavior
 
@@ -243,9 +279,9 @@ values. Check generated C for ownership and destination selection, then verify b
 - **Qualified writes and liveness.** Drop local `p`, assign `other::p`, then read local `p`. Expect `TYP-0150`. Exercise
   branch and loop paths, a dropped RHS read, failed revival and a valid direct local reassignment.
 - **Revival on propagation.** Inside an active `with` body, drop an outer `p` and assign `(p) = maybe_pointer()?`. A
-  cleanup reading `p` must report `TYP-0150` if absence can reach it. Compare a successful unconditional reassignment, a
-  read only on the success path and cleanup that replaces the pending return with a loop exit. Cover both `p` and `(p)`.
-  The companion checks runtime effects on accepted variants.
+  cleanup reading `p` must report `TYP-0150` if absence can reach it. Compare successful unconditional bare and
+  parenthesized reassignments, a read only on the success path and cleanup that replaces the pending return with a loop
+  exit. Cover both `p` and `(p)`. The companion checks runtime effects on accepted variants.
 - **Writable destinations.** Reject `1 = 2`, `get_number() = 3` and `make_box().value = 4` before C emission. Accept
   parenthesized locals, embedded fields, `(*get_box_ptr()).value` and pointer-returning calls with one evaluation.
 
@@ -288,6 +324,7 @@ make test-extended
 Keep the plan open until each target is implemented or explicitly deferred. At closure, resolve the ADR records, update
 the relevant indexes and backlinks, and record remaining platform gaps.
 
+[baseline]: attachments/2026-12-28-assignment-baselines/README.md
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [companion]: 2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [params]: closed/2026-04-21-shared-arc-borrowed-param-reassignment-noref.md
