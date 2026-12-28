@@ -106,7 +106,7 @@ L1 forbids slice returns, slice fields and pointers to slice-containing storage.
 slice of a local array of descriptors, which is legal. The lifetime comparison uses an outer local view and a nested
 block, avoiding unsupported return signatures.
 
-## Recommendations and handoff
+## Recommendations at baseline
 
 1. Resolve writable storage during semantic analysis by declaration and binding identity. Record whether a store
    replaces a whole local, an embedded value or separate pointer/slice backing. Share those facts with liveness,
@@ -132,10 +132,9 @@ block, avoiding unsupported return signatures.
    explicit lifetime obligations. Bound the promise to backing observed during this evaluation, and resolve generation
    exhaustion. Do not claim general temporal safety for arbitrary escaped pointers.
 
-These are implementation recommendations. The evaluation plan's ADR questions remain pending. Target-first selection
-changes Clang's current plain-field result and all three compilers' direct-field `?` result. Early validation of the
-final target would also make an already-invalid target fail before RHS effects or absence, changing the baseline above.
-These compatibility changes require explicit specification and regression expectations when the contract lands.
+The follow-up [work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/README.md][experiments] records the
+measurements behind the accepted target-first, early-validation and continuous-identity decisions. The tables above
+preserve the original behavior for comparison. See the source plans for the current contract and remaining work.
 
 The targets plan owns declaration/binding identity, writable paths, original array origin, call-duration protection,
 parameter promotion, binder ownership and flow states. The evaluation plan consumes those facts to capture reached
@@ -145,8 +144,8 @@ families together when changing a shared lowering path.
 
 Caller protection can add one retain/release pair for each borrowed ARC argument that lacks a covering owner. Defensive
 writable parameter ownership can add another pair for its value storage. The existing controls show zero entry promotion
-for independent read-only parameters and promotion for bare reassignment. No alternative protection implementation or
-tracking guard was built or benchmarked, so no runtime-cost or code-size claim is established.
+for independent read-only parameters and promotion for bare reassignment. This baseline did not measure guard or
+alternate call-protection costs.
 
 ## Reproduction and limits
 
@@ -183,11 +182,12 @@ Native validation covers this Intel Mac. Linux, Windows and ARM hosts remain unt
 Clang-built runtime archives. The matrix does not cover every loop/cleanup/indirect-call variant in the plans,
 ARC-bearing effectful array views, raw reallocation, quarantine eviction, record exhaustion, reentrancy, protected
 allocation alternatives or their performance. It also does not establish a final source-span assertion for competing
-failures. Those remain implementation and contract-acceptance work. Compiler implementations, normative specifications
-and ADRs were unchanged by this investigation.
+failures. The follow-up experiments cover some of those gaps. The baseline investigation left the production compilers,
+normative specifications and ADRs unchanged.
 
 [collector]: reproduce.py
 [common]: common_probes.py
 [evaluation]: ../../2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[experiments]: ../2026-12-28-assignment-experiments/README.md
 [l1-probes]: l1_probes.py
 [targets]: ../../2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

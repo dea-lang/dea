@@ -1,0 +1,81 @@
+suite,level,case,full,basic,unchecked,trace,zero_quarantine,line_checks,stdout,outcome
+extra,L0,nested_call,4,4,0,0,0,0,1,assignment backing changed
+extra,L0,pure_rhs_order,4,4,0,0,0,0,1,use after drop/free
+extra,L0,select_before_load,4,4,0,0,0,0,1 8,return 0
+extra,L0,short_circuit,4,4,0,0,0,0,1 0,return 0
+extra,L1,missing_index_exact,2,2,0,0,0,0,5 1,assignment backing changed
+extra,L1,missing_index_interior,2,0,0,0,0,0,5 1,assignment backing changed
+extra,L1,missing_rhs_exact,2,2,0,0,0,0,5 1,assignment backing changed
+extra,L1,missing_rhs_interior,2,0,0,0,0,0,5 1,assignment backing changed
+extra,L1,nested_call,2,2,0,0,0,0,1,assignment backing changed
+extra,L1,pure_rhs_order,2,2,0,0,0,0,1,use after drop/free
+extra,L1,readonly_index_exact,2,2,0,0,0,0,5 1,read-only pointer write
+extra,L1,readonly_index_interior,2,0,0,0,0,0,5 1,read-only pointer write
+extra,L1,readonly_rhs_exact,2,2,0,0,0,0,5 1,read-only pointer write
+extra,L1,readonly_rhs_interior,2,0,0,0,0,0,5 1,read-only pointer write
+extra,L1,replaced_index_exact,2,2,0,0,0,0,5 1,assignment backing changed
+extra,L1,replaced_index_interior,2,0,0,0,0,0,5 1,assignment backing changed
+extra,L1,replaced_rhs_exact,2,2,0,0,0,0,5 1,assignment backing changed
+extra,L1,replaced_rhs_interior,2,0,0,0,0,0,5 1,assignment backing changed
+extra,L1,same_index_reentry,2,2,0,0,0,0,1 2 7 3,assignment backing changed
+extra,L1,select_before_load,2,2,0,0,0,0,1 8,return 0
+extra,L1,short_circuit,2,2,0,0,0,0,1 0,return 0
+main,L0,arc_current_occupant,8,8,8,2,0,0,final,return 0
+main,L0,arc_drop,16,16,0,0,16,32,1,assignment backing changed
+main,L0,arc_redirect,8,8,8,2,0,0,new oldB,return 0
+main,L0,drop_target_rhs,16,16,0,0,16,32,1 2,assignment backing changed
+main,L0,drop_target_rhs_present,8,8,0,0,0,16,1 2,assignment backing changed
+main,L0,dropped_absent,8,8,0,2,0,0,1 2 4,return 0
+main,L0,embedded,8,8,8,2,0,0,7 8,return 0
+main,L0,for_update,8,8,8,2,0,0,0 1 2 3,return 0
+main,L0,invalid_target_absent,8,8,0,0,0,16,1,use after drop/free
+main,L0,invalid_target_present,8,8,0,0,0,16,1,use after drop/free
+main,L0,recursive,8,8,8,2,0,0,3 2 1 0 0 1 2 3,return 0
+main,L0,redirect_absent,8,8,8,2,0,0,1 2 0 1 2 1,return 0
+main,L0,redirect_plain,8,8,8,2,0,0,42 2 0 42 2 1,return 0
+main,L0,redirect_present,8,8,8,2,0,0,42 2 0 42 2 1,return 0
+main,L0,reentrant_drop,16,16,0,0,16,32,1 2 3,assignment backing changed
+main,L0,target_absent,8,8,8,2,0,0,1 4,return 0
+main,L1,arc_current_occupant,4,4,4,1,0,0,final,return 0
+main,L1,arc_drop,8,8,0,0,8,16,1,assignment backing changed
+main,L1,arc_redirect,4,4,4,1,0,0,new oldB,return 0
+main,L1,bounds_before_absence,4,4,4,0,0,0,1,out of bounds
+main,L1,drop_target_rhs,8,8,0,0,8,16,1 2,assignment backing changed
+main,L1,drop_target_rhs_present,4,4,0,0,0,8,1 2,assignment backing changed
+main,L1,dropped_absent,4,4,0,1,0,0,1 2 4,return 0
+main,L1,embedded,4,4,4,1,0,0,7 8,return 0
+main,L1,for_update,4,4,4,1,0,0,0 1 2 3,return 0
+main,L1,foreign_live_index_exact,4,4,4,1,0,0,1 9,return 0
+main,L1,foreign_live_index_interior,4,4,4,1,0,0,1 9,return 0
+main,L1,foreign_live_rhs_exact,4,4,4,1,0,0,1 9,return 0
+main,L1,foreign_live_rhs_interior,4,4,4,1,0,0,1 9,return 0
+main,L1,foreign_missing_index_exact,4,4,0,0,0,8,1,assignment backing changed
+main,L1,foreign_missing_index_interior,4,0,0,0,0,4,1,assignment backing changed
+main,L1,foreign_missing_rhs_exact,4,4,0,0,0,8,1,assignment backing changed
+main,L1,foreign_missing_rhs_interior,4,0,0,0,0,4,1,assignment backing changed
+main,L1,foreign_renewed_index_exact,4,4,0,0,0,8,1,assignment backing changed
+main,L1,foreign_renewed_index_interior,4,0,0,0,0,4,1,assignment backing changed
+main,L1,foreign_renewed_rhs_exact,4,4,0,0,0,8,1,assignment backing changed
+main,L1,foreign_renewed_rhs_interior,4,0,0,0,0,4,1,assignment backing changed
+main,L1,heap_array_read_index,8,8,0,0,8,16,1,assignment backing changed
+main,L1,heap_array_read_rhs,4,4,4,1,0,0,2 10 3,return 0
+main,L1,heap_array_write_index,8,8,0,0,8,16,1,assignment backing changed
+main,L1,heap_array_write_rhs,8,8,0,0,8,16,2,assignment backing changed
+main,L1,idempotent,4,4,4,1,0,0,1 9,return 0
+main,L1,index_order_present,4,4,4,1,0,0,1 2 3 9 1 2 3 9,return 0
+main,L1,index_snapshot,4,4,4,1,0,0,9 2 3 4 1,return 0
+main,L1,index_then_rhs,4,4,0,0,0,8,1,assignment backing changed
+main,L1,invalid_target_absent,4,4,0,0,0,8,1,use after drop/free
+main,L1,invalid_target_present,4,4,0,0,0,8,1,use after drop/free
+main,L1,raw_index,8,8,0,0,8,16,1,assignment backing changed
+main,L1,raw_rhs,4,4,0,0,0,8,1 2,assignment backing changed
+main,L1,readonly,4,4,0,0,0,8,1,read-only pointer write
+main,L1,realloc,8,8,0,0,8,16,1,assignment backing changed
+main,L1,recursive,4,4,4,1,0,0,3 2 1 0 0 1 2 3,return 0
+main,L1,redirect_absent,4,4,4,1,0,0,1 2 0 1 2 1,return 0
+main,L1,redirect_plain,4,4,4,1,0,0,42 2 0 42 2 1,return 0
+main,L1,redirect_present,4,4,4,1,0,0,42 2 0 42 2 1,return 0
+main,L1,reentrant_drop,8,8,0,0,8,16,1 2 3,assignment backing changed
+main,L1,target_absent,4,4,4,1,0,0,1 4,return 0
+main,L1,wide_divide,4,4,4,0,0,0,,integer to int cast overflow
+main,L1,wide_optional,4,4,4,0,0,0,,integer to int cast overflow

@@ -1,0 +1,857 @@
+--- a/l0/compiler/stage1_py/l0_backend_lowering.py
++++ b/l0/compiler/stage1_py/l0_backend_lowering.py
+@@ -581,24 +581,34 @@
+         # Handle complex lvalues: if the target contains side effects (like function calls),
+         # we must evaluate the pointer/object/index part ONCE to avoid multiple evaluation
+         # during the release/assign/retain sequence for ARC types.
+-        c_target = self._emit_lvalue_with_caching(stmt.target)
+-
+-        # Use _emit_expr_with_expected_type for type conversion
+-        c_value = self._emit_owned_expr_with_expected_type(stmt.value, dst_ty)
+-        if c_target is None or c_value is None:
+-            self.state.ice("[ICE-1241] failed to emit assignment", node=stmt)
+-
+-        if self.state.analysis.has_arc_data(dst_ty):
+-            temp = self.state.emitter.names.fresh_tmp("tmp")
+-            self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(dst_ty), temp, c_value)
++        out = self.state.emitter.statements
++        fresh = self.state.emitter.names.fresh_tmp
++        ty = self.state.emitter.types.emit_type(dst_ty)
++        guarded = not isinstance(stmt.target, VarRef)
++        guard = fresh("pending") if guarded else "_RT_ACCESS_WRITE"
++        if guarded:
++            out.emit_temp_decl("_tf_guard", guard, "{0}")
++        c_target = self._emit_lvalue_with_caching(stmt.target, guard)
++        if guarded:
++            self.state.emitter.values.state.restore_active_line_directive()
++            out.emit_expr_stmt(f"_tf_bind(&{guard}, &({c_target}), sizeof({ty}), __FILE__, __LINE__)")
++        value = self._emit_owned_expr_with_expected_type(stmt.value, dst_ty)
++        arc = self.state.analysis.has_arc_data(dst_ty)
++        if guarded or arc:
++            temp = fresh("incoming")
++            out.emit_temp_decl(ty, temp, value)
++            value = temp
++        if guarded:
++            slot = fresh("slot")
++            self.state.emitter.values.state.restore_active_line_directive()
++            out.emit_temp_decl(ty + "*", slot, f"_tf_use(&{guard}, sizeof({ty}), _RT_ALIGNOF({ty}), __FILE__, __LINE__)")
++            c_target = f"(*{slot})"
++        if arc:
+             self.lifetime._emit_value_cleanup(c_target, dst_ty)
+-            self.state.emitter.statements.emit_assignment(c_target, temp)
+-        else:
+-            self.state.emitter.statements.emit_assignment(c_target, c_value)
+-
++        out.emit_assignment(c_target, value)
+         return None
+
+-    def _emit_lvalue_with_caching(self, target: Expr) -> str:
++    def _emit_lvalue_with_caching(self, target: Expr, guard: str) -> str:
+         """Emit an lvalue expression, caching sub-expressions with side effects.
+
+         For targets like `*(func_call())`, the pointer expression `func_call()` must
+@@ -623,13 +633,13 @@
+                 ptr_temp = self.state.emitter.names.fresh_tmp("ptr")
+                 c_ptr_expr = self._emit_expr(target.operand)
+                 self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(ptr_ty), ptr_temp, c_ptr_expr)
+-                checked_ptr = self.convert._emit_checked_pointer_expr(ptr_temp, ptr_ty, target.operand, "_RT_ACCESS_WRITE")
++                checked_ptr = self.convert._emit_checked_pointer_expr(ptr_temp, ptr_ty, target.operand, guard)
+                 return self.state.emitter.values.emit_deref_lvalue(checked_ptr)
+             ptr_ty = self.state.analysis.expr_types.get(id(target.operand))
+             if ptr_ty is None:
+                 self.state.ice("[ICE-1242] missing type for dereference operand", node=target.operand)
+             checked_ptr = self.convert._emit_checked_pointer_expr(
+-                self._emit_expr(target.operand), ptr_ty, target.operand, "_RT_ACCESS_WRITE"
++                self._emit_expr(target.operand), ptr_ty, target.operand, guard
+             )
+             return self.state.emitter.values.emit_deref_lvalue(checked_ptr)
+
+@@ -643,20 +653,20 @@
+                 # The store lands inside the object's own storage, so the object
+                 # must be emitted as an lvalue: inner pointer accesses keep
+                 # write mode and no struct temp copy is introduced.
+-                c_obj_expr = self._emit_lvalue_with_caching(target.obj)
++                c_obj_expr = self._emit_lvalue_with_caching(target.obj, guard)
+                 return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, False)
+             if self.state._has_side_effects(target.obj):
+                 obj_temp = self.state.emitter.names.fresh_tmp("obj")
+                 c_obj_expr = self._emit_expr(target.obj)
+                 self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(obj_ty), obj_temp, c_obj_expr)
+                 if obj_ptr_ty is not None:
+-                    checked_obj = self.convert._emit_checked_pointer_expr(obj_temp, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE")
++                    checked_obj = self.convert._emit_checked_pointer_expr(obj_temp, obj_ptr_ty, target.obj, guard)
+                     return self.state.emitter.values.emit_field_lvalue(checked_obj, target.field, True)
+                 return self.state.emitter.values.emit_field_lvalue(obj_temp, target.field, False)
+             c_obj_expr = self._emit_expr(target.obj)
+             if obj_ptr_ty is not None:
+                 c_obj_expr = self.convert._emit_checked_pointer_expr(
+-                    c_obj_expr, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE"
++                    c_obj_expr, obj_ptr_ty, target.obj, guard
+                 )
+                 return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, True)
+             return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, False)
+@@ -697,7 +707,7 @@
+
+         # Case 4: Parenthesized expression - unwrap and recurse
+         if isinstance(target, ParenExpr):
+-            return self._emit_lvalue_with_caching(target.inner)
++            return self._emit_lvalue_with_caching(target.inner, guard)
+
+         # Default: no side effects, use normal emission
+         return self._emit_expr(target)
+--- a/l0/compiler/stage1_py/l0_c_values.py
++++ b/l0/compiler/stage1_py/l0_c_values.py
+@@ -256,8 +256,12 @@
+         site = self.names.fresh_tmp("site")
+         self.state.out.emit(f"static _rt_ptr_site {site};")
+         self.state.restore_active_line_directive()
++        helper = "_rt_check_ptr_site("
++        if access_mode not in ("_RT_ACCESS_READ", "_RT_ACCESS_WRITE"):
++            helper = f"_tf_ptr(&{access_mode}, "
++            access_mode = "_RT_ACCESS_WRITE"
+         return (
+-            f"(({c_ptr_type})_rt_check_ptr_site(&{site}, (void*)({c_ptr_expr}), "
++            f"(({c_ptr_type}){helper}&{site}, (void*)({c_ptr_expr}), "
+             f"(l0_int)({c_required_size}), (l0_int)({c_required_align}), "
+             f"{access_mode}, __FILE__, __LINE__))"
+         )
+--- a/l0/compiler/stage2_l0/src/backend/lowering.l0
++++ b/l0/compiler/stage2_l0/src/backend/lowering.l0
+@@ -124,7 +124,7 @@
+  * @param expr_id Target expression id.
+  * @return Lowered lvalue expression.
+  */
+-func be_emit_lvalue(self: Backend*, expr_id: ExprId) -> string {
++func be_emit_lvalue(self: Backend*, expr_id: ExprId, guard: string) -> string {
+     let expr = expr_arena_get(be_current_expr_arena(self), expr_id);
+     match (expr.kind) {
+         EX_UNARY => {
+@@ -136,7 +136,7 @@
+                     let ptr_temp = cem_fresh_tmp(self.emitter, "ptr");
+                     let c_ptr_expr = be_emit_expr(self, expr.expr_a);
+                     cem_emit_temp_decl(self.emitter, cem_emit_type(ptr_ty as Type*), ptr_temp, c_ptr_expr);
+-                    return cem_emit_deref_lvalue(be_emit_checked_pointer_expr(self, ptr_temp, ptr_ty as Type*, "_RT_ACCESS_WRITE"));
++                    return cem_emit_deref_lvalue(be_emit_checked_pointer_expr(self, ptr_temp, ptr_ty as Type*, guard));
+                 }
+             }
+             if (expr.text_value == "*") {
+@@ -145,7 +145,7 @@
+                         return be_ice_string("[ICE-1242] missing type for dereference operand");
+                     }
+                     return cem_emit_deref_lvalue(
+-                        be_emit_checked_pointer_expr(self, be_emit_expr(self, expr.expr_a), ptr_ty2 as Type*, "_RT_ACCESS_WRITE")
++                        be_emit_checked_pointer_expr(self, be_emit_expr(self, expr.expr_a), ptr_ty2 as Type*, guard)
+                     );
+                 }
+             }
+@@ -161,7 +161,7 @@
+                     // object must be emitted as an lvalue: inner pointer
+                     // accesses keep write mode and no struct temp copy is
+                     // introduced.
+-                    return cem_emit_field_lvalue(be_emit_lvalue(self, expr.expr_a), expr.text_value, false);
++                    return cem_emit_field_lvalue(be_emit_lvalue(self, expr.expr_a, guard), expr.text_value, false);
+                 }
+                 if (be_has_side_effects(self, expr.expr_a)) {
+                     let obj_temp = cem_fresh_tmp(self.emitter, "obj");
+@@ -169,7 +169,7 @@
+                     cem_emit_temp_decl(self.emitter, cem_emit_type(obj_ty as Type*), obj_temp, c_obj_expr);
+                     if (obj_ptr_ty != null) {
+                         return cem_emit_field_lvalue(
+-                            be_emit_checked_pointer_expr(self, obj_temp, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE"),
++                            be_emit_checked_pointer_expr(self, obj_temp, obj_ptr_ty as Type*, guard),
+                             expr.text_value,
+                             true
+                         );
+@@ -178,7 +178,7 @@
+                 }
+                 let c_obj_expr = be_emit_expr(self, expr.expr_a);
+                 if (obj_ptr_ty != null) {
+-                    c_obj_expr = be_emit_checked_pointer_expr(self, c_obj_expr, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE");
++                    c_obj_expr = be_emit_checked_pointer_expr(self, c_obj_expr, obj_ptr_ty as Type*, guard);
+                     return cem_emit_field_lvalue(c_obj_expr, expr.text_value, true);
+                 }
+                 return cem_emit_field_lvalue(c_obj_expr, expr.text_value, false);
+@@ -210,7 +210,7 @@
+
+                 with (let base_ty2 = be_expr_type(self, expr.expr_a) => type_free_opt(base_ty2)) {
+                     if (base_ty2 != null && be_pointer_type_or_null(base_ty2 as Type*) != null) {
+-                        return be_emit_pointer_index_lvalue(self, final_base, final_index, base_ty2 as Type*, "_RT_ACCESS_WRITE");
++                        return be_emit_pointer_index_lvalue(self, final_base, final_index, base_ty2 as Type*, guard);
+                     }
+                 }
+
+@@ -223,14 +223,14 @@
+                         be_emit_expr(self, expr.expr_a),
+                         be_emit_expr(self, expr.expr_b),
+                         base_ty3 as Type*,
+-                        "_RT_ACCESS_WRITE"
++                        guard
+                     );
+                 }
+             }
+             return cem_emit_index_lvalue(be_emit_expr(self, expr.expr_a), be_emit_expr(self, expr.expr_b));
+         }
+         EX_PAREN => {
+-            return be_emit_lvalue(self, expr.expr_a);
++            return be_emit_lvalue(self, expr.expr_a, guard);
+         }
+         _ => {}
+     }
+@@ -1692,16 +1692,33 @@
+                 if (dst_ty == null) {
+                     be_ice("[ICE-1240] missing inferred type for assignment");
+                 }
+-                let c_target = be_emit_lvalue(self, stmt.expr_a);
++                let guarded = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let guard = "_RT_ACCESS_WRITE";
++                let ty = cem_emit_type(dst_ty as Type*);
++                if (guarded) {
++                    guard = cem_fresh_tmp(self.emitter, "pending");
++                    cem_emit_temp_decl(self.emitter, "_tf_guard", guard, "{0}");
++                }
++                let c_target = be_emit_lvalue(self, stmt.expr_a, guard);
++                if (guarded) {
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_expr_stmt(self.emitter, "_tf_bind(&" + guard + ", &(" + c_target + "), sizeof(" + ty + "), __FILE__, __LINE__)");
++                }
+                 let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_b, dst_ty as Type*);
+-                if (analysis_has_arc_data(self.result, dst_ty as Type*)) {
+-                    let temp = cem_fresh_tmp(self.emitter, "tmp");
+-                    cem_emit_temp_decl(self.emitter, cem_emit_type(dst_ty as Type*), temp, c_value);
+-                    be_emit_value_cleanup(self, c_target, dst_ty as Type*);
+-                    cem_emit_assignment(self.emitter, c_target, temp);
+-                } else {
+-                    cem_emit_assignment(self.emitter, c_target, c_value);
+-                }
++                let arc = analysis_has_arc_data(self.result, dst_ty as Type*);
++                if (guarded || arc) {
++                    let incoming = cem_fresh_tmp(self.emitter, "incoming");
++                    cem_emit_temp_decl(self.emitter, ty, incoming, c_value);
++                    c_value = incoming;
++                }
++                if (guarded) {
++                    let slot = cem_fresh_tmp(self.emitter, "slot");
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_temp_decl(self.emitter, ty + "*", slot, "_tf_use(&" + guard + ", sizeof(" + ty + "), _RT_ALIGNOF(" + ty + "), __FILE__, __LINE__)");
++                    c_target = "(*" + slot + ")";
++                }
++                if (arc) { be_emit_value_cleanup(self, c_target, dst_ty as Type*); }
++                cem_emit_assignment(self.emitter, c_target, c_value);
+                 self.next_stmt_unreachable = false;
+             }
+         }
+--- a/l0/compiler/stage2_l0/src/c_emitter/values.l0
++++ b/l0/compiler/stage2_l0/src/c_emitter/values.l0
+@@ -335,10 +335,15 @@
+  * @return Checked pointer expression.
+  */
+ func cem_emit_checked_ptr_access(self: CEmitter*, c_ptr_expr: string, c_ptr_type: string, c_required_size: string, c_required_align: string, access_mode: string) -> string {
++    let helper = "_rt_check_ptr_site(";
++    if (access_mode != "_RT_ACCESS_WRITE" && access_mode != "_RT_ACCESS_READ") {
++        helper = "_tf_ptr(&" + access_mode + ", ";
++        access_mode = "_RT_ACCESS_WRITE";
++    }
+     let site = cem_fresh_tmp(self, "site");
+     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
+     cem_restore_active_line_directive(self);
+-    return "((" + c_ptr_type + ")_rt_check_ptr_site(&" + site + ", (void*)(" + c_ptr_expr + "), (l0_int)(" +
++    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_ptr_expr + "), (l0_int)(" +
+         c_required_size + "), (l0_int)(" + c_required_align + "), " + access_mode + ", __FILE__, __LINE__))";
+ }
+
+@@ -356,10 +361,15 @@
+  */
+ func cem_emit_checked_ptr_index_access(self: CEmitter*, c_base_expr: string, c_index_expr: string, c_ptr_type: string,
+                                        c_element_size: string, c_required_align: string, access_mode: string) -> string {
++    let helper = "_rt_check_index_ptr_site(";
++    if (access_mode != "_RT_ACCESS_WRITE" && access_mode != "_RT_ACCESS_READ") {
++        helper = "_tf_index(&" + access_mode + ", ";
++        access_mode = "_RT_ACCESS_WRITE";
++    }
+     let site = cem_fresh_tmp(self, "site");
+     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
+     cem_restore_active_line_directive(self);
+-    return "((" + c_ptr_type + ")_rt_check_index_ptr_site(&" + site + ", (void*)(" + c_base_expr + "), (l0_int)(" +
++    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_base_expr + "), (l0_int)(" +
+         c_index_expr + "), (l0_int)(" + c_element_size + "), (l0_int)(" + c_required_align + "), " +
+         access_mode + ", __FILE__, __LINE__))";
+ }
+--- a/l1/compiler/src/backend/lower.l0
++++ b/l1/compiler/src/backend/lower.l0
+@@ -7,6 +7,7 @@
+
+ import std.hashmap;
+ import std.text;
++import std.string;
+ import std.vector;
+ import ast;
+ import c_emitter.abi;
+@@ -250,10 +251,18 @@
+         }
+
+         let final_base = "";
+-        if (array && access_mode == "_RT_ACCESS_WRITE" && be_is_place_expr(self, expr.expr_a)) {
++        let array_guard = access_mode;
++        if (array && access_mode == "_RT_ACCESS_READ" && be_has_side_effects(self, expr.expr_b) &&
++            be_is_place_expr(self, expr.expr_a) && !raw_array_base && ord(base_expr.kind) != ord(EX_VAR_REF)) {
++            array_guard = cem_fresh_tmp(self.emitter, "read_base");
++            cem_emit_temp_decl(self.emitter, "_tf_guard", array_guard, "{0}");
++            access_mode = "read:" + array_guard;
++        }
++        if (starts_with_s(array_guard, "read:")) { array_guard = slice_s(array_guard,5,len_s(array_guard)); }
++        if (array && access_mode != "_RT_ACCESS_READ" && be_is_place_expr(self, expr.expr_a)) {
+             // A write needs the original storage. Nested raw rows already have
+             // a stable enclosing array and captured indexes.
+-            final_base = be_emit_lvalue(self, expr.expr_a);
++            final_base = be_emit_lvalue(self, expr.expr_a, access_mode);
+             if (!raw_array_base && ord(base_expr.kind) != ord(EX_VAR_REF)) {
+                 let address = cem_fresh_tmp(self.emitter, "array_ptr");
+                 cem_emit_temp_decl(self.emitter, cem_emit_pointer_type(base_ty), address, "&(" + final_base + ")");
+@@ -272,6 +281,23 @@
+             }
+         }
+
++        let watch = "";
++        if (be_has_side_effects(self, expr.expr_b)) {
++            if (array) {
++                if (access_mode != "_RT_ACCESS_READ") { watch = array_guard; }
++            } else {
++                watch = cem_fresh_tmp(self.emitter, "watch");
++                let base_ptr = final_base;
++                let active = "1";
++                if (ord(base_ty.kind) == ord(TY_SLICE)) {
++                    base_ptr = "(" + final_base + ").data";
++                    active = "(" + final_base + ").len > 0";
++                }
++                cem_restore_active_line_directive(self.emitter);
++                cem_emit_temp_decl(self.emitter, "_tf_guard", watch,
++                    "_tf_watch(" + base_ptr + ", " + active + ", __FILE__, __LINE__)");
++            }
++        }
+         let index_type = be_index_c_type(self, expr.expr_b);
+         let final_index = be_emit_expr(self, expr.expr_b);
+         // The assignment RHS may change even a plain variable between the check and the store.
+@@ -281,6 +307,10 @@
+             final_index = idx_temp;
+         }
+
++        if (watch != "") {
++            cem_restore_active_line_directive(self.emitter);
++            cem_emit_expr_stmt(self.emitter, "_tf_confirm(&" + watch + ", __FILE__, __LINE__)");
++        }
+         return be_emit_checked_index_lvalue(self, final_base, final_index, index_type, base_ty, raw_array_base, access_mode);
+     }
+ }
+@@ -292,7 +322,7 @@
+  * @param expr_id Target expression id.
+  * @return Lowered lvalue expression.
+  */
+-func be_emit_lvalue(self: Backend*, expr_id: ExprId) -> string {
++func be_emit_lvalue(self: Backend*, expr_id: ExprId, guard: string) -> string {
+     let expr = expr_arena_get(be_current_expr_arena(self), expr_id);
+     match (expr.kind) {
+         EX_UNARY => {
+@@ -304,7 +334,7 @@
+                     let ptr_temp = cem_fresh_tmp(self.emitter, "ptr");
+                     let c_ptr_expr = be_emit_expr(self, expr.expr_a);
+                     cem_emit_temp_decl(self.emitter, cem_emit_type(ptr_ty as Type*), ptr_temp, c_ptr_expr);
+-                    return cem_emit_deref_lvalue(be_emit_checked_pointer_expr(self, ptr_temp, ptr_ty as Type*, "_RT_ACCESS_WRITE"));
++                    return cem_emit_deref_lvalue(be_emit_checked_pointer_expr(self, ptr_temp, ptr_ty as Type*, guard));
+                 }
+             }
+             if (expr.text_value == "*") {
+@@ -313,7 +343,7 @@
+                         return be_ice_string("[ICE-1242] missing type for dereference operand");
+                     }
+                     return cem_emit_deref_lvalue(
+-                        be_emit_checked_pointer_expr(self, be_emit_expr(self, expr.expr_a), ptr_ty2 as Type*, "_RT_ACCESS_WRITE")
++                        be_emit_checked_pointer_expr(self, be_emit_expr(self, expr.expr_a), ptr_ty2 as Type*, guard)
+                     );
+                 }
+             }
+@@ -329,7 +359,7 @@
+                     // object must be emitted as an lvalue: inner pointer
+                     // accesses keep write mode and no struct temp copy is
+                     // introduced.
+-                    return cem_emit_field_lvalue(be_emit_lvalue(self, expr.expr_a), expr.text_value, false);
++                    return cem_emit_field_lvalue(be_emit_lvalue(self, expr.expr_a, guard), expr.text_value, false);
+                 }
+                 if (be_has_side_effects(self, expr.expr_a)) {
+                     let obj_temp = cem_fresh_tmp(self.emitter, "obj");
+@@ -337,7 +367,7 @@
+                     cem_emit_temp_decl(self.emitter, cem_emit_type(obj_ty as Type*), obj_temp, c_obj_expr);
+                     if (obj_ptr_ty != null) {
+                         return cem_emit_field_lvalue(
+-                            be_emit_checked_pointer_expr(self, obj_temp, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE"),
++                            be_emit_checked_pointer_expr(self, obj_temp, obj_ptr_ty as Type*, guard),
+                             expr.text_value,
+                             true
+                         );
+@@ -346,15 +376,15 @@
+                 }
+                 let c_obj_expr = be_emit_expr(self, expr.expr_a);
+                 if (obj_ptr_ty != null) {
+-                    c_obj_expr = be_emit_checked_pointer_expr(self, c_obj_expr, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE");
++                    c_obj_expr = be_emit_checked_pointer_expr(self, c_obj_expr, obj_ptr_ty as Type*, guard);
+                     return cem_emit_field_lvalue(c_obj_expr, expr.text_value, true);
+                 }
+                 return cem_emit_field_lvalue(c_obj_expr, expr.text_value, false);
+             }
+         }
+-        EX_INDEX => { return be_emit_index(self, expr, "_RT_ACCESS_WRITE"); }
++        EX_INDEX => { return be_emit_index(self, expr, guard); }
+         EX_PAREN => {
+-            return be_emit_lvalue(self, expr.expr_a);
++            return be_emit_lvalue(self, expr.expr_a, guard);
+         }
+         _ => {}
+     }
+@@ -2417,16 +2447,33 @@
+                 if (dst_ty == null) {
+                     be_ice("[ICE-1240] missing inferred type for assignment");
+                 }
+-                let c_target = be_emit_lvalue(self, stmt.expr_a);
++                let guarded = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let guard = "_RT_ACCESS_WRITE";
++                let ty = cem_emit_type(dst_ty as Type*);
++                if (guarded) {
++                    guard = cem_fresh_tmp(self.emitter, "pending");
++                    cem_emit_temp_decl(self.emitter, "_tf_guard", guard, "{0}");
++                }
++                let c_target = be_emit_lvalue(self, stmt.expr_a, guard);
++                if (guarded) {
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_expr_stmt(self.emitter, "_tf_bind(&" + guard + ", &(" + c_target + "), sizeof(" + ty + "), __FILE__, __LINE__)");
++                }
+                 let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_b, dst_ty as Type*);
+-                if (analysis_has_arc_data(self.result, dst_ty as Type*)) {
+-                    let temp = cem_fresh_tmp(self.emitter, "tmp");
+-                    cem_emit_temp_decl(self.emitter, cem_emit_type(dst_ty as Type*), temp, c_value);
+-                    be_emit_value_cleanup(self, c_target, dst_ty as Type*);
+-                    cem_emit_assignment(self.emitter, c_target, temp);
+-                } else {
+-                    cem_emit_assignment(self.emitter, c_target, c_value);
+-                }
++                let arc = analysis_has_arc_data(self.result, dst_ty as Type*);
++                if (guarded || arc) {
++                    let incoming = cem_fresh_tmp(self.emitter, "incoming");
++                    cem_emit_temp_decl(self.emitter, ty, incoming, c_value);
++                    c_value = incoming;
++                }
++                if (guarded) {
++                    let slot = cem_fresh_tmp(self.emitter, "slot");
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_temp_decl(self.emitter, ty + "*", slot, "_tf_use(&" + guard + ", sizeof(" + ty + "), _RT_ALIGNOF(" + ty + "), __FILE__, __LINE__)");
++                    c_target = "(*" + slot + ")";
++                }
++                if (arc) { be_emit_value_cleanup(self, c_target, dst_ty as Type*); }
++                cem_emit_assignment(self.emitter, c_target, c_value);
+                 self.next_stmt_unreachable = false;
+             }
+         }
+--- a/l1/compiler/src/c_emitter/expr.l0
++++ b/l1/compiler/src/c_emitter/expr.l0
+@@ -696,10 +696,18 @@
+  * @return Checked pointer expression.
+  */
+ func cem_emit_checked_ptr_access(self: CEmitter*, c_ptr_expr: string, c_ptr_type: string, c_required_size: string, c_required_align: string, access_mode: string) -> string {
++    let helper = "_rt_check_ptr_site(";
++    if (access_mode != "_RT_ACCESS_WRITE" && access_mode != "_RT_ACCESS_READ") {
++        let read = starts_with_s(access_mode,"read:");
++        if (read) { access_mode = slice_s(access_mode,5,len_s(access_mode)); }
++        helper = "_tf_ptr(&" + access_mode + ", ";
++        access_mode = "_RT_ACCESS_WRITE";
++        if (read) { access_mode = "_RT_ACCESS_READ"; }
++    }
+     let site = cem_fresh_tmp(self, "site");
+     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
+     cem_restore_active_line_directive(self);
+-    return "((" + c_ptr_type + ")_rt_check_ptr_site(&" + site + ", (void*)(" + c_ptr_expr + "), (dea_int)(" +
++    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_ptr_expr + "), (dea_int)(" +
+         c_required_size + "), (dea_int)(" + c_required_align + "), " + access_mode + ", __FILE__, __LINE__))";
+ }
+
+@@ -720,6 +728,14 @@
+ func cem_emit_checked_ptr_index_access(self: CEmitter*, c_base_expr: string, c_index_expr: string, c_ptr_type: string,
+                                        c_element_size: string, c_required_align: string, access_mode: string,
+                                        allow_untracked: bool) -> string {
++    let helper = "_rt_check_index_ptr_site(";
++    if (access_mode != "_RT_ACCESS_WRITE" && access_mode != "_RT_ACCESS_READ") {
++        let read = starts_with_s(access_mode,"read:");
++        if (read) { access_mode = slice_s(access_mode,5,len_s(access_mode)); }
++        helper = "_tf_index(&" + access_mode + ", ";
++        access_mode = "_RT_ACCESS_WRITE";
++        if (read) { access_mode = "_RT_ACCESS_READ"; }
++    }
+     let mode_expr = access_mode;
+     if (allow_untracked) {
+         mode_expr = "(" + access_mode + " | _RT_ACCESS_UNTRACKED_OK)";
+@@ -727,7 +743,7 @@
+     let site = cem_fresh_tmp(self, "site");
+     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
+     cem_restore_active_line_directive(self);
+-    return "((" + c_ptr_type + ")_rt_check_index_ptr_site(&" + site + ", (void*)(" + c_base_expr + "), (dea_int)(" +
++    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_base_expr + "), (dea_int)(" +
+         c_index_expr + "), (dea_int)(" + c_element_size + "), (dea_int)(" + c_required_align + "), " +
+         mode_expr + ", __FILE__, __LINE__))";
+ }
+--- a/l0/compiler/shared/runtime/l0_runtime.h
++++ b/l0/compiler/shared/runtime/l0_runtime.h
+@@ -3968,7 +3968,7 @@
+     rec->base = ptr;
+     rec->size = size == 0 ? 1u : size;
+     rec->generation = _rt_alloc_next_generation++;
+-    if (_rt_alloc_next_generation == 0) _rt_alloc_next_generation = 1;
++    if (_rt_alloc_next_generation == 0) _rt_panic("allocation generation exhausted");
+     rec->state = _RT_ALLOC_LIVE;
+     rec->read_only = read_only ? 1u : 0u;
+     rec->mem_kind = (uint8_t)mem_kind;
+@@ -5238,4 +5238,166 @@
+  * ========================================================================= */
+
+ /* L0_RUNTIME_H */
+-#endif
++
++
++/** Clear stale cache entries on slow-path misses. */
++static inline void *_tf_direct_check(_rt_ptr_site *site, void *ptr, l0_int required_size, l0_int required_align, int access_mode, const char *loc_file, int loc_line) {
++#ifdef L0_RT_UNCHECKED
++    (void)site; (void)required_size; (void)required_align; (void)access_mode; (void)loc_file; (void)loc_line;
++    return ptr;
++#else
++    _rt_alloc_record *owner = site != NULL ? site->owner : NULL;
++    if (owner != NULL && owner->generation == site->generation &&
++        owner->state == _RT_ALLOC_LIVE && required_size > 0 &&
++        required_align >= 0 &&
++        (access_mode == _RT_ACCESS_READ || access_mode == _RT_ACCESS_WRITE) &&
++        (access_mode != _RT_ACCESS_WRITE || !owner->read_only)) {
++        uintptr_t base = (uintptr_t)owner->base;
++        uintptr_t addr = (uintptr_t)ptr;
++        if (addr >= base) {
++            size_t offset = (size_t)(addr - base);
++            if (offset <= owner->size && (size_t)required_size <= owner->size - offset &&
++                (required_align <= 1 || (addr % (size_t)required_align) == 0)) {
++                return ptr;
++            }
++        }
++    }
++    site->owner = NULL;
++    return _rt_check_ptr_site_slow(site, ptr, required_size, required_align, access_mode, loc_file, loc_line);
++#endif
++}
++
++
++/** Clear stale cache entries on slow-path misses. */
++static inline void *_tf_index_check(
++    _rt_ptr_site *site,
++    void *base_ptr,
++    l0_int index,
++    l0_int element_size,
++    l0_int required_align,
++    int access_mode,
++    const char *loc_file,
++    int loc_line
++) {
++#ifdef L0_RT_UNCHECKED
++    uint64_t offset = (uint64_t)((int64_t)index * (int64_t)element_size);
++    (void)site; (void)required_align; (void)access_mode; (void)loc_file; (void)loc_line;
++    return (void *)((uintptr_t)base_ptr + (uintptr_t)offset);
++#else
++    _rt_alloc_record *owner = site != NULL ? site->owner : NULL;
++    int index_mode = access_mode & _RT_ACCESS_WRITE;
++    int index_flags = access_mode & ~_RT_ACCESS_WRITE;
++    if (owner != NULL && owner->generation == site->generation &&
++        owner->state == _RT_ALLOC_LIVE && index >= 0 && element_size > 0 &&
++        required_align >= 0 &&
++        (index_flags == 0 || index_flags == _RT_ACCESS_UNTRACKED_OK) &&
++        (index_mode == _RT_ACCESS_READ || index_mode == _RT_ACCESS_WRITE) &&
++        (index_mode != _RT_ACCESS_WRITE || !owner->read_only)) {
++
++        /* `l0_int` is 32-bit, so the 64-bit product of two non-negative
++         * operands cannot wrap and the SIZE_MAX comparison is exact. */
++        uint64_t offset64 = (uint64_t)index * (uint64_t)element_size;
++        if (offset64 <= SIZE_MAX) {
++            uintptr_t owner_addr = (uintptr_t)owner->base;
++            uintptr_t base_addr = (uintptr_t)base_ptr;
++            if (base_addr >= owner_addr) {
++                size_t base_offset = (size_t)(base_addr - owner_addr);
++                if (base_offset < owner->size) {
++                    size_t offset = (size_t)offset64;
++                    size_t available = owner->size - base_offset;
++                    if (offset <= available && (size_t)element_size <= available - offset) {
++                        size_t target_offset = base_offset + offset;
++                        if (target_offset <= UINTPTR_MAX - owner_addr) {
++                            uintptr_t target_addr = owner_addr + target_offset;
++                            if (required_align <= 1 || (target_addr % (size_t)required_align) == 0) {
++                                return (void *)target_addr;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++    site->owner = NULL;
++    return _rt_check_index_ptr_site_slow(site, base_ptr, index, element_size, required_align, access_mode, loc_file, loc_line);
++#endif
++}
++
++/* Compile with TF_SELECT_ONLY solely for the timing control on valid inputs. */
++typedef struct {
++    _rt_alloc_record *owner;
++    uint64_t generation;
++    uintptr_t offset;
++} _tf_guard;
++
++/** Keep the successful lookup local to this particular evaluation. */
++static inline void _tf_save(_tf_guard *g, _rt_ptr_site *site) {
++    g->owner = site->owner;
++    g->generation = site->owner ? site->generation : 1;
++}
++
++/** Validate a pointer to a writable value before evaluating the RHS. */
++static inline void *_tf_ptr(_tf_guard *g, _rt_ptr_site *site, void *p, int size, int align, int mode, const char *file, int line) {
++    void *result = _tf_direct_check(site,p,size,align,mode,file,line);
++    _tf_save(g,site);
++    return result;
++}
++
++/** Validate a selected element and retain its backing identity. */
++static inline void *_tf_index(_tf_guard *g, _rt_ptr_site *site, void *p, int ix, int size, int align, int mode, const char *file, int line) {
++    void *result = _tf_index_check(site,p,ix,size,align,mode,file,line);
++    _tf_save(g,site);
++    return result;
++}
++
++/** Record known backing before an effectful index, without assuming the final index. */
++static inline _tf_guard _tf_watch(void *base, int active, const char *file, int line) {
++    _tf_guard result = {0};
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (active && base) {
++        _rt_ptr_site local = {0};
++        (void)_tf_index(&result,&local,base,0,1,1,_RT_ACCESS_READ|_RT_ACCESS_UNTRACKED_OK,file,line);
++    }
++#endif
++    return result;
++}
++
++/** Reject lost or replaced owners without evaluating a released payload pointer. */
++static inline void _tf_confirm(const _tf_guard *g, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner && (g->owner->state != _RT_ALLOC_LIVE || g->owner->generation != g->generation))
++        _rt_panic_fmt("assignment backing changed at %s:%d",file,line);
++#endif
++}
++
++/** Save a slot as an offset into its live registration or as caller-managed storage. */
++static inline void _tf_bind(_tf_guard *g, void *slot, size_t width, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner) {
++        _tf_confirm(g,file,line);
++        uintptr_t offset = (uintptr_t)slot - (uintptr_t)g->owner->base;
++        if (offset > g->owner->size || width > g->owner->size - offset)
++            _rt_panic_fmt("assignment extent at %s:%d",file,line);
++        g->offset = offset;
++        return;
++    }
++#endif
++    g->offset = (uintptr_t)slot;
++}
++
++/** Rebuild the selected address just before reading the current occupant or storing. */
++static inline void *_tf_use(const _tf_guard *g, int width, int align, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner) {
++        _tf_confirm(g,file,line);
++        if (g->owner->read_only || g->offset > g->owner->size || (size_t)width > g->owner->size - g->offset)
++            _rt_panic_fmt("assignment permission or extent at %s:%d",file,line);
++        return (unsigned char *)g->owner->base + g->offset;
++    }
++    if (g->generation)
++        return _rt_check_index_ptr_site(NULL,(void *)g->offset,0,width,align,_RT_ACCESS_WRITE|_RT_ACCESS_UNTRACKED_OK,file,line);
++#endif
++    return (void *)g->offset;
++}
++
++#endif
+--- a/l1/compiler/shared/runtime/include/dea_rt.h
++++ b/l1/compiler/shared/runtime/include/dea_rt.h
+@@ -1632,4 +1632,166 @@
+ #endif
+
+ /* DEA_RT_H */
+-#endif
++
++
++/** Clear stale cache entries on slow-path misses. */
++static inline void *_tf_direct_check(_rt_ptr_site *site, void *ptr, dea_int required_size, dea_int required_align, int access_mode, const char *loc_file, int loc_line) {
++#ifdef DEA_RT_UNCHECKED
++    (void)site; (void)required_size; (void)required_align; (void)access_mode; (void)loc_file; (void)loc_line;
++    return ptr;
++#else
++    _rt_alloc_record *owner = site != NULL ? site->owner : NULL;
++    if (owner != NULL && owner->generation == site->generation &&
++        owner->state == _RT_ALLOC_LIVE && required_size > 0 &&
++        required_align >= 0 &&
++        (access_mode == _RT_ACCESS_READ || access_mode == _RT_ACCESS_WRITE) &&
++        (access_mode != _RT_ACCESS_WRITE || !owner->read_only)) {
++        uintptr_t base = (uintptr_t)owner->base;
++        uintptr_t addr = (uintptr_t)ptr;
++        if (addr >= base) {
++            size_t offset = (size_t)(addr - base);
++            if (offset <= owner->size && (size_t)required_size <= owner->size - offset &&
++                (required_align <= 1 || (addr % (size_t)required_align) == 0)) {
++                return ptr;
++            }
++        }
++    }
++    site->owner = NULL;
++    return _rt_check_ptr_site_slow(site, ptr, required_size, required_align, access_mode, loc_file, loc_line);
++#endif
++}
++
++
++/** Clear stale cache entries on slow-path misses. */
++static inline void *_tf_index_check(
++    _rt_ptr_site *site,
++    void *base_ptr,
++    dea_int index,
++    dea_int element_size,
++    dea_int required_align,
++    int access_mode,
++    const char *loc_file,
++    int loc_line
++) {
++#ifdef DEA_RT_UNCHECKED
++    uint64_t offset = (uint64_t)((int64_t)index * (int64_t)element_size);
++    (void)site; (void)required_align; (void)access_mode; (void)loc_file; (void)loc_line;
++    return (void *)((uintptr_t)base_ptr + (uintptr_t)offset);
++#else
++    _rt_alloc_record *owner = site != NULL ? site->owner : NULL;
++    int index_mode = access_mode & _RT_ACCESS_WRITE;
++    int index_flags = access_mode & ~_RT_ACCESS_WRITE;
++    if (owner != NULL && owner->generation == site->generation &&
++        owner->state == _RT_ALLOC_LIVE && index >= 0 && element_size > 0 &&
++        required_align >= 0 &&
++        (index_flags == 0 || index_flags == _RT_ACCESS_UNTRACKED_OK) &&
++        (index_mode == _RT_ACCESS_READ || index_mode == _RT_ACCESS_WRITE) &&
++        (index_mode != _RT_ACCESS_WRITE || !owner->read_only)) {
++
++        /* `dea_int` is 32-bit, so the 64-bit product of two non-negative
++         * operands cannot wrap and the SIZE_MAX comparison is exact. */
++        uint64_t offset64 = (uint64_t)index * (uint64_t)element_size;
++        if (offset64 <= SIZE_MAX) {
++            uintptr_t owner_addr = (uintptr_t)owner->base;
++            uintptr_t base_addr = (uintptr_t)base_ptr;
++            if (base_addr >= owner_addr) {
++                size_t base_offset = (size_t)(base_addr - owner_addr);
++                if (base_offset < owner->size) {
++                    size_t offset = (size_t)offset64;
++                    size_t available = owner->size - base_offset;
++                    if (offset <= available && (size_t)element_size <= available - offset) {
++                        size_t target_offset = base_offset + offset;
++                        if (target_offset <= UINTPTR_MAX - owner_addr) {
++                            uintptr_t target_addr = owner_addr + target_offset;
++                            if (required_align <= 1 || (target_addr % (size_t)required_align) == 0) {
++                                return (void *)target_addr;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++    site->owner = NULL;
++    return _rt_check_index_ptr_site_slow(site, base_ptr, index, element_size, required_align, access_mode, loc_file, loc_line);
++#endif
++}
++
++/* Compile with TF_SELECT_ONLY solely for the timing control on valid inputs. */
++typedef struct {
++    _rt_alloc_record *owner;
++    uint64_t generation;
++    uintptr_t offset;
++} _tf_guard;
++
++/** Keep the successful lookup local to this particular evaluation. */
++static inline void _tf_save(_tf_guard *g, _rt_ptr_site *site) {
++    g->owner = site->owner;
++    g->generation = site->owner ? site->generation : 1;
++}
++
++/** Validate a pointer to a writable value before evaluating the RHS. */
++static inline void *_tf_ptr(_tf_guard *g, _rt_ptr_site *site, void *p, int size, int align, int mode, const char *file, int line) {
++    void *result = _tf_direct_check(site,p,size,align,mode,file,line);
++    _tf_save(g,site);
++    return result;
++}
++
++/** Validate a selected element and retain its backing identity. */
++static inline void *_tf_index(_tf_guard *g, _rt_ptr_site *site, void *p, int ix, int size, int align, int mode, const char *file, int line) {
++    void *result = _tf_index_check(site,p,ix,size,align,mode,file,line);
++    _tf_save(g,site);
++    return result;
++}
++
++/** Record known backing before an effectful index, without assuming the final index. */
++static inline _tf_guard _tf_watch(void *base, int active, const char *file, int line) {
++    _tf_guard result = {0};
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (active && base) {
++        _rt_ptr_site local = {0};
++        (void)_tf_index(&result,&local,base,0,1,1,_RT_ACCESS_READ|_RT_ACCESS_UNTRACKED_OK,file,line);
++    }
++#endif
++    return result;
++}
++
++/** Reject lost or replaced owners without evaluating a released payload pointer. */
++static inline void _tf_confirm(const _tf_guard *g, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner && (g->owner->state != _RT_ALLOC_LIVE || g->owner->generation != g->generation))
++        _rt_panic_fmt("assignment backing changed at %s:%d",file,line);
++#endif
++}
++
++/** Save a slot as an offset into its live registration or as caller-managed storage. */
++static inline void _tf_bind(_tf_guard *g, void *slot, size_t width, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner) {
++        _tf_confirm(g,file,line);
++        uintptr_t offset = (uintptr_t)slot - (uintptr_t)g->owner->base;
++        if (offset > g->owner->size || width > g->owner->size - offset)
++            _rt_panic_fmt("assignment extent at %s:%d",file,line);
++        g->offset = offset;
++        return;
++    }
++#endif
++    g->offset = (uintptr_t)slot;
++}
++
++/** Rebuild the selected address just before reading the current occupant or storing. */
++static inline void *_tf_use(const _tf_guard *g, int width, int align, const char *file, int line) {
++#if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
++    if (g->owner) {
++        _tf_confirm(g,file,line);
++        if (g->owner->read_only || g->offset > g->owner->size || (size_t)width > g->owner->size - g->offset)
++            _rt_panic_fmt("assignment permission or extent at %s:%d",file,line);
++        return (unsigned char *)g->owner->base + g->offset;
++    }
++    if (g->generation)
++        return _rt_check_index_ptr_site(NULL,(void *)g->offset,0,width,align,_RT_ACCESS_WRITE|_RT_ACCESS_UNTRACKED_OK,file,line);
++#endif
++    return (void *)g->offset;
++}
++
++#endif
+--- a/l1/compiler/shared/runtime/src/dea_rt_alloc.c
++++ b/l1/compiler/shared/runtime/src/dea_rt_alloc.c
+@@ -1362,7 +1362,7 @@
+     rec->base = ptr;
+     rec->size = size == 0 ? 1u : size;
+     rec->generation = _rt_alloc_next_generation++;
+-    if (_rt_alloc_next_generation == 0) _rt_alloc_next_generation = 1;
++    if (_rt_alloc_next_generation == 0) _rt_panic("allocation generation exhausted");
+     rec->state = _RT_ALLOC_LIVE;
+     rec->read_only = read_only ? 1u : 0u;
+     rec->mem_kind = (uint8_t)mem_kind;

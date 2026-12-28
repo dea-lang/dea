@@ -63,11 +63,26 @@ ownership of parameters and pattern bindings. It supplies the resolved storage p
 companion plan owns when those paths are evaluated, how the selected storage stays valid and how the assignment
 stabilizes its incoming value, releases the current occupant and completes or skips the store.
 
-Use the joint baselines when changing a shared path. Follow the proposed handoff below before backend work. This plan
-updates the binding and call rules in the ARC decisions. The companion owns the replacement order in those decisions and
-the corresponding runtime fixtures. Reuse the same cases within each level.
+The companion's accepted contract applies here. Select the destination once from left to right and validate it before
+the RHS. Revalidate at access after possible invalidation. In checked modes, preserve the identity of each known backing
+allocation across intervening effects. Secure the incoming value before releasing the selected slot's **current**
+occupant. If either operand propagates absence, the outer write and any resulting revival do not happen. Keep binding
+and call rules in this plan and slot replacement in the companion when amending the ARC decisions.
 
-## Investigation findings and recommendations
+The semantic handoff must distinguish the following cases. Agree on the representation before backend integration.
+
+| Source shape                                            | Facts supplied by analysis                              | Consequence for lowering and flow                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `p` or `(p)`                                            | Resolved whole binding and incoming liveness            | Select without reading a dropped local. Revive only on a completed store.                                                                       |
+| `other::p`                                              | Resolved module declaration and mutability              | A same-named local is unaffected.                                                                                                               |
+| `box.inner.text` or an embedded array element           | Writable path and by-value owner                        | Protect any writable parameter copy or payload binder. Replace the selected field in place.                                                     |
+| Dereference, pointer field, slice element or raw index  | Separate backing and the access path into it            | Check the base read. Capture runtime identity before a potentially invalidating operand. A pointer or slice parameter does not own its backing. |
+| `slice(boxes[next()].items)` or the implicit conversion | Original array location, owner, mutability and lifetime | Evaluate the selector once and preserve that row through later effects. Track exposure of by-value parameters.                                  |
+
+Static origin information and runtime tracking answer different questions. A miss in basic mode cannot establish that a
+slice refers to a local array. A valid ARC retain cannot keep a manually managed containing object alive.
+
+## Investigation findings
 
 The 2026-12-28 joint report and reproducer are in
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline]. The report records per-target
@@ -87,25 +102,34 @@ GCC. No compiler repair is included.
   copy is valid. An effectful projection of a mutable array writes into copied temporary backing. Its lifetime analysis
   also rejects an outer view reassignment that succeeds for the equivalent plain heap projection.
 
-Prioritize resolved declaration/binding identity, writable storage and propagation-edge liveness. Carry the original
-array origin into both lifetime analysis and conversion lowering. Recommend caller-owned protection through each
-borrowed ARC invocation, reusing a covering owner only when its duration is proved. Separately promote writable
-parameter value storage and retain pattern binders with arm cleanup. Preserve the valid slice-parameter case, where
-writes update separate caller-owned backing. Compare retain costs before eliding protection.
+The subsequent assignment experiments are in
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/README.md][experiment]. The isolated lowerings
+preserved the selected slot and current-occupant ARC behavior. Both the original and optimized L1 compilers still
+printed `1 3 1` instead of `9 3 1` for both effectful array-to-slice probes. The selector ran once, but the write
+changed a temporary. Fix origin classification in lifetime analysis and conversion lowering together. The timings
+exclude argument protection, parameter promotion and binder ownership.
 
-The shared handoff consists of the resolved binding, whole-binding versus projected store, writable storage path,
-by-value ownership root and array backing origin. This plan supplies those facts. The companion captures dynamic
-operands and tracking evidence, secures the incoming assignment value and releases the current occupant of the selected
-slot. A side-effecting selector does not turn an existing array location into an independent array value.
+## Implementation order
 
-`TYP-0317` remains unused in the live diagnostic catalog as of this investigation. Its reservation stays provisional.
-Promote these probes to level-owned tests with repaired expectations during implementation. Do not assert damaged string
-output or native signals as the desired outcome.
+1. Resolve storage and declaration identity, classify writable targets and L1 array origins, and propagate liveness
+   through success, absence and cleanup edges. Recheck the diagnostic catalog and precedence in section 4.
+2. Use those facts for caller protection, writable parameter ownership and pattern binding cleanup. Test the original
+   argument and writable copy independently. Measure retains and releases with and without a proven covering owner.
+3. Integrate with the companion's selected storage, validation and ARC replacement rules. Use the corrected expectations
+   in level-owned tests. Corrupted strings and native signals are symptoms of the original bugs.
 
-## Required behavior
+## Accepted ownership and view rules
 
-- **Borrowed arguments.** The original ARC value must survive the call, including callee cleanup, even when an alias
-  replaces its last owner. How the caller and callee provide that guarantee remains open.
+- **Borrowed arguments.** The caller protects each borrowed ARC argument from evaluation through later arguments, the
+  call and callee cleanup, including indirect and opaque calls. An entry retain cannot cover earlier argument
+  evaluation. Release protection on every exit, including a skipped call.
+- **Writable by-value parameters.** Acquire defensive ownership at function entry and clean it up on exit. Include
+  writes to embedded storage and exposure of that storage through mutable views. A write through a pointer or a
+  caller-backed slice alone does not promote the parameter.
+- **Pattern bindings.** Give ARC payload binders independent ownership at arm entry. Balance it on each arm exit,
+  including return and propagation, accounting for transfers.
+- **Elision.** Reuse an existing owner only with proof that it covers the entire required interval on every path.
+  Preserve independent replacement and cleanup rights. Unknown effects require protection.
 - **L1 constant arrays.** Reject a mutable slice of constant storage at view creation, including implicit conversion at
   a call. Require an explicit mutable array copy before forming the view.
 
@@ -122,12 +146,11 @@ output or native signals as the desired outcome.
   - Disposition: Amend ADR
   - ADR: `docs/decisions/0002-arc-ownership-model.md`
   - Rationale: The existing parameter rule leaves projected writes and exposure through mutable views implicit.
-- Decision: Preserve the original borrowed ARC argument throughout a call that can replace its last owner.
+- Decision: Require the caller to protect borrowed ARC arguments through later operands, invocation and callee cleanup.
   - Scope: Shared
   - Disposition: Amend ADR
   - ADR: `docs/decisions/0002-arc-ownership-model.md`
-  - Rationale: An unchanged parameter can lose its owner through an alias. The guarantee applies independently of where
-    the compiler places ownership operations.
+  - Rationale: An alias can replace the last owner before callee entry or during the call.
 - Decision: Keep ARC pattern bindings valid independently of subsequent assignments to the matched value.
   - Scope: Shared
   - Disposition: Amend ADR
@@ -179,7 +202,7 @@ output or native signals as the desired outcome.
 - **L1 views.** Checking only a store through a slice loses the source array's mutability. Both slice lowering and
   lifetime analysis currently use side effects as a reason to treat the backing array as a temporary.
 
-Preserve existing checked access, single evaluation and cleanup behavior. Exclude new syntax, runtime ABI changes and
+Implement the selected evaluation and cleanup contract with the companion. Exclude new syntax, runtime ABI changes and
 L2.
 
 ## Implementation
@@ -199,14 +222,15 @@ re-resolving names in a different scope.
   restrictions, bounds checks and write mode. Distinguish mutable function-valued variables from function declarations.
   Only unqualified references consult local bindings. Check the resolved module symbol for `const` through parentheses,
   fields and fixed-array indexes, including mixed projections.
-- For a whole local assignment, allow the target to be named while dropped. Check the RHS in the original liveness state
-  and revive only that binding on success. A projected store must read a live base. Keep recovery, loop replay and
-  branch joins consistent. A qualified reference never revives or promotes a same-named local.
+- For a whole local assignment, allow the target to be named while dropped. Carry the state after successful target
+  selection into the RHS. The dropped binding stays dead until the store completes. A projected store must read a live
+  base. Keep recovery, loop replay and branch joins consistent. A qualified reference never revives or promotes a
+  same-named local.
 
-When `?` can exit an assignment, send the state at that exit to active `with` cleanups. Only the successful store
-revives the binding. Check each cleanup against every reachable incoming state, in execution order. If a cleanup
-overrides the exit, carry its resulting state to the new destination. Preserve the existing registration rules for
-partially completed headers.
+When `?` can exit target selection or the RHS, send the state at that exit to active `with` cleanups. Skip any unreached
+operand and the outer store. Only the successful store revives the binding. Check each cleanup against every reachable
+incoming state, in execution order. If a cleanup overrides the exit, carry its resulting state to the new destination.
+Preserve the existing registration rules for partially completed headers.
 
 ### 2. Classify L1 array backing at view creation
 
@@ -220,23 +244,24 @@ mutable copy such as `let copy = values;` followed by `let view: int[] = copy;`.
 
 An effectful projection such as `boxes[next()].items` still names the selected array. Give it the same lifetime and
 mutability as `boxes[i].items` for the same index. Keep genuine array rvalues subject to temporary lifetime and ARC
-cleanup rules. Preserve `TYP-0818` for unprovable escapes and the restrictions on unowned nullable extractions. The
-companion implements single evaluation and verifies which array actually receives the write.
+cleanup rules. Preserve `TYP-0818` for unprovable escapes and the restrictions on unowned nullable extractions. Supply
+the origin to the companion, which implements single evaluation and verifies which array receives the write. Any
+optimization that skips a backing check must prove the origin stays valid across intervening effects.
 
 ### 3. Protect borrowed arguments and balance binding ownership
 
-Compare caller protection, callee ownership and a combination of the two. For each, explain how the original value
-survives later argument evaluation, the call and callee cleanup. Include the last argument, mutations through other
-arguments, globals and helpers, and calls whose implementation is unavailable. Account for any protection acquired
-before a later argument propagates and skips the call. Compare retain costs with a provably independent argument.
+Protect the original value on the caller side through later argument evaluation, the call and callee cleanup. Include
+the last argument, mutations through other arguments, globals and helpers, and calls whose implementation is
+unavailable. Account for any protection acquired before a later argument propagates and skips the call. Compare retain
+costs with a provably independent argument.
 
 Distinguish protection of the original argument from ownership of a writable parameter copy. Account for every acquired
 owner once, including any ownership transferred with the result.
 
-Use the resolved writes to identify ARC parameters that need a defensive retain and owned cleanup on function entry.
-Include nested by-value fields and L1 fixed-array elements. A pointer or slice parameter refers to separate storage.
-Trace a mutable view of a by-value parameter's own array back to that parameter, including a view passed to an indirect
-or interface-only callee. Treat exposure as a possible write unless the compiler can prove otherwise.
+Use resolved writes to identify ARC parameters that need a defensive retain and owned cleanup on function entry. Include
+nested by-value fields and L1 fixed-array elements. A pointer or slice parameter refers to separate storage. Trace a
+mutable view of a by-value parameter's own array back to that parameter, including a view passed to an indirect or
+interface-only callee. Treat exposure as a possible write unless the compiler can prove otherwise.
 
 Give each bound ARC payload an independent retained copy at arm entry and register it for arm cleanup. Keep the existing
 cleanup of owned scrutinee temporaries separate. This covers reassignment of either the binding or the original enum,
@@ -270,7 +295,7 @@ values. Check generated C for ownership and destination selection, then verify b
   callee, then read or return the original argument. Repeat with the arguments reversed and a helper performing the
   write. Require the original string to survive, the caller's slot to contain the replacement and balanced releases.
   Include replacement through a global, a read during callee cleanup and a later argument that propagates before the
-  callee runs. Verify lifetime and ownership balance without prescribing which side retains the argument.
+  callee runs. Verify caller protection and balanced cleanup on both paths.
 - **Pattern bindings.** Replace a string binder and a nested payload field. Separately replace the source enum, then
   read or return the original binder. Cover local, temporary and optional-unwrapped scrutinees, plus a pointer alias.
 - **Parameter and pattern cleanup.** Exercise a skipped branch, repeated loop, `for` update, `with` cleanup, `break`,
@@ -327,6 +352,7 @@ the relevant indexes and backlinks, and record remaining platform gaps.
 [baseline]: attachments/2026-12-28-assignment-baselines/README.md
 [catalog]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
 [companion]: 2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
+[experiment]: attachments/2026-12-28-assignment-experiments/README.md
 [params]: closed/2026-04-21-shared-arc-borrowed-param-reassignment-noref.md
 [safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
 [slots]: closed/2026-04-30-shared-arc-owned-local-reassignment-semantics-noref.md

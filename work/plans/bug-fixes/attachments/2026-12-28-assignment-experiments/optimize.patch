@@ -1,0 +1,310 @@
+--- a/l0/compiler/stage1_py/l0_backend_lowering.py
++++ b/l0/compiler/stage1_py/l0_backend_lowering.py
+@@ -562,6 +562,26 @@
+
+         return self.state._next_stmt_unreachable
+
++    def _preserves_backing(self, e):
++        """Recognize operations with no callback, allocation or release."""
++        if isinstance(e, (VarRef, IntLiteral, ByteLiteral, BoolLiteral, NullLiteral, StringLiteral)):
++            return True
++        if isinstance(e, FieldAccessExpr):
++            return self._preserves_backing(e.obj)
++        if isinstance(e, UnaryOp):
++            return self._preserves_backing(e.operand)
++        if isinstance(e, ParenExpr):
++            return self._preserves_backing(e.inner)
++        if isinstance(e, BinaryOp):
++            for x in (e.left, e.right):
++                ty = self.state.analysis.expr_types.get(id(x))
++                if not isinstance(ty, BuiltinType) or ty.name not in ("int", "byte", "bool"):
++                    return False
++                if not self._preserves_backing(x):
++                    return False
++            return True
++        return False
++
+     def _emit_reassignment(self, stmt: AssignStmt) -> None:
+         """Emit an assignment statement.
+
+@@ -584,7 +604,8 @@
+         out = self.state.emitter.statements
+         fresh = self.state.emitter.names.fresh_tmp
+         ty = self.state.emitter.types.emit_type(dst_ty)
+-        guarded = not isinstance(stmt.target, VarRef)
++        complex_target = not isinstance(stmt.target, VarRef)
++        guarded = complex_target and not self._preserves_backing(stmt.value)
+         guard = fresh("pending") if guarded else "_RT_ACCESS_WRITE"
+         if guarded:
+             out.emit_temp_decl("_tf_guard", guard, "{0}")
+@@ -592,6 +613,11 @@
+         if guarded:
+             self.state.emitter.values.state.restore_active_line_directive()
+             out.emit_expr_stmt(f"_tf_bind(&{guard}, &({c_target}), sizeof({ty}), __FILE__, __LINE__)")
++        elif complex_target:
++            slot = fresh("selected")
++            self.state.emitter.values.state.restore_active_line_directive()
++            out.emit_temp_decl(ty + "*", slot, f"&({c_target})")
++            c_target = f"(*{slot})"
+         value = self._emit_owned_expr_with_expected_type(stmt.value, dst_ty)
+         arc = self.state.analysis.has_arc_data(dst_ty)
+         if guarded or arc:
+--- a/l0/compiler/stage2_l0/src/backend/lowering.l0
++++ b/l0/compiler/stage2_l0/src/backend/lowering.l0
+@@ -118,6 +118,32 @@
+ }
+
+ /**
++ * Recognize an expression with no callbacks or allocation lifetime effects.
++ */
++func tf_preserves(self: Backend*, id: ExprId) -> bool {
++    let e = expr_arena_get(be_current_expr_arena(self), id);
++    let kind = ord(e.kind);
++    if (kind == ord(EX_VAR_REF) || kind == ord(EX_INT) || kind == ord(EX_BYTE) ||
++        kind == ord(EX_BOOL) || kind == ord(EX_NULL) || kind == ord(EX_STRING)) { return true; }
++    if (kind == ord(EX_FIELD) || kind == ord(EX_UNARY) || kind == ord(EX_PAREN)) {
++        return tf_preserves(self,e.expr_a);
++    }
++    if (kind == ord(EX_BINARY)) {
++        with (let left = be_expr_type(self,e.expr_a) => type_free_opt(left)) {
++            with (let right = be_expr_type(self,e.expr_b) => type_free_opt(right)) {
++                if (left == null || right == null) { return false; }
++                let a = left as Type*;
++                let b = right as Type*;
++                return (type_is_builtin(a,"int") || type_is_builtin(a,"byte") || type_is_builtin(a,"bool")) &&
++                    (type_is_builtin(b,"int") || type_is_builtin(b,"byte") || type_is_builtin(b,"bool")) &&
++                    tf_preserves(self,e.expr_a) && tf_preserves(self,e.expr_b);
++            }
++        }
++    }
++    return false;
++}
++
++/**
+  * Emit one local or module lvalue.
+  *
+  * @param self Backend state to inspect.
+@@ -1692,7 +1718,8 @@
+                 if (dst_ty == null) {
+                     be_ice("[ICE-1240] missing inferred type for assignment");
+                 }
+-                let guarded = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let complex_target = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let guarded = complex_target && (!tf_preserves(self,stmt.expr_b));
+                 let guard = "_RT_ACCESS_WRITE";
+                 let ty = cem_emit_type(dst_ty as Type*);
+                 if (guarded) {
+@@ -1703,6 +1730,12 @@
+                 if (guarded) {
+                     cem_restore_active_line_directive(self.emitter);
+                     cem_emit_expr_stmt(self.emitter, "_tf_bind(&" + guard + ", &(" + c_target + "), sizeof(" + ty + "), __FILE__, __LINE__)");
++                }
++                if (complex_target && !guarded) {
++                    let chosen = cem_fresh_tmp(self.emitter, "selected");
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_temp_decl(self.emitter, ty + "*", chosen, "&(" + c_target + ")");
++                    c_target = "(*" + chosen + ")";
+                 }
+                 let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_b, dst_ty as Type*);
+                 let arc = analysis_has_arc_data(self.result, dst_ty as Type*);
+--- a/l1/compiler/src/backend/lower.l0
++++ b/l1/compiler/src/backend/lower.l0
+@@ -316,6 +316,32 @@
+ }
+
+ /**
++ * Recognize an expression with no callbacks or allocation lifetime effects.
++ */
++func tf_preserves(self: Backend*, id: ExprId) -> bool {
++    let e = expr_arena_get(be_current_expr_arena(self), id);
++    let kind = ord(e.kind);
++    if (kind == ord(EX_VAR_REF) || kind == ord(EX_INT) || kind == ord(EX_BYTE) ||
++        kind == ord(EX_BOOL) || kind == ord(EX_NULL) || kind == ord(EX_STRING)) { return true; }
++    if (kind == ord(EX_FIELD) || kind == ord(EX_UNARY) || kind == ord(EX_PAREN)) {
++        return tf_preserves(self,e.expr_a);
++    }
++    if (kind == ord(EX_BINARY)) {
++        with (let left = be_expr_type(self,e.expr_a) => type_free_opt(left)) {
++            with (let right = be_expr_type(self,e.expr_b) => type_free_opt(right)) {
++                if (left == null || right == null) { return false; }
++                let a = left as Type*;
++                let b = right as Type*;
++                return (type_is_builtin(a,"int") || type_is_builtin(a,"byte") || type_is_builtin(a,"bool")) &&
++                    (type_is_builtin(b,"int") || type_is_builtin(b,"byte") || type_is_builtin(b,"bool")) &&
++                    tf_preserves(self,e.expr_a) && tf_preserves(self,e.expr_b);
++            }
++        }
++    }
++    return false;
++}
++
++/**
+  * Emit one local or module lvalue.
+  *
+  * @param self Backend state to inspect.
+@@ -2447,7 +2473,8 @@
+                 if (dst_ty == null) {
+                     be_ice("[ICE-1240] missing inferred type for assignment");
+                 }
+-                let guarded = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let complex_target = ord(expr_arena_get(be_current_expr_arena(self), stmt.expr_a).kind) != ord(EX_VAR_REF);
++                let guarded = complex_target && (!tf_preserves(self,stmt.expr_b) || !tf_preserves(self,stmt.expr_a));
+                 let guard = "_RT_ACCESS_WRITE";
+                 let ty = cem_emit_type(dst_ty as Type*);
+                 if (guarded) {
+@@ -2458,6 +2485,12 @@
+                 if (guarded) {
+                     cem_restore_active_line_directive(self.emitter);
+                     cem_emit_expr_stmt(self.emitter, "_tf_bind(&" + guard + ", &(" + c_target + "), sizeof(" + ty + "), __FILE__, __LINE__)");
++                }
++                if (complex_target && !guarded) {
++                    let chosen = cem_fresh_tmp(self.emitter, "selected");
++                    cem_restore_active_line_directive(self.emitter);
++                    cem_emit_temp_decl(self.emitter, ty + "*", chosen, "&(" + c_target + ")");
++                    c_target = "(*" + chosen + ")";
+                 }
+                 let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_b, dst_ty as Type*);
+                 let arc = analysis_has_arc_data(self.result, dst_ty as Type*);
+--- a/l0/compiler/shared/runtime/l0_runtime.h
++++ b/l0/compiler/shared/runtime/l0_runtime.h
+@@ -641,7 +641,12 @@
+  *
+  * @return `ptr` when the access is valid; panics otherwise.
+  */
+-static inline void *_rt_check_ptr_site(_rt_ptr_site *site, void *ptr, l0_int required_size, l0_int required_align, int access_mode, const char *loc_file, int loc_line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++void *_rt_check_ptr_site(_rt_ptr_site *site, void *ptr, l0_int required_size, l0_int required_align, int access_mode, const char *loc_file, int loc_line) {
+ #ifdef L0_RT_UNCHECKED
+     (void)site; (void)required_size; (void)required_align; (void)access_mode; (void)loc_file; (void)loc_line;
+     return ptr;
+@@ -5337,25 +5342,40 @@
+ }
+
+ /** Validate a pointer to a writable value before evaluating the RHS. */
+-static inline void *_tf_ptr(_tf_guard *g, _rt_ptr_site *site, void *p, int size, int align, int mode, const char *file, int line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++void *_tf_ptr(_tf_guard *g, _rt_ptr_site *site, void *p, int size, int align, int mode, const char *file, int line) {
+     void *result = _tf_direct_check(site,p,size,align,mode,file,line);
+     _tf_save(g,site);
+     return result;
+ }
+
+ /** Validate a selected element and retain its backing identity. */
+-static inline void *_tf_index(_tf_guard *g, _rt_ptr_site *site, void *p, int ix, int size, int align, int mode, const char *file, int line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++void *_tf_index(_tf_guard *g, _rt_ptr_site *site, void *p, int ix, int size, int align, int mode, const char *file, int line) {
+     void *result = _tf_index_check(site,p,ix,size,align,mode,file,line);
+     _tf_save(g,site);
+     return result;
+ }
+
+ /** Record known backing before an effectful index, without assuming the final index. */
+-static inline _tf_guard _tf_watch(void *base, int active, const char *file, int line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++_tf_guard _tf_watch(void *base, int active, const char *file, int line) {
+     _tf_guard result = {0};
+ #if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
+     if (active && base) {
+-        _rt_ptr_site local = {0};
++        static _rt_ptr_site local = {0};
+         (void)_tf_index(&result,&local,base,0,1,1,_RT_ACCESS_READ|_RT_ACCESS_UNTRACKED_OK,file,line);
+     }
+ #endif
+@@ -5371,7 +5391,12 @@
+ }
+
+ /** Save a slot as an offset into its live registration or as caller-managed storage. */
+-static inline void _tf_bind(_tf_guard *g, void *slot, size_t width, const char *file, int line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++void _tf_bind(_tf_guard *g, void *slot, size_t width, const char *file, int line) {
+ #if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
+     if (g->owner) {
+         _tf_confirm(g,file,line);
+@@ -5386,7 +5411,12 @@
+ }
+
+ /** Rebuild the selected address just before reading the current occupant or storing. */
+-static inline void *_tf_use(const _tf_guard *g, int width, int align, const char *file, int line) {
++#ifndef L0_RT_UNCHECKED
++static __attribute__((noinline))
++#else
++static inline
++#endif
++void *_tf_use(const _tf_guard *g, int width, int align, const char *file, int line) {
+ #if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
+     if (g->owner) {
+         _tf_confirm(g,file,line);
+--- a/l1/compiler/shared/runtime/include/dea_rt.h
++++ b/l1/compiler/shared/runtime/include/dea_rt.h
+@@ -1749,7 +1749,12 @@
+     _tf_guard result = {0};
+ #if !defined(L0_RT_UNCHECKED) && !defined(DEA_RT_UNCHECKED) && !defined(TF_SELECT_ONLY)
+     if (active && base) {
+-        _rt_ptr_site local = {0};
++        static _rt_ptr_site local = {0};
++        static uintptr_t last_key;
++        if ((uintptr_t)base != last_key) {
++            local.owner = NULL;
++            last_key = (uintptr_t)base;
++        }
+         (void)_tf_index(&result,&local,base,0,1,1,_RT_ACCESS_READ|_RT_ACCESS_UNTRACKED_OK,file,line);
+     }
+ #endif
+--- a/l1/compiler/shared/runtime/src/dea_rt_alloc.c
++++ b/l1/compiler/shared/runtime/src/dea_rt_alloc.c
+@@ -1774,12 +1774,30 @@
+     size_t need_align = _rt_required_align(required_align);
+     int mode = _rt_index_access_mode(access_mode);
+
+-    _rt_alloc_record *owner = _rt_alloc_table_lookup(base_ptr);
++
++    /* A miss applies to this exact probe address in this tracker generation only.
++     * Registrations always advance the generation. Deletion alone cannot create a hit.
++     * An already recognized allocation stays protected by its own evaluation guard. */
++    static struct {
++        uintptr_t key;
++        uint64_t generation;
++    } misses[16];
++    const uintptr_t key = (uintptr_t)base_ptr;
++    const unsigned bucket = (unsigned)((key >> 2) & 15u);
++    const int cacheable = (access_mode & _RT_ACCESS_UNTRACKED_OK) != 0;
++    _rt_alloc_record *owner = NULL;
++    if (!cacheable || misses[bucket].generation != _rt_alloc_next_generation || misses[bucket].key != key) {
++        owner = _rt_alloc_table_lookup(base_ptr);
+ #ifndef DEA_RT_CHECK_BASIC
+-    if (owner == NULL) {
+-        owner = _rt_alloc_tree_find_containing(base_ptr, 1);
+-    }
+-#endif
++        if (owner == NULL) {
++            owner = _rt_alloc_tree_find_containing(base_ptr, 1);
++        }
++#endif
++        if (cacheable && owner == NULL) {
++            misses[bucket].key = key;
++            misses[bucket].generation = _rt_alloc_next_generation;
++        }
++    }
+     if (owner == NULL) {
+ #ifdef DEA_RT_CHECK_BASIC
+         {
