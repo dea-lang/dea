@@ -15,23 +15,56 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LEVEL = HERE.parents[4] / "l0"
-SOURCE = LEVEL / "compiler/stage2_l0/src"
-STDLIB = LEVEL / "compiler/shared/l0/stdlib"
-ENV = dict(os.environ, L0_HOME=str(LEVEL / "compiler"), L0_CFLAGS="", PYTHONDONTWRITEBYTECODE="1")
+ROOT = HERE.parents[4]
 
 
-def prepare(directory: Path, variant: str) -> tuple[Path, Path]:
+def extract_baseline(directory: Path) -> Path:
+    """Export the L0 inputs immediately preceding the prototype attachment.
+
+    Args:
+        directory: Scratch directory shared by both variants.
+
+    Returns:
+        The extracted L0 root, including the original workloads.
+
+    Raises:
+        RuntimeError: The experiment's introduction is missing from local history.
+        subprocess.CalledProcessError: Git history lookup or export failed.
+    """
+    # The attachment left the compiler inputs unchanged. Use its parent so a
+    # squash with the production implementation cannot change the stock build.
+    parents = subprocess.check_output(
+        ["git", "log", "-1", "--diff-filter=A", "--format=%P", "--",
+         (HERE / "initial.patch").relative_to(ROOT)],
+        cwd=ROOT, text=True,
+    ).split()
+    if not parents:
+        raise RuntimeError("Replay needs Git history through the introduction of initial.patch and its parent")
+    archive = directory / "baseline.tar"
+    subprocess.run(
+        ["git", "archive", "--output", archive, parents[0], "l0/compiler/stage1_py",
+         "l0/compiler/shared", "l0/compiler/stage2_l0/src", "l0/compiler/stage2_l0/support", "l0/examples"],
+        cwd=ROOT, check=True,
+    )
+    with tarfile.open(archive) as snapshot:
+        snapshot.extractall(directory / "baseline", filter="data")
+    return directory / "baseline/l0"
+
+
+def prepare(directory: Path, variant: str, level: Path, env: dict[str, str]) -> tuple[Path, Path]:
     """Generate the unchanged Stage 2 program with a private Stage 1 and header.
 
     Args:
         directory: Empty scratch directory for this variant.
         variant: Stock, initial or optimized lowering.
+        level: Shared L0 baseline extracted from the experiment tree.
+        env: Compiler environment for that baseline.
 
     Returns:
         The generated C file and the matching runtime include directory.
@@ -45,7 +78,7 @@ def prepare(directory: Path, variant: str) -> tuple[Path, Path]:
     runtime = home / "shared/runtime"
     for dest in (stage1, runtime):
         shutil.copytree(
-            LEVEL / "compiler" / dest.relative_to(home),
+            level / "compiler" / dest.relative_to(home),
             dest,
             ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache"),
         )
@@ -74,9 +107,10 @@ def prepare(directory: Path, variant: str) -> tuple[Path, Path]:
     header.write_text(text)
     output = directory / "compiler.c"
     subprocess.run(
-        [sys.executable, stage1 / "l0c.py", "-Rp", SOURCE, "-Rs", STDLIB, "--gen", "l0c", "-o", output],
-        cwd=LEVEL,
-        env=ENV,
+        [sys.executable, stage1 / "l0c.py", "-Rp", level / "compiler/stage2_l0/src",
+         "-Rs", level / "compiler/shared/l0/stdlib", "--gen", "l0c", "-o", output],
+        cwd=level,
+        env=env,
         check=True,
     )
     count = output.read_bytes().count(b"_tf_bind(")
@@ -110,12 +144,13 @@ def main() -> None:
     pairs = default_pairs[args.variant, args.workload] if args.pairs is None else args.pairs
     if pairs < 1:
         parser.error("--pairs must be positive")
-    env = dict(ENV, L0_CC=args.cc)
-    subprocess.run([args.cc, "--version"], cwd=LEVEL, stdout=sys.stderr, check=True)
+    subprocess.run([args.cc, "--version"], stdout=sys.stderr, check=True)
     with tempfile.TemporaryDirectory(prefix="assignment-replay-") as tmp:
         folder = Path(tmp)
+        level = extract_baseline(folder)
+        env = dict(os.environ, L0_HOME=str(level / "compiler"), L0_CFLAGS="", L0_CC=args.cc, PYTHONDONTWRITEBYTECODE="1")
         order = ["stock", args.variant]
-        inputs = {v: prepare(folder / v, v) for v in order}
+        inputs = {v: prepare(folder / v, v, level, env) for v in order}
         if args.generate_only:
             return
 
@@ -128,9 +163,9 @@ def main() -> None:
                     subprocess.run,
                     [
                         args.cc, "--no-default-config", "-std=c99", "-O2", "-I", inc, *flags, c_file,
-                        LEVEL / "compiler/stage2_l0/support/compiler_filesystem.c", "-o", folder / v / "stage2",
+                        level / "compiler/stage2_l0/support/compiler_filesystem.c", "-o", folder / v / "stage2",
                     ],
-                    cwd=LEVEL,
+                    cwd=level,
                     env=env,
                     check=True,
                 )
@@ -143,7 +178,9 @@ def main() -> None:
                 subprocess.run(["/usr/bin/size", "-m", folder / v / "stage2"], stdout=sys.stderr, check=True)
 
         output = folder / "result.c"
-        project, module = (SOURCE, "l0c") if args.workload == "self" else (LEVEL / "examples", "hamurabi")
+        source = level / "compiler/stage2_l0/src"
+        stdlib = level / "compiler/shared/l0/stdlib"
+        project, module = (source, "l0c") if args.workload == "self" else (level / "examples", "hamurabi")
         warmups = 2 if args.variant == "optimized" and args.workload == "hamurabi" else 1
         rng = random.Random(args.seed)
         writer = csv.writer(sys.stdout)
@@ -157,9 +194,9 @@ def main() -> None:
             elapsed = {}
             for v in sequence:
                 output.unlink(missing_ok=True)
-                command = [folder / v / "stage2", "-Rp", project, "-Rs", STDLIB, "--gen", module, "-o", output]
+                command = [folder / v / "stage2", "-Rp", project, "-Rs", stdlib, "--gen", module, "-o", output]
                 start = time.monotonic_ns()
-                subprocess.run(command, cwd=LEVEL, env=env, check=True, capture_output=True)
+                subprocess.run(command, cwd=level, env=env, check=True, capture_output=True)
                 elapsed[v] = (time.monotonic_ns() - start) / 1e6
                 payload = output.read_bytes()
                 if reference is None:

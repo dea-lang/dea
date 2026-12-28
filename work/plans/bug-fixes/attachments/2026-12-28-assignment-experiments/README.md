@@ -134,27 +134,31 @@ not implement that escape analysis.
 
 ## Reproduction
 
-The following command replays the matched Stage 2 benchmark using the repository Python environment, Git and MacPorts
-Clang 20. Run from the repository root with an idle host. Use a fresh file for each sample block.
+The matched benchmark uses the repository Python environment, Git and MacPorts Clang 20. The checkout must include
+history back through the addition of `initial.patch` and its parent. The replay exports the L0 compiler, runtime,
+standard library, native support and examples from that parent into temporary storage. Those inputs were unchanged when
+the prototypes were recorded. Both builds use that snapshot, keeping production changes out of the stock measurement.
+Run from the repository root with an idle host. Use a fresh file for each sample block.
 
 ```sh
 cd l0
 replay=../work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/replay.py
 py="$(cd .. && pwd)/.venv/bin/python"
 out="$(mktemp -d)"
+"$py" "$replay" --cc /opt/local/bin/clang-mp-20 --variant initial --generate-only
 "$py" "$replay" --cc /opt/local/bin/clang-mp-20 --mode basic --seed 3107 > "$out/basic.csv"
 ```
 
-[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/replay.py](replay.py) works in temporary copies,
-checks guard counts and compares emitted bytes. Use `--workload self`, `--mode full` or `--variant initial` to select
-other rows, and `--generate-only` to verify source compatibility. Optimized seeds were 3107, 7613 and 12592. The
-original driver shared a random stream across workloads. Replay starts a stream per invocation. Optimized Hamurabi
-warmed twice and all other blocks once. The harness writes fresh pairs to stdout and diagnostics to stderr. It covers
-the whole-program comparison only.
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/replay.py](replay.py) checks for 0 stock, 423
+initial or 85 optimized guards. Timed runs also compare the emitted bytes. Use `--workload self`, `--mode full` or
+`--variant initial` to select other rows, and `--generate-only` to verify source compatibility. Optimized seeds were
+3107, 7613 and 12592. The original driver shared a random stream across workloads. Replay starts a stream per
+invocation. Optimized Hamurabi warmed twice and all other blocks once. The harness writes fresh pairs to stdout and
+diagnostics to stderr. It covers the whole-program comparison only.
 
-For the other probes, use a clean scratch copy of the tree that first included this attachment. Apply
-[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/initial.patch](initial.patch) with
-`git apply --no-index` from its root. For the optimized variant apply
+For the other probes, use a clean scratch copy of the same parent tree. From its root, apply
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/initial.patch](initial.patch) from the current
+checkout with `git apply --no-index`. For the optimized variant apply
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/optimize.patch](optimize.patch) next. These are
 experimental source snapshots. Rebuild the relevant stages and matching runtime objects in isolation.
 
