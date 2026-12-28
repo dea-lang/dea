@@ -162,18 +162,25 @@ if (opts.output != null) {
 These forms must work without manual retain/release and without restoring clone-like helper functions. If generated code
 or runtime behavior differs from this contract, treat it as a compiler bug.
 
-### Borrowed ARC parameters and reassignment
+### Call arguments, by-value parameters and pattern bindings
 
-ARC-typed parameters (`string`, ARC-managed containers) are borrowed at function entry: the caller owns the value and
-the callee must not release it. Reassigning such a parameter inside the body is permitted. When the compiler detects any
-syntactic assignment to an ARC parameter in the function body, it inserts one defensive retain at the function prologue
-and marks the parameter as owned for scope-exit cleanup. Subsequent reassignments then follow normal owned-lvalue
-semantics (release the current value, take ownership of the new one), and scope exit performs a single release that
-balances the entry retain. For functions that never reassign their ARC parameters, no extra retain/release is emitted
-and the parameter stays plain borrowed.
+The caller keeps each borrowed ARC value alive from its evaluation through later arguments, the call and the callee's
+cleanup. In `replace(p, *p)`, overwriting `*p` inside `replace` cannot invalidate the original string passed as the
+second argument. This applies even to the last argument and to functions whose bodies are unavailable. If a later
+argument propagates absence, the caller cleans up the values already acquired.
 
-**Cost:** one retain + one release per call, but only for functions whose body syntactically reassigns an ARC parameter.
-The common borrowed pattern pays nothing extra.
+An existing owner suffices when it covers the entire borrow. A local string can normally be passed directly. A read
+through a pointer or from a module variable may need a retained copy. A retained ARC payload does not extend the
+lifetime of a manually managed allocation containing it.
+
+A read-only parameter borrows its value. A by-value parameter that can be replaced, in whole or through an embedded
+field, acquires its own ARC references on entry. Updating `box.inner.text` therefore leaves the caller's copy intact. A
+write through a pointer changes its pointee and gives the parameter no ownership of that pointee. A same-named local has
+independent storage.
+
+A `match` payload binding owns its ARC data from arm entry. Replacing either the binding or the source enum does not
+invalidate the other. Each exit releases the arm's owners except for ownership transferred to the result. If a `with`
+cleanup replaces a pending return, it also discards the saved result.
 
 ## 5. Optional Unwrap: `string?` to `string` via `opt as string`
 

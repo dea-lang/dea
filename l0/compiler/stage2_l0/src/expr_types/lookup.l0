@@ -422,7 +422,14 @@ func etc_check_writable(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool {
         let root = expr_arena_get(arena, root_id);
         if (ord(root.kind) != ord(EX_VAR_REF)) return true;
         let resolution = analysis_get_var_ref_resolution(self.result, self.current_module, root_id);
-        if (resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) return true;
+        if (resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) {
+            let local = etc_lookup_visible_local_symbol(self, root.text_value);
+            if (local != null) {
+                let binding = local as LocalSymbol*;
+                binding.written = true;
+            }
+            return true;
+        }
         let symbol = etc_lookup_symbol(self, root.text_value, root.module_path, root.name_qualifier);
         if (symbol != null && ord((symbol as Symbol*).kind) == ord(SYM_LET)) return true;
     }

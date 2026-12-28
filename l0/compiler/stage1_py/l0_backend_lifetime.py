@@ -233,7 +233,7 @@ class ValueLifetime:
         Raises:
             InternalCompilerError: If variable is undefined or not a pointer.
         """
-        c_name = self.state.emitter.names.mangle_identifier(stmt.name)
+        c_name = self.state._local_name(stmt.name)
 
         # Look up the type from the scope chain first (for local variables)
         var_type = self.state._lookup_local_var_type(stmt.name)

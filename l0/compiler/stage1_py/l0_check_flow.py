@@ -108,6 +108,7 @@ class StatementFlow:
         """
         self.state._current_module = func_env.module_name
         self.state._current_func_type = func_type
+        self.state._current_func_env = func_env
 
         # Root scope: one frame containing parameters
         self.state._local_scopes = [self.state._make_param_scope(func_env, func_type)]
@@ -131,6 +132,7 @@ class StatementFlow:
         self.state._local_scopes = []
         self.state._current_module = None
         self.state._current_func_type = None
+        self.state._current_func_env = None
 
     def _check_dead_liveness_block(self, block: Block, *, check_return_paths: bool) -> StmtFlow:
         """Type-check an unreachable branch without exporting liveness or loop exits."""
@@ -400,7 +402,15 @@ class StatementFlow:
             if local is not None and prior_alive is False:
                 self.state._set_alive(local, False)
 
-            if target_ty is not None and self._storage_root(stmt.target) is None:
+            root = self._storage_root(stmt.target) if target_ty is not None else None
+            if (isinstance(root, VarRef)
+                    and self.state.analysis.var_ref_resolution.get(id(root)) is VarRefResolution.LOCAL
+                    and self.lookup._lookup_local_scope_index(root.name) == 0):
+                # The root frame includes both parameters and function-body lets.
+                env = self.state._current_func_env
+                if env is not None and (symbol := env.root_scope.lookup(root.name)) is not None:
+                    symbol.written = True
+            if target_ty is not None and root is None:
                 self.state._error(stmt.target, "[TYP-0317] assignment target is not a writable location")
                 target_ty = None
 

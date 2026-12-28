@@ -15,7 +15,8 @@ import types;
  * Represents one declared variable tracked by the backend.
  */
 struct ScopeVar {
-    name: string;
+    key: string; // Mangled source name for lexical lookup.
+    name: string; // Distinct C slot used for references and cleanup.
     var_type: Type*;
 }
 
@@ -82,26 +83,41 @@ func sc_free(self: ScopeContext*) {
 }
 
 /**
- * Add a declared variable to a scope.
+ * Register a local slot after evaluating its initializer.
  *
  * @param self Scope to update.
- * @param name Mangled C variable name.
- * @param var_type Resolved L0 type.
+ * @param key Mangled source name.
+ * @param name Distinct emitted C identifier.
+ * @param var_type Resolved type.
+ * @param owned Whether the slot needs cleanup.
  */
-func sc_add_declared(self: ScopeContext*, name: string, var_type: Type*) {
-    ptr_vec_push(self.declared_vars, new ScopeVar(name, type_clone(var_type)) as void*);
+func sc_add_binding(self: ScopeContext*, key: string, name: string, var_type: Type*, owned: bool) {
+    if (owned) {
+        ptr_vec_push(self.owned_vars, new ScopeVar(key, name, type_clone(var_type)) as void*);
+    }
+    ptr_vec_push(self.declared_vars, new ScopeVar(key, name, type_clone(var_type)) as void*);
 }
 
 /**
- * Add an owned variable to a scope and record it as declared.
+ * Register a declaration without automatic cleanup.
  *
  * @param self Scope to update.
- * @param name Mangled C variable name.
- * @param var_type Resolved L0 type.
+ * @param name Mangled C identifier.
+ * @param var_type Resolved type.
+ */
+func sc_add_declared(self: ScopeContext*, name: string, var_type: Type*) {
+    sc_add_binding(self, name, name, var_type, false);
+}
+
+/**
+ * Register an owned variable for automatic cleanup.
+ *
+ * @param self Scope to update.
+ * @param name Mangled C identifier.
+ * @param var_type Resolved type.
  */
 func sc_add_owned(self: ScopeContext*, name: string, var_type: Type*) {
-    ptr_vec_push(self.owned_vars, new ScopeVar(name, type_clone(var_type)) as void*);
-    ptr_vec_push(self.declared_vars, new ScopeVar(name, type_clone(var_type)) as void*);
+    sc_add_binding(self, name, name, var_type, true);
 }
 
 /**
@@ -125,25 +141,38 @@ func sc_remove_owned(self: ScopeContext*, name: string) {
 }
 
 /**
- * Return the closest declared variable type from a scope chain.
+ * Return the closest declared variable from a scope chain.
  *
  * @param self Starting scope, or `null`.
  * @param name Mangled C variable name to find.
- * @return Borrowed type pointer, or `null` if absent.
+ * @return Borrowed binding, or `null` if absent.
  */
-func sc_lookup_declared_type(self: ScopeContext*?, name: string) -> Type*? {
+func sc_lookup_binding(self: ScopeContext*?, name: string) -> ScopeVar*? {
     let cur = self;
     while (cur != null) {
         let scope = cur as ScopeContext*;
         for (let i = vec_size(scope.declared_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(scope.declared_vars, i) as ScopeVar*;
-            if (item.name == name) {
-                return item.var_type;
+            if (item.key == name) {
+                return item;
             }
         }
         cur = scope.parent;
     }
     return null;
+}
+
+/**
+ * Return the declared type of the nearest binding.
+ *
+ * @param self Starting scope.
+ * @param name Mangled source identifier.
+ * @return Borrowed type, or `null` if absent.
+ */
+func sc_lookup_declared_type(self: ScopeContext*?, name: string) -> Type*? {
+    let binding = sc_lookup_binding(self, name);
+    if (binding == null) return null;
+    return (binding as ScopeVar*).var_type;
 }
 
 /**

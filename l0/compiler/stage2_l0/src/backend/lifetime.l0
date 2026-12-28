@@ -242,7 +242,7 @@ func be_emit_cleanup_at_scope_exit(self: Backend*, scope: ScopeContext*) {
  * @param stmt Parsed drop statement.
  */
 func be_emit_drop_stmt(self: Backend*, stmt: StmtNode*) {
-    let c_name = cem_mangle_identifier(stmt.name);
+    let c_name = be_local_name(self, stmt.name);
     let var_type = be_lookup_local_var_type(self, stmt.name);
     if (var_type == null) {
         let sym = be_lookup_symbol(self, stmt.name, null, null);

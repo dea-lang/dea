@@ -38,14 +38,10 @@ func be_emit_with_cleanup_header_let_predecl(self: Backend*, stmt: StmtNode*) ->
         return null;
     }
 
-    let c_var_name = cem_mangle_identifier(stmt.name);
+    let c_var_name = be_bind_local(self, stmt.name, var_ty);
     let c_type = cem_emit_type(var_ty);
     let c_zero = cem_emit_null_literal(var_ty, true);
     cem_emit_let_decl(self.emitter, c_type, c_var_name, c_zero);
-
-    if (self.current_scope != null) {
-        sc_add_owned(self.current_scope as ScopeContext*, c_var_name, var_ty);
-    }
 
     return var_ty;
 }
@@ -365,7 +361,7 @@ func be_emit_cleanup_at_scope_exit(self: Backend*, scope: ScopeContext*) {
  * @param stmt Parsed drop statement.
  */
 func be_emit_drop_stmt(self: Backend*, stmt: StmtNode*) {
-    let c_name = cem_mangle_identifier(stmt.name);
+    let c_name = be_local_name(self, stmt.name);
     let var_type = be_lookup_local_var_type(self, stmt.name);
     if (var_type == null) {
         let sym = be_lookup_symbol(self, stmt.name, null, null);

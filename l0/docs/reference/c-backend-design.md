@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-12-16
+Version: 2026-12-28
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -230,8 +230,15 @@ Key points:
   wrap establishes a new owner. Field projections register fresh ARC-bearing aggregate bases, and `for` updates clean
   their temporaries inside the update's emitted C block.
 - Copying from place expressions at ownership-creating sites performs retain-on-copy.
-- `return expr;` is an ownership-creating site. Returning a place expression retains before scope cleanup runs.
-- Direct `return local_var;` for owned locals is lowered as a move: cleanup skips that binding instead of retaining.
+- `return expr;` transfers ownership to the caller. A borrowed result needs a retain before scope cleanup runs.
+- The caller registers a retained snapshot for a borrowed ARC argument whose owner can be replaced. Fresh temporaries
+  already have cleanup. Stable local values can reuse their owner.
+- The checker records writes on the resolved binding. A writable by-value parameter acquires independent ownership at
+  entry. ARC pattern bindings acquire ownership at arm entry.
+- Shadowing bindings and nested owned `match` and `case` operands have distinct C names so an early exit cleans each
+  slot once.
+- A direct return can move an owned local when cleanup cannot overwrite it. Otherwise the backend saves an owned result
+  before running cleanup. An overriding exit releases the abandoned result and skips scopes already unwound.
 - Scope exit cleanup runs in reverse declaration order.
 - Early exits (`return`, `break`, `continue`, `try` early return) run pending `with` cleanup first, then owned var
   cleanup.

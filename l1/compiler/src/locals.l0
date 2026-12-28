@@ -30,6 +30,8 @@ struct LocalSymbol {
     decl_ptr: void*;
     decl_id: int;
     binding_slot: int;
+    written: bool; // Whole or embedded by-value write.
+    exposed: bool; // A mutable view can reach this binding.
 }
 
 /**
@@ -118,7 +120,7 @@ func lc_scope_define(self: Scope*, name: string, kind: LocalKind, decl_ptr: void
     if (spm_has(self.symbols, name)) {
         return;
     }
-    spm_put(self.symbols, name, new LocalSymbol(name, kind, decl_ptr, decl_id, binding_slot) as void*);
+    spm_put(self.symbols, name, new LocalSymbol(name, kind, decl_ptr, decl_id, binding_slot, false, false) as void*);
 }
 
 /**

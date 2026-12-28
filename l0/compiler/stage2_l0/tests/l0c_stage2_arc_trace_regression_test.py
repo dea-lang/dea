@@ -567,7 +567,7 @@ def test_case_scrutinee_unwrap_retains(artifact_dir: Path) -> None:
 
 
 def test_match_scrutinee_enum_unwrap_retains(artifact_dir: Path) -> None:
-    """`match (value? as Value)` must retain the string-bearing scrutinee copy."""
+    """Track the two payload owners separately from the unwrapped scrutinee."""
 
     _stdout, _stderr, _report, arc = run_case(
         "match_scrutinee_enum_unwrap_retains",
@@ -612,6 +612,10 @@ def test_match_scrutinee_enum_unwrap_retains(artifact_dir: Path) -> None:
         [
             ("retain", "retain", "1", "2"),
             ("retain", "retain", "2", "3"),
+            ("release", "keep", "3", "2"),
+            ("retain", "retain", "2", "3"),
+            ("retain", "retain", "3", "4"),
+            ("release", "keep", "4", "3"),
             ("release", "keep", "3", "2"),
             ("release", "keep", "2", "1"),
             ("release", "free", "1", "0"),
@@ -2007,6 +2011,16 @@ def test_branch_liveness_revival_paths(artifact_dir: Path) -> None:
     )
 
 
+def test_assignment_ownership(artifact_dir: Path) -> None:
+    """Trace borrowed arguments, writable parameters and independent pattern owners.
+
+    Args:
+        artifact_dir: Test output directory for the program and trace report.
+    """
+    fixture = L0_ROOT / "tests/fixtures/assignment_ownership/main.l0"
+    run_case("assignment_ownership", read_text(fixture), artifact_dir)
+
+
 def test_evaluation_order_cleanup(artifact_dir: Path) -> None:
     """Trace failed propagation after partial acquisition in the original program."""
     fixture = L0_ROOT / "tests/fixtures/evaluation_order/main.l0"
@@ -2044,6 +2058,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_assignment_ownership,
         test_evaluation_order_cleanup,
         test_comparison_temporary_cleanup,
         test_nullable_ownership,

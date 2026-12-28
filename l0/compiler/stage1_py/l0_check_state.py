@@ -62,6 +62,7 @@ class CheckerState:
 
         # Per-function state (set in _check_function)
         self._current_func_type: FuncType | None = None
+        self._current_func_env: FunctionEnv | None = None
         # An initializer with an unavailable dependency still binds its name for recovery.
         self._local_scopes: list[dict[str, Type | None]] = []
         self._unavailable_uses = 0

@@ -563,6 +563,50 @@ def check_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root
     require_status(source, 0, "callbacks through provider source")
 
 
+def check_borrowed_array_arguments(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
+    """Check ARC ownership with only the mutator's interface available.
+
+    Args:
+        compiler: L1 compiler launcher.
+        cc: Host C compiler.
+        env: Isolated test environment.
+        root: Per-run temporary directory.
+
+    Raises:
+        MultiCuFailure: If the provider fails to compile or the consumer loses an owner.
+    """
+    provider = root / "borrow-provider"
+    consumer = root / "borrow-consumer"
+    artifacts = root / "borrow-artifacts"
+    provider.mkdir()
+    consumer.mkdir()
+    (provider / "edit.l1").write_text(textwrap.dedent("""
+        module edit;
+        export *;
+        func replace(items: string[], original: string) -> string {
+            items[0] = "ne" + "w";
+            return original;
+        }
+    """), encoding="utf-8")
+    compile_module(compiler, cc, env, provider, artifacts, "edit")
+    (consumer / "main.l1").write_text(textwrap.dedent("""
+        module main;
+        import edit;
+        func test(copy: string[2]) -> bool {
+            if (edit::replace(copy, copy[0]) != "old" || copy[0] != "new") return false;
+            let f = edit::replace;
+            return f(slice(copy), copy[0]) == "new" && copy[0] == "new";
+        }
+        func main() -> int {
+            let source: string[2] = ["ol" + "d", "two"];
+            if (!test(source) || source[0] != "old") return 1;
+            return 0;
+        }
+    """), encoding="utf-8")
+    result = run(compiler_command(compiler, cc, "--run", consumer, "main", "-I", artifacts), cwd=root, env=env)
+    require_status(result, 0, "interface-only slice mutation and borrowed array element")
+
+
 def check_conversion_interfaces(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
     """Compare local, static, source-imported and interface-only numeric conversions.
 
@@ -896,6 +940,7 @@ def main() -> int:
 
         check_startup_callbacks(compiler, cc, env, root)
         check_callback_interfaces(compiler, cc, env, root)
+        check_borrowed_array_arguments(compiler, cc, env, root)
         check_conversion_interfaces(compiler, cc, env, root)
         check_field_names(compiler, cc, env, root)
         check_explicit_entry(compiler, cc, env, root)

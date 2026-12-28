@@ -25,7 +25,7 @@ class Lowering:
     lifetime: ValueLifetime
     state: BackendState
 
-    def _emit_cleanup_for_return(self, returned_var: str | None = None) -> None:
+    def _emit_cleanup_for_return(self, returned_var: str | None = None, pending: str | None = None) -> None:
         """Emit cleanup logic for a return statement.
 
         Walks up scope chain, executes any with-statement cleanup data,
@@ -35,7 +35,8 @@ class Lowering:
         by the automatic owned-var cleanup.
 
         Args:
-            returned_var: Mangled name of variable being returned (to skip cleanup).
+            returned_var: Mangled name of the slot moved to the return value.
+            pending: Saved return value to release if a cleanup overrides the exit.
         """
         scope = self.state._current_scope
         while scope is not None:
@@ -45,7 +46,7 @@ class Lowering:
             ):
                 scope.with_cleanup_in_progress = True
                 try:
-                    self._emit_with_cleanup_from_scope(scope, self.state.current_module)
+                    self._emit_with_cleanup_from_scope(scope, self.state.current_module, pending)
                 finally:
                     scope.with_cleanup_in_progress = False
             for var_name, var_type in reversed(scope.owned_vars):
@@ -96,19 +97,28 @@ class Lowering:
 
             scope = scope.parent
 
-    def _emit_with_cleanup_from_scope(self, scope: ScopeContext, module_name: str) -> None:
+    def _emit_with_cleanup_from_scope(
+        self, scope: ScopeContext, module_name: str, pending: str | None = None
+    ) -> None:
         """Emit with-statement cleanup for a scope.
 
         Args:
             scope: The scope containing cleanup logic.
+            pending: Return value to release on a superseding exit only.
             module_name: Name of current module.
         """
         if scope.with_cleanup_block is None and not scope.with_cleanup_inline:
             return
 
         old_with_cleanup_in_progress = scope.with_cleanup_in_progress
+        saved = self.state._current_scope
         scope.with_cleanup_in_progress = True
         try:
+            # Inner scopes were already unwound. A new exit from this cleanup
+            # owns the saved result, while fallthrough transfers it to the caller.
+            self.state._current_scope = scope
+            if pending is not None and self.state.analysis.has_arc_data(self.state._current_func_result):
+                self.state._push_scope().add_owned(pending, self.state._current_func_result)
             # Wrap in a nested block so cleanup declarations get their own C scope
             # (mirrors L0 scoping rules and isolates inline cleanup statements).
             self.state.emitter.statements.emit_block_start()
@@ -123,6 +133,7 @@ class Lowering:
             self.state._pop_scope()
             self.state.emitter.statements.emit_block_end()
         finally:
+            self.state._current_scope = saved
             scope.with_cleanup_in_progress = old_with_cleanup_in_progress
 
     def _emit_block_sequence(self, block: Block, module_name: str) -> None:
@@ -266,7 +277,7 @@ class Lowering:
         else:
             returned_var = None
             use_move_return = False
-            if isinstance(stmt.value, VarRef):
+            if before_cleanup is None and isinstance(stmt.value, VarRef):
                 returned_var = self.state._lookup_owned_local_name(stmt.value)
                 use_move_return = returned_var is not None
 
@@ -290,7 +301,7 @@ class Lowering:
                 ret_tmp = self.state.emitter.names.fresh_tmp("ret")
                 c_ret_type = self.state.emitter.types.emit_type(self.state._current_func_result)
                 self.state.emitter.statements.emit_temp_decl(c_ret_type, ret_tmp, c_value)
-                self._emit_cleanup_for_return(returned_var)
+                self._emit_cleanup_for_return(returned_var, ret_tmp)
                 self.state.emitter.statements.emit_return_stmt(ret_tmp)
             else:
                 self.state.emitter.statements.emit_return_stmt(c_value)
@@ -722,11 +733,11 @@ class Lowering:
         if var_ty is None:
             self.state.ice(f"[ICE-1170] missing inferred type for let initializer '{stmt.name}'", node=stmt.value)
 
-        c_var_name = self.state.emitter.names.mangle_identifier(stmt.name)
         c_type = self.state.emitter.types.emit_type(var_ty)
 
         # Use _emit_expr_with_expected_type for type conversion
         c_init = self._emit_owned_expr_with_expected_type(stmt.value, var_ty)
+        c_var_name = self.state._bind_local(stmt.name)
         self.state.emitter.statements.emit_let_decl(c_type, c_var_name, c_init)
 
         # Track ALL variables in scope
@@ -753,7 +764,7 @@ class Lowering:
         if not isinstance(var_ty, NullableType):
             return None
 
-        c_var_name = self.state.emitter.names.mangle_identifier(stmt.name)
+        c_var_name = self.state._bind_local(stmt.name)
         c_type = self.state.emitter.types.emit_type(var_ty)
         c_zero = self.state.emitter.types.emit_null_literal(var_ty, for_initializer=True)
         self.state.emitter.statements.emit_let_decl(c_type, c_var_name, c_zero)
@@ -770,9 +781,32 @@ class Lowering:
             stmt: The LetStmt AST node.
             var_ty: The resolved type of the let.
         """
-        c_var_name = self.state.emitter.names.mangle_identifier(stmt.name)
+        c_var_name = self.state._local_name(stmt.name)
         c_value = self._emit_owned_expr_with_expected_type(stmt.value, var_ty)
         self.state.emitter.statements.emit_assignment(c_var_name, c_value)
+
+    def _emit_scrutinee(self, expr: Expr, ty: Type, scope: ScopeContext) -> str:
+        """Evaluate the operand once and keep nested owners distinct during cleanup.
+
+        Args:
+            expr: Match or case operand.
+            ty: Resolved operand type.
+            scope: Scope responsible for releasing the temporary.
+
+        Returns:
+            Name used to select arms and extract payloads.
+        """
+        c_type = self.state.emitter.types.emit_type(ty)
+        value = self._emit_expr(expr)
+        if self.state._is_place_expr(expr) or not self.state.analysis.has_arc_data(ty):
+            self.state.emitter.statements.emit_match_scrutinee_decl(c_type, value)
+            return "_scrutinee"
+        name = self.state.emitter.names.fresh_tmp("scrutinee")
+        self.state.emitter.statements.emit_temp_decl(c_type, name, value)
+        if self.lifetime._is_borrowed_extraction(expr):
+            self.lifetime._emit_retain_for_copied_value(name, ty)
+        scope.add_owned(name, ty)
+        return name
 
     def _emit_match(self, stmt: MatchStmt, module_name: str) -> None:
         """Emit a match statement as a switch on the tag field.
@@ -788,22 +822,12 @@ class Lowering:
         if not scrutinee_expr_type:
             self.state.ice("[ICE-1190] missing inferred type for match scrutinee", node=stmt.expr)
 
-        c_scrutinee_type = self.state.emitter.types.emit_type(scrutinee_expr_type)
-        c_scrutinee_expr = self._emit_expr(stmt.expr)
-
         self.state.emitter.statements.emit_block_start()
         outer_scope = self.state._push_scope()
-        self.state.emitter.statements.emit_match_scrutinee_decl(c_scrutinee_type, c_scrutinee_expr)
-        if self.lifetime._is_borrowed_extraction(stmt.expr) and self.state.analysis.has_arc_data(scrutinee_expr_type):
-            self.lifetime._emit_retain_for_copied_value("_scrutinee", scrutinee_expr_type)
-
-        # Track _scrutinee for cleanup only for rvalue expressions with owned types
-        if not self.state._is_place_expr(stmt.expr):
-            if self.state.analysis.has_arc_data(scrutinee_expr_type):
-                outer_scope.add_owned("_scrutinee", scrutinee_expr_type)
+        scrutinee = self._emit_scrutinee(stmt.expr, scrutinee_expr_type, outer_scope)
 
         self.state._switch_depth += 1
-        self.state.emitter.statements.emit_match_switch_start("_scrutinee")
+        self.state.emitter.statements.emit_match_switch_start(scrutinee)
 
         arms_unreachable = 0
 
@@ -832,7 +856,7 @@ class Lowering:
 
             # Bind pattern variables inside the arm scope
             if isinstance(arm.pattern, VariantPattern) and isinstance(scrutinee_expr_type, EnumType):
-                self._emit_pattern_bindings(arm.pattern, scrutinee_expr_type, arm_scope)
+                self._emit_pattern_bindings(arm.pattern, scrutinee_expr_type, arm_scope, scrutinee)
 
             # Emit arm body
             self._emit_block_sequence(arm.body, module_name)
@@ -877,22 +901,12 @@ class Lowering:
         if not scrutinee_expr_type:
             self.state.ice("[ICE-1193] missing inferred type for case scrutinee", node=stmt.expr)
 
-        c_scrutinee_type = self.state.emitter.types.emit_type(scrutinee_expr_type)
-        c_scrutinee_expr = self._emit_expr(stmt.expr)
-
         total_arms = len(stmt.arms) + (1 if stmt.else_arm is not None else 0)
         arms_unreachable = 0
 
         self.state.emitter.statements.emit_block_start()
         outer_scope = self.state._push_scope()
-        self.state.emitter.statements.emit_match_scrutinee_decl(c_scrutinee_type, c_scrutinee_expr)
-        if self.lifetime._is_borrowed_extraction(stmt.expr) and self.state.analysis.has_arc_data(scrutinee_expr_type):
-            self.lifetime._emit_retain_for_copied_value("_scrutinee", scrutinee_expr_type)
-
-        # Track _scrutinee for cleanup only for rvalue expressions with owned types
-        if not self.state._is_place_expr(stmt.expr):
-            if self.state.analysis.has_arc_data(scrutinee_expr_type):
-                outer_scope.add_owned("_scrutinee", scrutinee_expr_type)
+        scrutinee = self._emit_scrutinee(stmt.expr, scrutinee_expr_type, outer_scope)
 
         if isinstance(scrutinee_expr_type, BuiltinType) and scrutinee_expr_type.name == "string":
             if not stmt.arms and stmt.else_arm is not None:
@@ -910,7 +924,7 @@ class Lowering:
             else:
                 for index, arm in enumerate(stmt.arms):
                     c_literal = self._emit_case_literal(arm.literal)
-                    condition = self.state.emitter.values.emit_string_equals_call("_scrutinee", c_literal)
+                    condition = self.state.emitter.values.emit_string_equals_call(scrutinee, c_literal)
                     if index == 0:
                         self.state.emitter.statements.emit_if_header(condition)
                     else:
@@ -952,7 +966,7 @@ class Lowering:
                     self.state.emitter.statements.emit_block_end()
         else:
             self.state._switch_depth += 1
-            self.state.emitter.statements.emit_switch_start("_scrutinee")
+            self.state.emitter.statements.emit_switch_start(scrutinee)
 
             for arm in stmt.arms:
                 self.state.emitter.statements.emit_case_label(self._emit_case_literal(arm.literal))
@@ -1039,7 +1053,8 @@ class Lowering:
             self,
             pattern: VariantPattern,
             enum_type: EnumType,
-            arm_scope: ScopeContext
+            arm_scope: ScopeContext,
+            scrutinee: str,
     ) -> None:
         """Emit pattern variable bindings and add them to arm scope.
 
@@ -1047,6 +1062,7 @@ class Lowering:
             pattern: The variant pattern.
             enum_type: The enum type.
             arm_scope: The scope for the match arm.
+            scrutinee: Name of the selected value.
 
         Raises:
             InternalCompilerError: If variant decl is missing.
@@ -1076,16 +1092,17 @@ class Lowering:
                 variant_info.field_types
         ):
             c_ftype = self.state.emitter.types.emit_type(field_type)
-            c_pat_var = self.state.emitter.names.mangle_identifier(pat_var)
+            c_pat_var = self.state._bind_local(pat_var)
 
             # Delegate C-specific pattern binding syntax to emitter
-            c_init = self.state.emitter.values.emit_pattern_binding_init("_scrutinee", pattern.name, field_decl.name)
+            c_init = self.state.emitter.values.emit_pattern_binding_init(scrutinee, pattern.name, field_decl.name)
             self.state.emitter.statements.emit_let_decl(c_ftype, c_pat_var, c_init)
 
-            # Add to scope for type lookup.
-            # Pattern variables are borrowed from scrutinee, not owned,
-            # thus add_declared() is used, not add_owned().
-            arm_scope.add_declared(c_pat_var, field_type)
+            if self.state.analysis.has_arc_data(field_type):
+                self.lifetime._emit_retain_for_copied_value(c_pat_var, field_type)
+                arm_scope.add_owned(c_pat_var, field_type)
+            else:
+                arm_scope.add_declared(c_pat_var, field_type)
 
     def _emit_with(self, stmt: WithStmt, module_name: str) -> None:
         """Emit a with statement.
@@ -1290,13 +1307,14 @@ class Lowering:
             return last
         return -1
 
-    def _emit_operand(self, arg: Expr, expected: Type | None, capture: bool) -> str:
+    def _emit_operand(self, arg: Expr, expected: Type | None, capture: bool, *, call: bool = False) -> str:
         """Lower one borrowed operand, keeping a captured ARC value alive across later effects.
 
         Args:
             arg: Source expression.
             expected: Parameter type, or None for a natural operand.
             capture: Whether the value must precede another evaluation.
+            call: Whether the owner must also survive a callee and its cleanups.
 
         Returns:
             Converted expression or stable temporary.
@@ -1307,7 +1325,26 @@ class Lowering:
             return value
         if self.lifetime._should_materialize_arc_temp(arg, ty):
             return self.lifetime._materialize_arc_temp(value, ty)
-        if not capture or isinstance(arg, _LITERALS):
+        if isinstance(arg, _LITERALS):
+            return value
+        if call and self.state.analysis.has_arc_data(ty):
+            # A local slot cannot be aliased directly. Pointees and globals can
+            # lose their last owner even during the last argument's call.
+            source = arg
+            while isinstance(source, (ParenExpr, CastExpr, TryExpr, FieldAccessExpr)):
+                if isinstance(source, ParenExpr):
+                    source = source.inner
+                elif isinstance(source, (CastExpr, TryExpr)):
+                    source = source.expr
+                elif isinstance(self.state.analysis.expr_types.get(id(source.obj)), PointerType):
+                    break
+                else:
+                    source = source.obj
+            if (isinstance(source, VarRef)
+                    and self.state.analysis.var_ref_resolution.get(id(source)) is VarRefResolution.LOCAL):
+                return self._save_operand(value, ty) if capture else value
+            capture = True
+        if not capture:
             return value
         if self.state.analysis.has_arc_data(ty):
             temp = self.lifetime._emit_copy_expr_with_retains(value, ty)
@@ -1341,7 +1378,7 @@ class Lowering:
         """
         boundary = self._order_boundary(args)
         params = func_ty.params if func_ty and len(func_ty.params) == len(args) else None
-        return ", ".join(self._emit_operand(arg, params[i] if params else None, i < boundary)
+        return ", ".join(self._emit_operand(arg, params[i] if params else None, i < boundary, call=True)
                          for i, arg in enumerate(args))
 
     def _emit_field_inits(
@@ -1664,7 +1701,7 @@ class Lowering:
                 if is_statement:
                     self.state.emitter.statements.emit_comment(f"var ref {expr.name}")
                     return ""
-                return self.state.emitter.values.emit_var_ref(self.state.emitter.names.mangle_identifier(expr.name))
+                return self.state.emitter.values.emit_var_ref(self.state._local_name(expr.name))
             if self.state.current_module:
                 sym = self.state._lookup_symbol(expr.name, self.state.current_module, module_path=expr.module_path)
                 if sym and sym.kind == SymbolKind.FUNC:

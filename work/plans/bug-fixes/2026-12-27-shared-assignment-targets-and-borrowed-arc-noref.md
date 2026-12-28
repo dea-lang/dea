@@ -24,18 +24,24 @@
 - Modules:
   - `l0/compiler/stage1_py/l0_check_flow.py`, `l0/compiler/stage1_py/l0_check_state.py`,
     `l0/compiler/stage1_py/l0_check_lookup.py`, `l0/compiler/stage1_py/l0_check_expr.py`,
-    `l0/compiler/stage1_py/l0_backend_module.py`, `l0/compiler/stage1_py/l0_backend_lowering.py`,
+    `l0/compiler/stage1_py/l0_backend_module.py`, `l0/compiler/stage1_py/l0_locals.py`,
+    `l0/compiler/stage1_py/l0_scope_context.py`, `l0/compiler/stage1_py/l0_backend_state.py`,
+    `l0/compiler/stage1_py/l0_backend_lifetime.py`, `l0/compiler/stage1_py/l0_backend_lowering.py`,
     `l0/compiler/stage1_py/l0_backend_ordering.py`
-  - `l0/compiler/stage2_l0/src/sem_context.l0`, `l0/compiler/stage2_l0/src/expr_types/flow.l0`,
+  - `l0/compiler/stage2_l0/src/sem_context.l0`, `l0/compiler/stage2_l0/src/locals.l0`,
+    `l0/compiler/stage2_l0/src/scope_context.l0`, `l0/compiler/stage2_l0/src/backend/state.l0`,
+    `l0/compiler/stage2_l0/src/backend/lifetime.l0`, `l0/compiler/stage2_l0/src/expr_types/flow.l0`,
     `l0/compiler/stage2_l0/src/expr_types/liveness.l0`, `l0/compiler/stage2_l0/src/expr_types/lookup.l0`,
     `l0/compiler/stage2_l0/src/expr_types/state.l0`, `l0/compiler/stage2_l0/src/backend/output.l0`,
     `l0/compiler/stage2_l0/src/backend/lowering.l0`, `l0/compiler/stage2_l0/src/backend/ordering.l0`
-  - `l1/compiler/src/sem_context.l0`, `l1/compiler/src/expr_types.l0`, `l1/compiler/src/expr_types/stmt.l0`,
-    `l1/compiler/src/expr_types/liveness.l0`, `l1/compiler/src/expr_types/lookup.l0`,
-    `l1/compiler/src/expr_types/state.l0`, `l1/compiler/src/expr_types/expr.l0`,
+  - `l1/compiler/src/sem_context.l0`, `l1/compiler/src/locals.l0`, `l1/compiler/src/scope_context.l0`,
+    `l1/compiler/src/backend/state.l0`, `l1/compiler/src/backend/lifetime.l0`, `l1/compiler/src/expr_types.l0`,
+    `l1/compiler/src/expr_types/stmt.l0`, `l1/compiler/src/expr_types/liveness.l0`,
+    `l1/compiler/src/expr_types/lookup.l0`, `l1/compiler/src/expr_types/state.l0`, `l1/compiler/src/expr_types/expr.l0`,
     `l1/compiler/src/expr_types/convert.l0`, `l1/compiler/src/slice_lifetimes.l0`, `l1/compiler/src/backend/stmt.l0`,
     `l1/compiler/src/backend/coerce.l0`, `l1/compiler/src/backend/expr.l0`, `l1/compiler/src/backend/lower.l0`
 - Test modules:
+  - `l0/tests/fixtures/assignment_ownership/main.l0`, `l1/compiler/tests/fixtures/assignment_ownership/main.l1`
   - `l0/compiler/stage1_py/tests/type_checker/test_control_flow.py`,
     `l0/compiler/stage1_py/tests/backend/test_codegen_lvalue_caching.py`,
     `l0/compiler/stage1_py/tests/backend/test_trace_arc.py`
@@ -62,8 +68,8 @@ explicit memory management.
 
 The first implementation covers writable targets, whole-local revival and assignment propagation into registered
 cleanups on all targets. L1 checks constant storage at view creation and shares array storage classification between
-lifetime analysis and lowering. Caller protection, defensive parameter ownership, pattern cleanup and the companion's
-dynamic assignment checks remain open.
+lifetime analysis and lowering. The second phase adds caller protection, defensive parameter ownership and independent
+pattern binding cleanup on all targets. Integration with the companion's dynamic checks remains open.
 
 ## Boundary with the evaluation plan
 
@@ -78,9 +84,9 @@ allocation across intervening effects. Secure the incoming value before releasin
 occupant. If either operand propagates absence, the outer write and any resulting revival do not happen. Keep binding
 and call rules in this plan and slot replacement in the companion when amending the ARC decisions.
 
-The checkers follow typed projections to the reference or indirection selecting the storage. The next ownership pass
-must connect those roots to the declaration or pattern slot used by the backend. The following cases distinguish the
-information needed for each store.
+The checkers follow typed projections to the reference or indirection selecting the storage. They mark resolved
+parameters whose own storage can be written. L1 also records array exposure when a view is formed. The following cases
+distinguish the information needed for each store.
 
 | Source shape                                            | Facts supplied by analysis                              | Consequence for lowering and flow                                                                                                               |
 | ------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -290,8 +296,8 @@ the program never writes through the view. Keep `TYP-0818` for backing lifetime 
 
 The first implementation updates the shared catalog, Stage 1 registry and triggers, native typing fixtures, L1 code and
 message fixtures, both grammar and ownership references and the L1 backend reference. Stage 1 now emits `TYP-0025` when
-a local shadows a module variable, matching Stage 2 and L1. Document the remaining ARC lowering and coordinate decision
-edits with the companion at closure.
+a local shadows a module variable, matching Stage 2 and L1. Both levels document caller, parameter and pattern
+ownership. Coordinate decision edits with the companion at closure.
 
 ## Regression tests
 
@@ -362,9 +368,46 @@ Add these L1 cases in L1-owned fixtures.
 - L0 Stage 2 passed `expr_types_test` and `backend_test` in normal and trace modes. L1 passed both tests and
   `slice_lifetimes_test` in normal and trace modes, plus `slice_trace_test`. The compiler traces reported zero leaked
   objects and strings.
-- The remaining ARC work needs binding-specific ownership and retention across calls, then integration with dynamic
-  target selection. These checks cover the first implementation only. Final aggregate and other platform evidence remain
-  outstanding.
+- Repository checks passed with one skip. L0 extended validation passed, including 60 normal Stage 2 tests, all 34 trace
+  checks and 82 native fixtures per stage. L1 interface replay also passed under tracing.
+
+## Ownership implementation
+
+- Call lowering reuses the owner of a stable local or an already materialized temporary. Other borrowed ARC arguments
+  receive retained copies registered for cleanup before evaluating the next argument. This covers the final argument,
+  named and indirect calls in L1 and calls without a visible body. Explicit and implicit mutable array views mark the
+  original local as exposed.
+- Function entry reads write and exposure facts from the resolved parameter. ARC payloads acquire independent owners at
+  arm entry. Distinct emitted names preserve both slots when a local shadows a parameter or a pattern binding. Owned
+  `match` and `case` operands also need separate names so a nested return releases each temporary once.
+- A pending return needs its own value if a cleanup can replace its source. When cleanup overrides the exit, release
+  that pending value and resume at the active scope. Replaying a scope already unwound can release an owner twice.
+- The level-owned `assignment_ownership` programs check the observed values as well as ARC and allocation balances. They
+  cover calls skipped by propagation, reads during cleanup, shadowing, parameter and binder writes, source replacement
+  and return overrides. L1 adds array copies, mutable views, named and indirect calls and a loop exit from a pattern
+  holding nested arrays of structs.
+
+## Ownership verification
+
+On Intel macOS with Clang 20.1.8, the recorded baseline ownership probes and the level-owned `assignment_ownership`
+programs passed with the expected values and no leaked objects or strings. Each L0 stage ran ten cases and L1 ran
+fourteen.
+
+- Each `param_readonly` trace had zero heap retains. The bare, parenthesized, field and nested write probes each had
+  one. L1 recorded one for both a direct array write and a write through a view. These are counts for the individual
+  probes. A shadowing write and a pointee write together left the read-only parameter at zero retains on every target.
+- Separate traces on all three targets passed when a `with` cleanup replaced a pending pattern return with `continue` on
+  the first iteration and `break` on the second. Both abandoned results were released.
+- All three compilers produced working C for `assignment_ownership` in full, basic and unchecked modes with Clang 20.1.8
+  and GCC 15.3.0 at `-O0` and `-O2` (36 executions). A traced L1 provider compiled separately with `--compile` also
+  passed direct and indirect calls from a client with access only to the provider's interface and object.
+- The full L0 Stage 1 suite passed with 1,783 tests and six subtests. L0 Stage 2 passed `backend_test`,
+  `expr_types_test`, `locals_test`, `l0c_codegen_test` and `l0c_stage2_arc_trace_regression_test`. The three compiler
+  traces were leak-free. L0 extended validation passed with 60 Stage 2 tests and all 34 trace checks. Repository checks
+  passed with one skip.
+- L1 passed `backend_test`, `expr_types_test`, `locals_test` and `slice_lifetimes_test` in normal and trace modes with
+  no object or string leaks. `l1c_arc_trace_regression_test` and `l1c_build_run_multi_cu_test` also passed, including
+  the interface-only mutator.
 
 ## Verification criteria
 

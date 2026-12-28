@@ -10,6 +10,7 @@ import ast;
 import c_emitter.abi;
 import c_emitter.declarations;
 import driver.state;
+import locals;
 import sem_context;
 import signatures.tables;
 import scope_context;
@@ -19,102 +20,22 @@ import backend.lower;
 import backend.state;
 
 /**
- * Check whether the statement sub-tree at `stmt_id` syntactically reassigns
- * `param_name` via a bare `VarRef` target of an `ST_ASSIGN`. Used by the
- * function-prologue emitter to decide whether to defensively retain an
- * ARC-typed parameter on entry.
+ * Check whether a by-value parameter needs independent cleanup.
  *
- * @param self Backend state.
- * @param stmt_id Root statement id, or negative when absent.
- * @param param_name Source-level parameter name to match against assignment targets.
- * @return `true` when any reachable `ST_ASSIGN` targets a bare `VarRef` with that name.
+ * @param self Backend with the analyzed local bindings.
+ * @param module_name Defining module.
+ * @param func_name Defining function.
+ * @param name Parameter in the function's root scope.
+ * @return True for writable storage or when the binding cannot be proven read-only.
  */
-func be_body_reassigns_param(self: Backend*, stmt_id: StmtId, param_name: string) -> bool {
-    if (stmt_id < 0) {
-        return false;
-    }
-    let stmt = stmt_arena_get(be_current_stmt_arena(self), stmt_id);
-    match (stmt.kind) {
-        ST_ASSIGN => {
-            let target = expr_arena_get(be_current_expr_arena(self), stmt.expr_a);
-            if (ord(target.kind) == ord(EX_VAR_REF) && target.text_value == param_name) {
-                return true;
-            }
-            return false;
-        }
-        ST_BLOCK => {
-            if (stmt.ids == null) {
-                return false;
-            }
-            let ids = stmt.ids as VectorBase*;
-            for (let i = 0; i < vec_size(ids); i = i + 1) {
-                if (be_body_reassigns_param(self, id_vec_get(ids, i), param_name)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        ST_IF => {
-            if (be_body_reassigns_param(self, stmt.stmt_a, param_name)) { return true; }
-            return be_body_reassigns_param(self, stmt.stmt_b, param_name);
-        }
-        ST_WHILE => {
-            return be_body_reassigns_param(self, stmt.stmt_a, param_name);
-        }
-        ST_FOR => {
-            if (be_body_reassigns_param(self, stmt.stmt_a, param_name)) { return true; }
-            if (be_body_reassigns_param(self, stmt.stmt_b, param_name)) { return true; }
-            return be_body_reassigns_param(self, stmt.stmt_c, param_name);
-        }
-        ST_MATCH => {
-            if (stmt.match_arms == null) {
-                return false;
-            }
-            let arms = stmt.match_arms as VectorBase*;
-            for (let i = 0; i < vec_size(arms); i = i + 1) {
-                let arm = ptr_vec_get(arms, i) as MatchArm*;
-                if (be_body_reassigns_param(self, arm.body, param_name)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        ST_CASE => {
-            if (stmt.case_arms != null) {
-                let arms = stmt.case_arms as VectorBase*;
-                for (let i = 0; i < vec_size(arms); i = i + 1) {
-                    let arm = ptr_vec_get(arms, i) as CaseArm*;
-                    if (be_body_reassigns_param(self, arm.body, param_name)) {
-                        return true;
-                    }
-                }
-            }
-            if (stmt.case_else != null) {
-                let else_arm = stmt.case_else as CaseElse*;
-                if (be_body_reassigns_param(self, else_arm.body, param_name)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        ST_WITH => {
-            if (stmt.with_items != null) {
-                let items = stmt.with_items as VectorBase*;
-                for (let i = 0; i < vec_size(items); i = i + 1) {
-                    let item = ptr_vec_get(items, i) as WithItem*;
-                    if (be_body_reassigns_param(self, item.init, param_name)) {
-                        return true;
-                    }
-                    if (item.has_cleanup && be_body_reassigns_param(self, item.cleanup_stmt, param_name)) {
-                        return true;
-                    }
-                }
-            }
-            if (be_body_reassigns_param(self, stmt.stmt_a, param_name)) { return true; }
-            return be_body_reassigns_param(self, stmt.stmt_b, param_name);
-        }
-        _ => { return false; }
-    }
+func be_parameter_needs_owner(self: Backend*, module_name: string, func_name: string, name: string) -> bool {
+    if (self.result.locals_result == null) return true;
+    let env = locals_env_find(self.result.locals_result as LocalsResult*, module_name, func_name);
+    if (env == null) return true;
+    let local = lc_scope_lookup((env as FunctionEnv*).root_scope, name);
+    if (local == null) return true;
+    let binding = local as LocalSymbol*;
+    return binding.written || binding.exposed;
 }
 
 /**
@@ -168,7 +89,7 @@ func be_emit_function_definitions(self: Backend*) {
                 let param_ty = ptr_vec_get((func_type as Type*).params as VectorBase*, p) as Type*;
                 let c_param_name = cem_mangle_identifier(param_decl.name);
                 if (analysis_has_arc_data(self.result, param_ty) &&
-                    be_body_reassigns_param(self, decl.body, param_decl.name)) {
+                    be_parameter_needs_owner(self, root.name, decl.name, param_decl.name)) {
                     be_emit_retain_for_copied_value(self, c_param_name, param_ty);
                     sc_add_owned(func_scope, c_param_name, param_ty);
                 } else {

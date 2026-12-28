@@ -1,0 +1,332 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module main;
+
+struct Box { text: string; }
+struct Outer { inner: Box; }
+enum Choice { Payload(value: Box); }
+let shared: string = "";
+let called: bool = false;
+
+/**
+ * Overwrite the last owner before a cleanup reads the borrowed argument.
+ *
+ * @param slot Sole owning slot on entry.
+ * @param original Borrowed contents of that slot.
+ * @param seen Result of the cleanup read.
+ */
+func replace(slot: string*, original: string, seen: bool*) {
+    with (let guard = 0 => *seen = original == "old") {
+        *slot = "ne" + "w";
+    }
+}
+
+/**
+ * Replace a module variable before returning the original argument.
+ *
+ * @param original Borrowed contents of the variable.
+ * @return Original value.
+ */
+func replace_global(original: string) -> string {
+    shared = "changed";
+    return original;
+}
+
+/**
+ * Mutate the slot while evaluating the last argument.
+ *
+ * @param slot Writable string slot.
+ * @param present Whether to continue into the call.
+ * @return A marker or absence.
+ */
+func later(slot: string*, present: bool) -> int? {
+    *slot = "af" + "ter";
+    if (present) return 1;
+    return null;
+}
+
+/**
+ * Observe the first operand after the second operand ran.
+ *
+ * @param original Protected first operand.
+ * @param marker Marker from the second operand.
+ * @return Whether the expected operand survived.
+ */
+func observe(original: string, marker: int) -> bool {
+    called = true;
+    return original == "before" && marker == 1;
+}
+
+/**
+ * Skip the call on absence after acquiring a borrow.
+ *
+ * @param slot Original storage.
+ * @param present Whether to call the observer.
+ * @return Observation or absence.
+ */
+func invoke(slot: string*, present: bool) -> bool? {
+    return observe(*slot, later(slot, present)?);
+}
+
+/**
+ * Replace nested storage, including through a cleanup.
+ *
+ * @param copy Independent by-value parameter.
+ * @param skip Whether to take the unmodified path.
+ * @return Text selected before cleanup.
+ */
+func projected(copy: Outer, skip: bool) -> string {
+    if (skip) return copy.inner.text;
+    with (let guard = 0 => copy.inner.text = "clean" + "up") {
+        (copy.inner.text) = "up" + "dated";
+        return copy.inner.text;
+    }
+}
+
+/**
+ * Replace a whole parameter and transfer the final value.
+ *
+ * @param text By-value string.
+ * @return Replacement string.
+ */
+func whole(text: string) -> string {
+    ((text)) = "ot" + "her";
+    return text;
+}
+
+/**
+ * Invalidate the scrutinee before reading and updating the payload copy.
+ *
+ * @param slot Owning enum slot.
+ * @return Updated binding.
+ */
+func bind(slot: Choice*) -> Box {
+    match (*slot) {
+        Payload(box) => {
+            *slot = Payload(Box("n" + "ew"));
+            if (box.text != "old") return Box("bad");
+            box.text = "bound" + " value";
+            return box;
+        }
+    }
+}
+
+/**
+ * Leave an arm by propagation, loop control or normal completion.
+ *
+ * @param value Source retained by the caller.
+ * @param slot Scratch storage for the propagating call.
+ * @return Absence on the third iteration.
+ */
+func leave(value: Choice, slot: string*) -> int? {
+    for (let i = 0; i < 3; i = i + 1) {
+        match (value) {
+            Payload(box) => {
+                if (box.text != "new") return 2;
+                box.text = "lo" + "op";
+                if (i == 1) continue;
+                if (i == 2) return later(slot, false)?;
+            }
+        }
+    }
+    return 3;
+}
+
+/**
+ * Return the shadowing binder while cleaning a different slot of the same name.
+ *
+ * @param box Parameter owning a replacement.
+ * @return The inner binding.
+ */
+func shadow(box: Box) -> Box {
+    box.text = "outer" + " slot";
+    let x = Payload(Box("in" + "ner"));
+    match (x) { Payload(box) => { return box; } }
+}
+
+/**
+ * Replace a parameter while a result is pending, optionally replacing the result too.
+ *
+ * @param text Parameter holding the return value.
+ * @param override Whether cleanup replaces the pending return.
+ * @return The saved or overriding value.
+ */
+func finish(text: string, override: bool) -> string {
+    with (let guard = 0) {
+        let local = "inner" + " scope";
+        text = "pend" + "ing";
+        return text;
+    } cleanup {
+        text = "clean" + "up";
+        if (override) return "over" + "ride";
+    }
+}
+
+/**
+ * Replace the original element through a separate view.
+ *
+ * @param items Writable slice.
+ * @param original Snapshot of the first element.
+ * @return The earlier value.
+ */
+func change(items: string[], original: string) -> string {
+    items[0] = "ne" + "w";
+    return original;
+}
+
+/**
+ * Expose a by-value parameter to a mutator through an implicit view.
+ *
+ * @param copy Independent array parameter.
+ * @return Whether both values were preserved.
+ */
+func via_view(copy: string[2]) -> bool {
+    let f = change;
+    return f(copy, copy[0]) == "old" && copy[0] == "new";
+}
+
+/**
+ * Replace an array element directly.
+ *
+ * @param copy Independent array parameter.
+ */
+func direct(copy: string[2]) {
+    (copy)[0] = "direct" + " write";
+}
+
+/**
+ * Replace the original array element while the copy is still borrowed.
+ *
+ * @param snapshot Array passed by value.
+ * @param alias Mutable view of the caller's array.
+ * @return First element before replacement.
+ */
+func replace_backing(snapshot: string[2], alias: string[]) -> string {
+    alias[0] = "ali" + "ased";
+    return snapshot[0];
+}
+
+enum Collection { Items(data: string[2]); }
+
+/**
+ * Check capture through named and indirect calls and through a pattern.
+ *
+ * @return Whether each write reached only the selected storage.
+ */
+func arrays() -> bool {
+    let data: string[2] = ["o" + "ld", "two"];
+    direct(data);
+    if (!via_view(data) || data[0] != "old") return false;
+    let view: string[] = data;
+    if (change(original: view[0], items: view) != "old" || data[0] != "new") return false;
+    let value = Items(data);
+    match (value) {
+        Items(copy) => {
+            let selected = slice(copy);
+            selected[0] = "co" + "py";
+            if (copy[0] != "copy" || data[0] != "new") return false;
+        }
+    }
+    return replace_backing(data, view) == "new" && data[0] == "aliased";
+}
+
+/**
+ * Replace an embedded field through a view of a by-value array.
+ *
+ * @param copy Matrix containing ARC-managed elements.
+ * @return Whether each write reached the parameter copy.
+ */
+func update_rows(copy: Box[2][2]) -> bool {
+    let row = slice(copy[0]);
+    row[1].text = "vie" + "w";
+    return copy[0][1].text == "view";
+}
+
+enum Matrix { Rows(values: Box[2][2]); }
+
+/**
+ * Overwrite nested payload fields, then break out of the loop with an owned binding.
+ *
+ * @return Whether both the input and the original payload stayed intact.
+ */
+func nested_arrays() -> bool {
+    let values: Box[2][2] = [
+        [Box("one"), Box("t" + "wo")],
+        [Box("th" + "ree"), Box("four")]
+    ];
+    if (!update_rows(values) || values[0][1].text != "two") return false;
+    let original = Rows(values);
+    while (true) {
+        match (original) {
+            Rows(copy) => {
+                copy[1][0].text = "up" + "dated";
+                if (copy[1][0].text != "updated") return false;
+                break;
+            }
+        }
+    }
+    match (original) {
+        Rows(saved) => { return saved[1][0].text == "three"; }
+    }
+}
+
+/**
+ * Return through three owned temporaries with active payload bindings.
+ *
+ * @return The inner binding after both matches and the case unwind.
+ */
+func nested() -> Box {
+    match (Payload(Box("out" + "er"))) {
+        Payload(outer) => {
+            match (Payload(Box("in" + "ner"))) {
+                Payload(inner) => {
+                    case (outer.text + "!") {
+                        "outer!" => { return inner; }
+                        _ => { return Box("bad"); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Exercise independent caller, parameter and arm lifetimes.
+ *
+ * @return Zero for correct values and control flow.
+ */
+func main() -> int {
+    let slot = new string("ol" + "d");
+    let seen = new bool(false);
+    replace(slot, *slot, seen);
+    if (!*seen || *slot != "new") return 1;
+    drop seen;
+    shared = "glo" + "bal";
+    if (replace_global(shared) != "global" || shared != "changed") return 2;
+    *slot = "be" + "fore";
+    if (invoke(slot, false) != null || called || *slot != "after") return 3;
+    *slot = "be" + "fore";
+    let success = invoke(slot, true);
+    if (success == null || !(success as bool) || !called) return 4;
+    let original = Outer(Box("ol" + "d"));
+    if (projected(original, true) != "old" || projected(original, false) != "updated") return 5;
+    if (whole(original.inner.text) != "other" || original.inner.text != "old") return 6;
+    let choice = new Payload(Box("o" + "ld"));
+    if (bind(choice).text != "bound value") return 7;
+    if (leave(*choice, slot) != null) return 8;
+    drop choice;
+    if (shadow(original.inner).text != "inner") return 10;
+    if (finish(original.inner.text, false) != "pending") return 11;
+    if (finish(original.inner.text, true) != "override") return 12;
+    if (nested().text != "inner") return 13;
+    drop slot;
+    match (Payload(Box("t" + "emp"))) {
+        Payload(copy) => { copy.text = "do" + "ne"; }
+    }
+    if (!arrays()) return 9;
+    if (!nested_arrays()) return 14;
+    return 0;
+}

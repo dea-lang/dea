@@ -367,7 +367,16 @@ Key rules:
 - field and index projections register fresh ARC-bearing aggregate bases; array bases are registered before index
   evaluation so early index exits clean them, while raw nested rows preserve the enclosing array's ownership
 - `for` updates clean temporary owners inside each iteration's emitted C block
-- returning an owned local may be lowered as a move
+- the caller retains a borrowed ARC argument if its owner can be replaced, and reuses an existing owner for a stable
+  local or a materialized temporary
+- writes and mutable array exposure mark the resolved binding, so a by-value parameter at risk of replacement acquires
+  independent ownership on entry
+- ARC payload bindings acquire ownership at arm entry
+- shadowing bindings and nested owned `match` and `case` operands have distinct C names so an early exit cleans each
+  slot once
+- a direct return can move an owned local when cleanup cannot overwrite it, otherwise the backend saves an owned result
+  before running cleanup
+- an overriding exit releases the abandoned result and skips scopes already unwound
 - scope exit cleanup runs in reverse declaration order
 - early exits run pending `with` cleanup before normal owned-value cleanup
 - `for` initialization and update execute in the surrounding loop context; body loop control alone targets the new

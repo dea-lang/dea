@@ -37,11 +37,13 @@ class LocalSymbol:
         kind: The kind of binding (parameter, local or pattern variable).
         type_ref: Optional type reference from the declaration.
         decl: The AST node that introduced the binding.
+        written: Whether an assignment can replace this binding or an embedded value.
     """
     name: str
     kind: LocalKind
     type_ref: TypeRef | None
     decl: Node
+    written: bool = False
 
 
 @dataclass

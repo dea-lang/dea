@@ -622,6 +622,38 @@ func be_lookup_local_var_type(self: Backend*, var_name: string) -> Type*? {
 }
 
 /**
+ * Register a declaration without hiding a slot still needed by an early cleanup.
+ *
+ * @param self Backend for the enclosing function.
+ * @param name Source identifier.
+ * @param ty Resolved binding type.
+ * @return Distinct C identifier.
+ */
+func be_bind_local(self: Backend*, name: string, ty: Type*) -> string {
+    let key = cem_mangle_identifier(name);
+    let slot = key;
+    if (sc_lookup_binding(self.current_scope, key) != null) {
+        slot = cem_fresh_tmp(self.emitter, "shadow");
+    }
+    sc_add_binding(self.current_scope as ScopeContext*, key, slot, ty, analysis_has_arc_data(self.result, ty));
+    return slot;
+}
+
+/**
+ * Resolve an identifier to the C slot of the visible declaration.
+ *
+ * @param self Backend for the enclosing function.
+ * @param name Source identifier.
+ * @return The C slot or the default mangled name.
+ */
+func be_local_name(self: Backend*, name: string) -> string {
+    let key = cem_mangle_identifier(name);
+    let local = sc_lookup_binding(self.current_scope, key);
+    if (local == null) return key;
+    return (local as ScopeVar*).name;
+}
+
+/**
  * Return the mangled name when a local variable is currently tracked as owned.
  *
  * @param self Backend state to inspect.
@@ -639,10 +671,12 @@ func be_lookup_owned_local_name(self: Backend*, expr_id: ExprId) -> string? {
         return null;
     }
 
-    let mangled_name = cem_mangle_identifier(expr.text_value);
+    let mangled_name = be_local_name(self, expr.text_value);
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
+        // A pending cleanup can overwrite the slot before the return completes.
+        if (!cur.with_cleanup_in_progress && (cur.with_cleanup_block >= 0 || sc_has_inline_cleanup(cur))) return null;
         for (let i = 0; i < vec_size(cur.owned_vars); i = i + 1) {
             let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
             if (item.name == mangled_name) {

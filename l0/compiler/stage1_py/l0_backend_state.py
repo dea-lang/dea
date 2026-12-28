@@ -208,6 +208,38 @@ class BackendState:
             return ty.inner
         return None
 
+    def _bind_local(self, name: str) -> str:
+        """Reserve a distinct C name when an outer binding still needs cleanup.
+
+        Args:
+            name: Source name, after evaluating the initializer.
+
+        Returns:
+            Emitted identifier for this declaration.
+        """
+        if self._lookup_local_var_type(name) is not None:
+            assert self._current_scope is not None
+            emitted = self.emitter.names.fresh_tmp("shadow")
+            self._current_scope.aliases[name] = emitted
+            return emitted
+        return self.emitter.names.mangle_identifier(name)
+
+    def _local_name(self, name: str) -> str:
+        """Resolve a local use to the emitted name of the visible binding.
+
+        Args:
+            name: Source identifier.
+
+        Returns:
+            Mangled name or the nearest shadowing identifier.
+        """
+        scope = self._current_scope
+        while scope is not None:
+            if name in scope.aliases:
+                return scope.aliases[name]
+            scope = scope.parent
+        return self.emitter.names.mangle_identifier(name)
+
     def _lookup_local_var_type(self, var_name: str) -> Type | None:
         """Look up a local variable's type in the current scope chain.
 
@@ -219,7 +251,7 @@ class BackendState:
         Returns:
             The variable's Type, or None if not found.
         """
-        mangled_name = self.emitter.names.mangle_identifier(var_name)
+        mangled_name = self._local_name(var_name)
         scope = self._current_scope
         while scope is not None:
             for declared_name, declared_type in scope.declared_vars:
@@ -231,8 +263,8 @@ class BackendState:
     def _lookup_owned_local_name(self, expr: VarRef) -> str | None:
         """Return the mangled local name when a VarRef resolves to an owned local binding.
 
-        Parameters are local VarRefs but are not owned by the callee, so they do not
-        appear in owned_vars and return None.
+        Writable parameters and ARC pattern bindings have independent owners.
+        Read-only parameters remain borrowed.
 
         Args:
             expr: The variable reference expression.
@@ -244,9 +276,12 @@ class BackendState:
         if resolution is not VarRefResolution.LOCAL:
             return None
 
-        mangled_name = self.emitter.names.mangle_identifier(expr.name)
+        mangled_name = self._local_name(expr.name)
         scope = self._current_scope
         while scope is not None:
+            # A pending cleanup can overwrite the slot before the return completes.
+            if (scope.with_cleanup_block is not None or scope.with_cleanup_inline) and not scope.with_cleanup_in_progress:
+                return None
             for owned_name, _ in scope.owned_vars:
                 if owned_name == mangled_name:
                     return mangled_name

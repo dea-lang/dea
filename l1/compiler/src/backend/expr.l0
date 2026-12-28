@@ -19,7 +19,6 @@ import c_emitter.types;
 import name_resolver.state;
 import sem_context;
 import signatures.tables;
-import scope_context;
 import symbols;
 import type_resolve.const_value;
 import type_resolve.ref;
@@ -733,41 +732,6 @@ func be_emit_const_constructor(self: Backend*, expr_id: ExprId, expected_type: T
         return be_ice_string("[ICE-1034] call expression is not a supported constant constructor");
     }
     return c_init as string;
-}
-
-/**
- * Emit one match-pattern payload binding set.
- *
- * @param self Backend state to update.
- * @param pattern_id Pattern id to inspect.
- * @param enum_type Scrutinee enum type.
- * @param arm_scope Arm scope receiving borrowed bindings.
- */
-func be_emit_pattern_bindings(self: Backend*, pattern_id: PatternId, enum_type: Type*, arm_scope: ScopeContext*) {
-    let pattern = pattern_arena_get(be_current_unit(self).parse_result.pattern_arena, pattern_id);
-    if (ord(pattern.kind) != ord(PT_VARIANT)) {
-        return;
-    }
-
-    let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, enum_type.module_name, enum_type.name);
-    if (enum_info == null) {
-        return;
-    }
-
-    let variant_info = cem_find_enum_variant_info(enum_info as EnumInfo*, pattern.name);
-    if (variant_info == null || pattern.vars == null) {
-        return;
-    }
-
-    let info2 = variant_info as EnumVariantInfo*;
-    for (let i = 0; i < sv_size(pattern.vars as StringVector*); i = i + 1) {
-        let field_ty = ptr_vec_get(info2.field_types, i) as Type*;
-        let c_name = cem_mangle_identifier(sv_get(pattern.vars as StringVector*, i));
-        cem_emit_let_decl(self.emitter, cem_emit_type(field_ty), c_name,
-            cem_emit_pattern_binding_init("_scrutinee", pattern.name,
-                sv_get(info2.field_names, i)));
-        sc_add_declared(arm_scope, c_name, field_ty);
-    }
 }
 
 /**

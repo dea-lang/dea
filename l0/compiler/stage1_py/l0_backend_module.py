@@ -2,10 +2,9 @@
 # Copyright (c) 2025-2026 gwz
 
 from dataclasses import dataclass
-from l0_ast import FuncDecl, LetDecl, Stmt, Block, AssignStmt, IfStmt, WhileStmt, MatchStmt, CaseStmt, VarRef, ForStmt, WithStmt
+from l0_ast import FuncDecl, LetDecl
 from l0_logger import log_debug, log_stage
 from l0_name_resolver import SymbolKind
-from l0_types import FuncType
 from l0_backend_initializers import StaticInitializers
 from l0_backend_lifetime import ValueLifetime
 from l0_backend_lowering import Lowering
@@ -174,13 +173,11 @@ class ModuleGeneration:
         func_scope = self.state._push_scope()
         self.state._next_stmt_unreachable = False
 
-        # An ARC-typed parameter reassigned anywhere in the body is defensively
-        # retained on entry and registered as owned, so the scope-exit release
-        # balances the entry retain on every control-flow path.
-        reassigned = self._collect_reassigned_arc_params(decl, func_type)
+        # Only writes to the parameter's own storage require an independent owner.
+        bindings = self.state.analysis.func_envs[(module_name, decl.name)].root_scope
         for param, ptype in zip(decl.params, func_type.params):
             c_param_name = self.state.emitter.names.mangle_identifier(param.name)
-            if param.name in reassigned:
+            if bindings.symbols[param.name].written and self.state.analysis.has_arc_data(ptype):
                 self.lifetime._emit_retain_for_copied_value(c_param_name, ptype)
                 func_scope.add_owned(c_param_name, ptype)
             else:
@@ -227,72 +224,3 @@ class ModuleGeneration:
 
         # Delegate to emitter
         self.state.emitter.declarations.emit_main_wrapper(self.state.analysis.cu.entry_name, func_type)
-
-    def _iter_body_stmts(self, stmt: Stmt | None):
-        """Yield every statement reachable from stmt, recursing into block-bearing nodes.
-
-        Args:
-            stmt: The root statement (or None).
-
-        Returns:
-            An iterator over every `Stmt` in the sub-tree, including `stmt` itself.
-        """
-        if stmt is None:
-            return
-        yield stmt
-        if isinstance(stmt, Block):
-            for s in stmt.stmts:
-                yield from self._iter_body_stmts(s)
-        elif isinstance(stmt, IfStmt):
-            yield from self._iter_body_stmts(stmt.then_stmt)
-            yield from self._iter_body_stmts(stmt.else_stmt)
-        elif isinstance(stmt, WhileStmt):
-            yield from self._iter_body_stmts(stmt.body)
-        elif isinstance(stmt, ForStmt):
-            yield from self._iter_body_stmts(stmt.init)
-            yield from self._iter_body_stmts(stmt.update)
-            yield from self._iter_body_stmts(stmt.body)
-        elif isinstance(stmt, MatchStmt):
-            for arm in stmt.arms:
-                yield from self._iter_body_stmts(arm.body)
-        elif isinstance(stmt, WithStmt):
-            for item in stmt.items:
-                yield from self._iter_body_stmts(item.init)
-                yield from self._iter_body_stmts(item.cleanup)
-            yield from self._iter_body_stmts(stmt.body)
-            yield from self._iter_body_stmts(stmt.cleanup_body)
-        elif isinstance(stmt, CaseStmt):
-            for arm in stmt.arms:
-                yield from self._iter_body_stmts(arm.body)
-            if stmt.else_arm is not None:
-                yield from self._iter_body_stmts(stmt.else_arm.body)
-
-    def _collect_reassigned_arc_params(self, decl: FuncDecl, func_type: FuncType) -> set:
-        """Collect the names of ARC-typed parameters reassigned syntactically in the body.
-
-        Any function whose body contains an ``AssignStmt`` whose target is a bare
-        ``VarRef`` naming an ARC-typed parameter needs a defensive retain on that
-        parameter at entry.
-
-        Args:
-            decl: The FuncDecl AST node.
-            func_type: The resolved FuncType for the declaration.
-
-        Returns:
-            Set of parameter names (source names, not mangled) to retain at entry.
-        """
-        arc_params = {
-            param.name
-            for param, ptype in zip(decl.params, func_type.params)
-            if self.state.analysis.has_arc_data(ptype)
-        }
-        if not arc_params:
-            return set()
-
-        hits = set()
-        for stmt in self._iter_body_stmts(decl.body):
-            if isinstance(stmt, AssignStmt) and isinstance(stmt.target, VarRef):
-                name = stmt.target.name
-                if name in arc_params:
-                    hits.add(name)
-        return hits

@@ -118,6 +118,35 @@ def test_string_vector_cleanup(analyze_single, compile_and_run, tmp_path):
     assert any(event.get("action") == "free" for event in parse_arc_lines(stderr))
 
 
+def test_read_only_parameter_shadow_does_not_acquire_an_owner(analyze_single, compile_and_run, tmp_path):
+    """Distinguish a shadowing write and a pointee write from a parameter write."""
+    ok, _, stderr, arc = _compile_with_trace_arc(analyze_single, compile_and_run, tmp_path, """
+        module main;
+        struct Box { text: string; slot: int*; }
+        func read(box: Box) -> bool {
+            { let box = 1; box = 2; }
+            *box.slot = 9;
+            return box.text == "old";
+        }
+        func main() -> int {
+            let slot = new int(0);
+            let owner = Box("ol" + "d", slot);
+            if (!read(owner) || *slot != 9) return 1;
+            drop slot;
+            return 0;
+        }
+    """)
+    assert ok, stderr
+    heap = [e for e in arc if e["kind"] == "heap"]
+    assert [(e["op"], e["action"]) for e in heap] == [("release", "free")], heap
+
+
+def test_assignment_ownership(analyze_single, compile_and_run, tmp_path):
+    """Trace borrowed arguments, writable parameters and independent pattern owners."""
+    fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/assignment_ownership/main.l0"
+    _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+
+
 def test_evaluation_order_pending_owners(analyze_single, compile_and_run, tmp_path):
     """Balance captured borrows, abandoned fields and with resources across propagation."""
     fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/evaluation_order/main.l0"
@@ -372,7 +401,7 @@ def test_trace_arc_case_scrutinee_unwrap_retains(
 def test_trace_arc_match_scrutinee_enum_unwrap_retains(
     analyze_single, compile_and_run, tmp_path
 ):
-    """`match (value? as Value)` must retain the string-bearing scrutinee copy."""
+    """Track the two payload owners separately from the unwrapped scrutinee."""
     ok, _stdout, _stderr, arc = _compile_with_trace_arc(
         analyze_single,
         compile_and_run,
@@ -416,6 +445,10 @@ def test_trace_arc_match_scrutinee_enum_unwrap_retains(
     assert [(e["op"], e["action"], e["rc_before"], e["rc_after"]) for e in heap] == [
         ("retain", "retain", "1", "2"),
         ("retain", "retain", "2", "3"),
+        ("release", "keep", "3", "2"),
+        ("retain", "retain", "2", "3"),
+        ("retain", "retain", "3", "4"),
+        ("release", "keep", "4", "3"),
         ("release", "keep", "3", "2"),
         ("release", "keep", "2", "1"),
         ("release", "free", "1", "0"),

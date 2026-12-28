@@ -18,6 +18,7 @@ import c_emitter.stmt;
 import c_emitter.type_names;
 import c_emitter.types;
 import dea_prelude;
+import locals;
 import sem_context;
 import signatures.tables;
 import scope_context;
@@ -36,7 +37,7 @@ import backend.state;
  * @param var_ty Resolved type of the predeclared variable.
  */
 func be_emit_with_cleanup_header_let_assign(self: Backend*, stmt: StmtNode*, var_ty: Type*) {
-    let c_var_name = cem_mangle_identifier(stmt.name);
+    let c_var_name = be_local_name(self, stmt.name);
     let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_a, var_ty);
     cem_emit_assignment(self.emitter, c_var_name, c_value);
 }
@@ -954,6 +955,59 @@ func be_emit_slice_descriptor(self: Backend*, expr: ExprNode*, expr_id: ExprId) 
 }
 
 /**
+ * Check whether caller storage protects this value throughout argument evaluation and the call.
+ *
+ * @param self Backend for the enclosing function.
+ * @param id Source argument expression.
+ * @return True only for a local value whose storage cannot be replaced through an alias.
+ */
+func be_has_call_owner(self: Backend*, id: ExprId) -> bool {
+    let arena = be_current_expr_arena(self);
+    let module_name = self.current_module as string;
+    // Fresh wrappers are handled before this query. Follow borrowed extractions
+    // through parentheses, identity casts and optional unwrapping.
+    let source = id;
+    while (true) {
+        let expr = expr_arena_get(arena, source);
+        let kind = ord(expr.kind);
+        if (kind != ord(EX_PAREN) && kind != ord(EX_CAST) && kind != ord(EX_TRY)) break;
+        source = expr.expr_a;
+    }
+    let root = analysis_storage_root(self.result, module_name, arena, source, true);
+    if (root < 0 || ord(expr_arena_get(arena, root).kind) != ord(EX_VAR_REF)) return false;
+    if (self.result.locals_result == null) return false;
+    let locals = self.result.locals_result as LocalsResult*;
+    let binding = spm_get(locals.expr_bindings, analysis_expr_key(module_name, root));
+    return binding != null && !(binding as LocalSymbol*).exposed;
+}
+
+/**
+ * Protect a borrowed argument through later arguments, invocation and callee cleanup.
+ *
+ * @param self Backend owning the surrounding cleanup scope.
+ * @param id Source expression.
+ * @param value Converted argument.
+ * @param ty Parameter type after conversion.
+ * @param capture Whether written argument order requires a snapshot.
+ * @return The protected value used for the call.
+ */
+func be_finalize_call_arg(self: Backend*, id: ExprId, value: string, ty: Type*, capture: bool) -> string {
+    if (analysis_has_arc_data(self.result, ty) && !be_inert_literal(self, id)) {
+        if (be_should_materialize_arc_temp(self, id, ty)) return be_materialize_arc_temp(self, value, ty);
+        if (be_has_call_owner(self, id)) {
+            if (!capture) return value;
+            let tmp = cem_fresh_tmp(self.emitter, "arg");
+            cem_emit_temp_decl(self.emitter, cem_emit_type(ty), tmp, value);
+            return tmp;
+        }
+        let copy = be_emit_copy_expr_with_retains(self, value, ty);
+        sc_add_owned(self.current_scope as ScopeContext*, copy, ty);
+        return copy;
+    }
+    return be_finalize_operand(self, id, value, ty, capture);
+}
+
+/**
  * Lower positional arguments using the types of the corresponding parameters.
  *
  * Ordinary variadic tail values are copied into an owning fixed-array temporary and
@@ -980,7 +1034,7 @@ func be_emit_positional_call_args(self: Backend*, expr: ExprNode*, func_ty: Type
             let arg_id = id_vec_get(args as VectorBase*, i);
             let expected = ptr_vec_get(params, i) as Type*;
             let c_arg = be_emit_expr_with_expected_type(self, arg_id, expected);
-            c_arg = be_finalize_operand(self, arg_id, c_arg, expected, i < boundary && !be_inert_literal(self, arg_id));
+            c_arg = be_finalize_call_arg(self, arg_id, c_arg, expected, i < boundary && !be_inert_literal(self, arg_id));
             sb_append(sb, c_arg);
         }
 
@@ -995,7 +1049,7 @@ func be_emit_positional_call_args(self: Backend*, expr: ExprNode*, func_ty: Type
         if (expr.has_spread_arg) {
             let spread_id = id_vec_get(args as VectorBase*, fixed_count);
             let spread_c = be_emit_expr_with_expected_type(self, spread_id, slice_ty);
-            spread_c = be_finalize_operand(self, spread_id, spread_c, slice_ty, false);
+            spread_c = be_finalize_call_arg(self, spread_id, spread_c, slice_ty, false);
             sb_append(sb, spread_c);
             return sb_to_string(sb);
         }
@@ -1240,11 +1294,11 @@ func be_emit_call(self: Backend*, expr_id: ExprId) -> string {
 
                             let capture = is_out_of_order || (i < boundary && !be_inert_literal(self, arg_id));
                             if (param_ty != null) {
-                                c_arg = be_finalize_operand(self, arg_id, c_arg, param_ty as Type*, capture);
+                                c_arg = be_finalize_call_arg(self, arg_id, c_arg, param_ty as Type*, capture);
                             } else {
                                 with (let arg_ty = be_expr_type(self, arg_id) => type_free_opt(arg_ty)) {
                                     if (arg_ty != null) {
-                                        c_arg = be_finalize_operand(self, arg_id, c_arg, arg_ty as Type*, capture);
+                                        c_arg = be_finalize_call_arg(self, arg_id, c_arg, arg_ty as Type*, capture);
                                     }
                                 }
                             }
@@ -1301,7 +1355,7 @@ func be_emit_call(self: Backend*, expr_id: ExprId) -> string {
                     let c_arg3 = be_emit_expr(self, arg_id2);
                     with (let arg_ty3 = be_expr_type(self, arg_id2) => type_free_opt(arg_ty3)) {
                         if (arg_ty3 != null) {
-                            c_arg3 = be_finalize_operand(self, arg_id2, c_arg3, arg_ty3 as Type*,
+                            c_arg3 = be_finalize_call_arg(self, arg_id2, c_arg3, arg_ty3 as Type*,
                                 i < boundary && !be_inert_literal(self, arg_id2));
                         }
                         sb_append(sb2, c_arg3);
@@ -1553,7 +1607,7 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
         EX_VAR_REF => {
             let res = analysis_get_var_ref_resolution(self.result, self.current_module as string, expr_id);
             if (res != null && (res as int) == ord(VAR_RES_LOCAL)) {
-                return cem_emit_var_ref(cem_mangle_identifier(expr.text_value));
+                return cem_emit_var_ref(be_local_name(self, expr.text_value));
             }
 
             let sym = be_lookup_symbol(self, expr.text_value, expr.module_path, expr.name_qualifier);
@@ -1789,7 +1843,7 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                     if (be_scope_chain_has_cleanup(self)) {
                         cem_emit_if_header(self.emitter, cem_emit_condition_pointer_null_check(tmp, "=="));
                         cem_emit_block_start(self.emitter);
-                        be_emit_cleanup_for_return(self, null);
+                        be_emit_cleanup_for_return(self, null, null);
                         cem_emit_return_stmt(self.emitter, ret_none);
                         cem_emit_block_end(self.emitter);
                     } else {
@@ -1801,7 +1855,7 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 if (be_scope_chain_has_cleanup(self)) {
                     cem_emit_if_header(self.emitter, cem_emit_null_check_eq(tmp));
                     cem_emit_block_start(self.emitter);
-                    be_emit_cleanup_for_return(self, null);
+                    be_emit_cleanup_for_return(self, null, null);
                     cem_emit_return_stmt(self.emitter, ret_none);
                     cem_emit_block_end(self.emitter);
                 } else {
@@ -1818,14 +1872,23 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
  *
  * @param self Backend state to update.
  * @param scope Scope carrying `with` cleanup state.
+ * @param pending Saved return value to release only on a superseding exit.
  */
-func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*) {
+func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pending: string?) {
     if (scope.with_cleanup_block < 0 && !sc_has_inline_cleanup(scope)) {
         return;
     }
 
     let old = scope.with_cleanup_in_progress;
     scope.with_cleanup_in_progress = true;
+    // Already-unwound scopes must not run again on a superseding exit.
+    let saved = self.current_scope;
+    self.current_scope = scope;
+    if (pending != null && analysis_has_arc_data(self.result, self.current_func_result as Type*)) {
+        // A superseding exit releases this result. Fallthrough transfers it to the caller.
+        let abandoned = be_push_scope(self);
+        sc_add_owned(abandoned, pending as string, self.current_func_result as Type*);
+    }
     cem_emit_block_start(self.emitter);
     let cleanup_scope = be_push_scope(self);
 
@@ -1843,6 +1906,7 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*) {
     }
     be_pop_scope(self);
     cem_emit_block_end(self.emitter);
+    self.current_scope = saved;
     scope.with_cleanup_in_progress = old;
 }
 
@@ -1850,14 +1914,15 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*) {
  * Emit cleanup required before returning from the current function.
  *
  * @param self Backend state to update.
- * @param returned_var Optional owned local to keep alive across cleanup.
+ * @param returned_var Owned local moved into the return value.
+ * @param pending Saved return value awaiting cleanup completion.
  */
-func be_emit_cleanup_for_return(self: Backend*, returned_var: string?) {
+func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: string?) {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
         if (((cur.with_cleanup_block >= 0) || sc_has_inline_cleanup(cur)) && !cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur);
+            be_emit_with_cleanup_from_scope(self, cur, pending);
         }
         for (let i = vec_size(cur.owned_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
@@ -1893,7 +1958,7 @@ func be_emit_cleanup_for_loop_exit(self: Backend*, is_break: bool) {
     while (scope != null) {
         let cur = scope as ScopeContext*;
         if (((cur.with_cleanup_block >= 0) || sc_has_inline_cleanup(cur)) && !cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur);
+            be_emit_with_cleanup_from_scope(self, cur, null);
         }
         for (let i = vec_size(cur.owned_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
@@ -1926,7 +1991,8 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (self.current_func_result == null) {
             be_ice("[ICE-1293] backend missing current function result type");
         }
-        let returned_var = be_lookup_owned_local_name(self, stmt.expr_a);
+        let returned_var: string? = null;
+        if (inline_cleanup < 0) returned_var = be_lookup_owned_local_name(self, stmt.expr_a);
         let c_value = "";
         if (returned_var != null) {
             c_value = be_emit_expr_with_expected_type(self, stmt.expr_a, self.current_func_result as Type*);
@@ -1939,7 +2005,7 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (be_scope_chain_has_cleanup(self)) {
             let ret_tmp = cem_fresh_tmp(self.emitter, "ret");
             cem_emit_temp_decl(self.emitter, cem_emit_type(self.current_func_result as Type*), ret_tmp, c_value);
-            be_emit_cleanup_for_return(self, returned_var);
+            be_emit_cleanup_for_return(self, returned_var, ret_tmp);
             cem_emit_return_stmt(self.emitter, ret_tmp);
         } else {
             cem_emit_return_stmt(self.emitter, c_value);
@@ -1949,11 +2015,73 @@ func be_emit_return_stmt_with_inline_cleanup(
             sc_push_inline_cleanup(inline_scope as ScopeContext*, inline_cleanup);
         }
         if (be_scope_chain_has_cleanup(self)) {
-            be_emit_cleanup_for_return(self, null);
+            be_emit_cleanup_for_return(self, null, null);
         }
         cem_emit_return_void_stmt(self.emitter);
     }
     self.next_stmt_unreachable = true;
+}
+
+/**
+ * Evaluate a match or case operand once and register any owned temporary.
+ * Each owner needs a distinct name because a nested arm can unwind both scopes.
+ *
+ * @param self Backend state to update.
+ * @param expr_id Operand to evaluate.
+ * @param ty Resolved operand type.
+ * @param scope Scope responsible for releasing the temporary.
+ * @return Name used to select arms and extract payloads.
+ */
+func be_emit_scrutinee(self: Backend*, expr_id: ExprId, ty: Type*, scope: ScopeContext*) -> string {
+    let value = be_emit_expr(self, expr_id);
+    if (be_is_place_expr(self, expr_id) || !analysis_has_arc_data(self.result, ty)) {
+        cem_emit_match_scrutinee_decl(self.emitter, cem_emit_type(ty), value);
+        return "_scrutinee";
+    }
+    let name = cem_fresh_tmp(self.emitter, "scrutinee");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(ty), name, value);
+    if (be_is_borrowed_extraction(self, expr_id)) {
+        be_emit_retain_for_copied_value(self, name, ty);
+    }
+    sc_add_owned(scope, name, ty);
+    return name;
+}
+
+/**
+ * Emit one match-pattern payload binding set.
+ *
+ * @param self Backend state to update.
+ * @param pattern_id Pattern id to inspect.
+ * @param enum_type Scrutinee enum type.
+ * @param scrutinee Name of the selected value.
+ */
+func be_emit_pattern_bindings(self: Backend*, pattern_id: PatternId, enum_type: Type*, scrutinee: string) {
+    let pattern = pattern_arena_get(be_current_unit(self).parse_result.pattern_arena, pattern_id);
+    if (ord(pattern.kind) != ord(PT_VARIANT)) {
+        return;
+    }
+
+    let enum_info = sig_lookup_enum_info(self.result.signatures as SignatureTables*, enum_type.module_name, enum_type.name);
+    if (enum_info == null) {
+        return;
+    }
+
+    let variant_info = cem_find_enum_variant_info(enum_info as EnumInfo*, pattern.name);
+    if (variant_info == null || pattern.vars == null) {
+        return;
+    }
+
+    let info2 = variant_info as EnumVariantInfo*;
+    for (let i = 0; i < sv_size(pattern.vars as StringVector*); i = i + 1) {
+        let field_ty = ptr_vec_get(info2.field_types, i) as Type*;
+        let c_name = be_bind_local(self, sv_get(pattern.vars as StringVector*, i), field_ty);
+        cem_emit_let_decl(self.emitter, cem_emit_type(field_ty), c_name,
+            cem_emit_pattern_binding_init(scrutinee, pattern.name,
+                sv_get(info2.field_names, i)));
+        if (analysis_has_arc_data(self.result, field_ty)) {
+            be_emit_retain_for_copied_value(self, c_name, field_ty);
+        }
+    }
 }
 
 /**
@@ -1970,16 +2098,9 @@ func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
 
         cem_emit_block_start(self.emitter);
         let outer_scope = be_push_scope(self);
-        let c_scrutinee_expr = be_emit_expr(self, stmt.expr_a);
-        cem_emit_match_scrutinee_decl(self.emitter, cem_emit_type(scrutinee_ty as Type*), c_scrutinee_expr);
-        if (be_is_borrowed_extraction(self, stmt.expr_a) && analysis_has_arc_data(self.result, scrutinee_ty as Type*)) {
-            be_emit_retain_for_copied_value(self, "_scrutinee", scrutinee_ty as Type*);
-        }
-        if (!be_is_place_expr(self, stmt.expr_a) && analysis_has_arc_data(self.result, scrutinee_ty as Type*)) {
-            sc_add_owned(outer_scope, "_scrutinee", scrutinee_ty as Type*);
-        }
+        let scrutinee = be_emit_scrutinee(self, stmt.expr_a, scrutinee_ty as Type*, outer_scope);
 
-        cem_emit_match_switch_start(self.emitter, "_scrutinee");
+        cem_emit_match_switch_start(self.emitter, scrutinee);
         let arms = stmt.match_arms as VectorBase*;
         let unreachable_arms = 0;
         for (let i = 0; i < vec_size(arms); i = i + 1) {
@@ -2001,7 +2122,7 @@ func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
             let arm_scope = be_push_scope(self);
             self.next_stmt_unreachable = false;
             if (ord(pattern.kind) == ord(PT_VARIANT) && ord((scrutinee_ty as Type*).kind) == ord(TY_ENUM)) {
-                be_emit_pattern_bindings(self, arm.pattern, scrutinee_ty as Type*, arm_scope);
+                be_emit_pattern_bindings(self, arm.pattern, scrutinee_ty as Type*, scrutinee);
             }
             be_emit_scoped_stmt_body(self, arm.body);
             if (!self.next_stmt_unreachable) {
@@ -2039,14 +2160,7 @@ func be_emit_case_stmt(self: Backend*, stmt: StmtNode*) {
 
         cem_emit_block_start(self.emitter);
         let outer_scope = be_push_scope(self);
-        let c_scrutinee_expr = be_emit_expr(self, stmt.expr_a);
-        cem_emit_match_scrutinee_decl(self.emitter, cem_emit_type(scrutinee_ty as Type*), c_scrutinee_expr);
-        if (be_is_borrowed_extraction(self, stmt.expr_a) && analysis_has_arc_data(self.result, scrutinee_ty as Type*)) {
-            be_emit_retain_for_copied_value(self, "_scrutinee", scrutinee_ty as Type*);
-        }
-        if (!be_is_place_expr(self, stmt.expr_a) && analysis_has_arc_data(self.result, scrutinee_ty as Type*)) {
-            sc_add_owned(outer_scope, "_scrutinee", scrutinee_ty as Type*);
-        }
+        let scrutinee = be_emit_scrutinee(self, stmt.expr_a, scrutinee_ty as Type*, outer_scope);
 
         let arms = stmt.case_arms as VectorBase*;
         let total_arms = vec_size(arms);
@@ -2063,12 +2177,12 @@ func be_emit_case_stmt(self: Backend*, stmt: StmtNode*) {
                 let cond = "";
                 if (type_is_builtin(scrutinee_ty as Type*, "string")) {
                     let c_literal = be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*);
-                    cond = cem_emit_string_equals_call("_scrutinee", c_literal);
+                    cond = cem_emit_string_equals_call(scrutinee, c_literal);
                 } else if (be_case_literal_is_always_false(self, scrutinee_ty as Type*, arm.literal)) {
                     cond = "false";
                 } else {
                     let c_literal2 = be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*);
-                    cond = "_scrutinee == " + c_literal2;
+                    cond = scrutinee + " == " + c_literal2;
                 }
                 if (i == 0) {
                     cem_emit_if_header(self.emitter, cond);
@@ -2105,7 +2219,7 @@ func be_emit_case_stmt(self: Backend*, stmt: StmtNode*) {
                 cem_emit_block_end(self.emitter);
             }
         } else {
-            cem_emit_switch_start(self.emitter, "_scrutinee");
+            cem_emit_switch_start(self.emitter, scrutinee);
             for (let i = 0; i < vec_size(arms); i = i + 1) {
                 let arm = ptr_vec_get(arms, i) as CaseArm*;
                 cem_emit_case_label(self.emitter, be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*));
@@ -2236,7 +2350,7 @@ func be_emit_with_stmt(self: Backend*, stmt: StmtNode*) {
     cem_emit_block_end(self.emitter);
 
     if (!body_unreachable) {
-        be_emit_with_cleanup_from_scope(self, with_scope);
+        be_emit_with_cleanup_from_scope(self, with_scope, null);
         be_emit_cleanup_at_scope_exit(self, with_scope);
     }
     self.next_stmt_unreachable = body_unreachable;
@@ -2435,17 +2549,10 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             if (var_ty == null) {
                 be_ice("[ICE-1170] missing inferred type for let initializer '" + stmt.name + "'");
             }
-            let c_name = cem_mangle_identifier(stmt.name);
             let c_type = cem_emit_type(var_ty as Type*);
             let c_init = be_emit_owned_expr_with_expected_type(self, stmt.expr_a, var_ty as Type*);
+            let c_name = be_bind_local(self, stmt.name, var_ty as Type*);
             cem_emit_let_decl(self.emitter, c_type, c_name, c_init);
-            if (self.current_scope != null) {
-                if (analysis_has_arc_data(self.result, var_ty as Type*)) {
-                    sc_add_owned(self.current_scope as ScopeContext*, c_name, var_ty as Type*);
-                } else {
-                    sc_add_declared(self.current_scope as ScopeContext*, c_name, var_ty as Type*);
-                }
-            }
             self.next_stmt_unreachable = false;
             type_free(var_ty as Type*);
         }

@@ -205,6 +205,30 @@ keeps exact-base validation and hash-miss overflow/alignment checks; in `--unche
 and trusts the `unsafe func` contract. Once the destination slot is identified, every mode must retain the incoming
 ARC-managed value before releasing the overwritten contents of that slot.
 
+### Call arguments, by-value parameters and pattern bindings
+
+The caller keeps each borrowed ARC value alive from its evaluation through later arguments, the call and the callee's
+cleanup. In `replace(p, *p)`, overwriting `*p` inside `replace` cannot invalidate the original string passed as the
+second argument. This applies even to the last argument and to functions whose bodies are unavailable. If a later
+argument propagates absence, the caller cleans up the values already acquired.
+
+An existing owner suffices when it covers the entire borrow. A local string can normally be passed directly. A read
+through a pointer or from a module variable may need a retained copy. A retained ARC payload does not extend the
+lifetime of a manually managed allocation containing it.
+
+A read-only parameter borrows its value. A by-value parameter that can be replaced, in whole or through an embedded
+field, acquires its own ARC references on entry. Updating `box.inner.text` therefore leaves the caller's copy intact. A
+write through a pointer changes its pointee and gives the parameter no ownership of that pointee. A same-named local has
+independent storage.
+
+The same rule applies to fixed-array elements. Creating a mutable slice of a parameter's own array exposes that storage
+to replacement and requires defensive ownership. A slice parameter still refers to its caller's backing. Passing an
+array value alongside a view into it protects the original ARC elements throughout the call.
+
+A `match` payload binding owns its ARC data from arm entry. Replacing either the binding or the source enum does not
+invalidate the other. Each exit releases the arm's owners except for ownership transferred to the result. If a `with`
+cleanup replaces a pending return, it also discards the saved result.
+
 ## 5. Optional Unwrap
 
 When you unwrap `string?` with `opt as string`, the resulting `string` is ownership-stabilized by the backend.
