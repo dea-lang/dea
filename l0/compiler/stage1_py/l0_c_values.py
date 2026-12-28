@@ -247,6 +247,7 @@ class CValues:
         c_required_size: str,
         c_required_align: str,
         access_mode: str = "_RT_ACCESS_READ",
+        pending: str | None = None,
     ) -> str:
         """Emit a runtime-checked pointer access expression.
 
@@ -256,8 +257,9 @@ class CValues:
         site = self.names.fresh_tmp("site")
         self.state.out.emit(f"static _rt_ptr_site {site};")
         self.state.restore_active_line_directive()
+        helper = f"_rt_capture_ptr_site(&{pending}, " if pending else "_rt_check_ptr_site("
         return (
-            f"(({c_ptr_type})_rt_check_ptr_site(&{site}, (void*)({c_ptr_expr}), "
+            f"(({c_ptr_type}){helper}&{site}, (void*)({c_ptr_expr}), "
             f"(l0_int)({c_required_size}), (l0_int)({c_required_align}), "
             f"{access_mode}, __FILE__, __LINE__))"
         )
@@ -270,13 +272,15 @@ class CValues:
         c_element_size: str,
         c_required_align: str,
         access_mode: str = "_RT_ACCESS_READ",
+        pending: str | None = None,
     ) -> str:
         """Emit a runtime-checked indexed pointer access expression."""
         site = self.names.fresh_tmp("site")
         self.state.out.emit(f"static _rt_ptr_site {site};")
         self.state.restore_active_line_directive()
+        helper = f"_rt_capture_index_ptr_site(&{pending}, " if pending else "_rt_check_index_ptr_site("
         return (
-            f"(({c_ptr_type})_rt_check_index_ptr_site(&{site}, (void*)({c_base_expr}), "
+            f"(({c_ptr_type}){helper}&{site}, (void*)({c_base_expr}), "
             f"(l0_int)({c_index_expr}), (l0_int)({c_element_size}), "
             f"(l0_int)({c_required_align}), {access_mode}, __FILE__, __LINE__))"
         )

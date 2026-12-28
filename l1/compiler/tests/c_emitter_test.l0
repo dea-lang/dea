@@ -620,10 +620,10 @@ func test_emitter_runtime_call_contracts() {
     assert(cem_emit_deref_lvalue("take_a ? a : b") == "(*(take_a ? a : b))", "dereference operand grouping");
     let direct = cem_emit_checked_ptr_access(
         emitter, "ptr", "dea_int*", "sizeof(dea_int)", "_RT_ALIGNOF(dea_int)",
-        "_RT_ACCESS_READ");
+        "_RT_ACCESS_READ", "");
     let indexed = cem_emit_checked_ptr_index_access(
         emitter, "base", "index", "dea_byte*", "sizeof(dea_byte)",
-        "_RT_ALIGNOF(dea_byte)", "_RT_ACCESS_WRITE", true);
+        "_RT_ALIGNOF(dea_byte)", "_RT_ACCESS_WRITE", true, "");
     let drop_begin = cem_emit_drop_begin_expr(
         "owned", "struct __deaM4demoS3Box*", "sizeof(struct __deaM4demoS3Box)",
         "_RT_ALIGNOF(struct __deaM4demoS3Box)");

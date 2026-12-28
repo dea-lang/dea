@@ -5,8 +5,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import ntpath
 import os
 from pathlib import Path
+import posixpath
 import shutil
 import signal
 import subprocess
@@ -206,6 +208,33 @@ def test_panic_termination(target: native.Target, tmp_path: Path, monkeypatch, p
     result.stderr = b"division by zero\r\n"
     with pytest.raises(native.Failure, match="expected Software Failure: division by zero"):
         native.invoke(*args, panic="division by zero")
+
+
+@pytest.mark.parametrize(("platform", "path"), [
+    ("posix", b"/dir with spaces/example.l1"),
+    ("nt", rb"C:\dir with spaces/mixed\example.l1"),
+    ("nt", rb"\\server\share\dir with spaces/example.l1"),
+])
+def test_runtime_failure_order_and_site(target: native.Target, tmp_path: Path, monkeypatch, platform, path):
+    """Distinguish competing failures by operand markers and the actual access site."""
+    result = subprocess.CompletedProcess(
+        ["probe"], 3 if platform == "nt" else -signal.SIGABRT, b"12",
+        b"Software Failure: assignment backing changed\n  released at: example.l1:7\n"
+        b"  accessed at: " + path + b":11\r\n",
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: result)
+    monkeypatch.setattr(native, "os", SimpleNamespace(name=platform, path=ntpath if platform == "nt" else posixpath))
+    args = (target, "example", "run", tmp_path, ["probe"])
+    native.invoke(*args, panic="assignment backing changed", stdout=b"12", access=("example.l1", 11))
+    with pytest.raises(native.Failure, match="expected access"):
+        native.invoke(*args, panic="assignment backing changed", access=("example.l1", 7))
+    with pytest.raises(native.Failure, match="expected access"):
+        native.invoke(*args, panic="assignment backing changed", access=("other.l1", 11))
+    with pytest.raises(native.Failure, match="expected stdout"):
+        native.invoke(*args, panic="assignment backing changed", stdout=b"1")
+    result.stderr = b"Software Failure: wrong first failure\n" + result.stderr
+    with pytest.raises(native.Failure, match="expected Software Failure"):
+        native.invoke(*args, panic="assignment backing changed", access=("example.l1", 11))
 
 
 @pytest.mark.parametrize("jobs", [1, 3])

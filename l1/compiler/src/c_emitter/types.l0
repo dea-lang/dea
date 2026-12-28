@@ -5,6 +5,7 @@
 
 module c_emitter.types;
 
+import std.text;
 import types;
 import c_emitter.abi;
 import c_emitter.state;
@@ -173,4 +174,22 @@ func cem_emit_zero_initializer(let_type: Type*) -> string {
         return "NULL";
     }
     return "0";
+}
+
+/**
+ * Declare fixed array storage with every adjacent dimension in C order.
+ *
+ * @param typ Fixed array type.
+ * @param name Field or local typedef name.
+ * @return Raw array declaration without its terminator.
+ */
+func cem_raw_array_declaration(typ: Type*, name: string) -> string {
+    with (let dims = sb_create() => sb_free(dims)) {
+        let cur = typ;
+        while (ord(cur.kind) == ord(TY_ARRAY)) {
+            sb_append(dims, "[" + int_to_string(cur.array_len) + "]");
+            cur = cur.inner as Type*;
+        }
+        return cem_emit_type(cur) + " " + name + sb_to_string(dims);
+    }
 }

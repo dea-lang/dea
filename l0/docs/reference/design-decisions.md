@@ -1,6 +1,6 @@
 # L0 Language and Runtime Design Decisions
 
-Version: 2026-12-19
+Version: 2026-12-28
 
 This document records rationale and policy decisions.
 
@@ -92,6 +92,9 @@ Key properties:
 - Checked accesses carry a read or write mode. Stores classify every pointer access on the store path as a write,
   including explicit dereference objects (`(*q).b = ...`) and nested embedded-struct chains (`q.inner.b = ...`), so
   read-only records reject those stores.
+- When an assignment selects tracked storage, the same allocation must remain live through replacement. Record reuse or
+  a new registration at the same address invalidates the selection. Both checked modes enforce this for recognized
+  backing, including after quarantine eviction. A fresh basic lookup can miss an interior address.
 - Dropped/freed user allocations pass through a bounded quarantine before their storage returns to the C allocator, so
   use-after-drop is reported with allocation and release locations while the record is quarantined. Heap string blocks
   are untracked and freed immediately on final ARC release: a dangling `rt_string_bytes_ptr` pointer is reported as

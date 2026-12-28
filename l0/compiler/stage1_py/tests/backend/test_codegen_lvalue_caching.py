@@ -133,17 +133,13 @@ def test_string_assignment_through_function_call_pointer(codegen_single):
     call_count = c_code.count(func_name)
     assert call_count == 1, f"Expected get_string_ptr() to be called once, but found {call_count} calls"
 
-    # The temp should be used for release and assign
-    # Find the temp variable name
-    temp_match = re.search(r"l0_ptr_\d+", c_code)
-    assert temp_match, "Could not find temp variable"
-    temp_name = temp_match.group(0)
-
-    # Should use the cached temp for both release and assignment through checked access.
-    assert c_code.count(f"(void*)({temp_name}), (l0_int)(sizeof") >= 2
-    assert "rt_string_release((*(((l0_string*)_rt_check_ptr_site" in c_code
-    assert re.search(r"^\s*\(\*\(\(\(l0_string\*\)_rt_check_ptr_site[^\n]+ = ", c_code, re.MULTILINE)
-    # Note: String literals don't need rt_string_retain (they're fresh values, not place exprs)
+    # A literal cannot invalidate the checked location. Release and store through
+    # the same slot instead of evaluating the check twice.
+    slot = re.search(r"l0_string\* (\w+) = &\(.*_rt_check_ptr_site\(", c_code)
+    assert slot, c_code
+    target = f"(*{slot[1]})"
+    assert c_code.index(f"rt_string_release({target});") < c_code.index(f"{target} = ")
+    assert c_code.count("_rt_check_ptr_site(") == 1
 
 
 def test_nested_dereference_with_side_effects(codegen_single):

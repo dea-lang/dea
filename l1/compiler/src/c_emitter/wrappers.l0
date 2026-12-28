@@ -298,15 +298,12 @@ func cem_emit_wrapper_struct(self: CEmitter*, name: string, tagged: bool, fields
  * @param typ Fixed-size array type.
  */
 func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
-    with (let dims = sb_create() => sb_free(dims)) {
-        let cur = typ;
-        while (ord(cur.kind) == ord(TY_ARRAY)) {
-            sb_append(dims, "[" + int_to_string(cur.array_len) + "]");
-            cur = cur.inner as Type*;
-        }
-        cem_emit_type_dependency(self, cur, true);
-        cem_emit_wrapper_struct(self, name, true, cem_emit_type(cur) + " data" + sb_to_string(dims) + ";");
+    let cur = typ;
+    while (ord(cur.kind) == ord(TY_ARRAY)) {
+        cur = cur.inner as Type*;
     }
+    cem_emit_type_dependency(self, cur, true);
+    cem_emit_wrapper_struct(self, name, true, cem_raw_array_declaration(typ, "data") + ";");
 }
 
 /**

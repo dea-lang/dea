@@ -573,6 +573,33 @@ class Lowering:
 
         return self.state._next_stmt_unreachable
 
+    def _preserves_backing(self, expr: Expr) -> bool:
+        """Prove that evaluation cannot call out or change an allocation lifetime.
+
+        Args:
+            expr: Right-hand side of the assignment.
+
+        Returns:
+            True for known reads and scalar operations only.
+        """
+        if isinstance(expr, (VarRef, IntLiteral, ByteLiteral, BoolLiteral, NullLiteral, StringLiteral)):
+            return True
+        if isinstance(expr, FieldAccessExpr):
+            return self._preserves_backing(expr.obj)
+        if isinstance(expr, UnaryOp):
+            return self._preserves_backing(expr.operand)
+        if isinstance(expr, ParenExpr):
+            return self._preserves_backing(expr.inner)
+        if isinstance(expr, BinaryOp):
+            for operand in (expr.left, expr.right):
+                ty = self.state.analysis.expr_types.get(id(operand))
+                if not isinstance(ty, BuiltinType) or ty.name not in ("int", "byte", "bool"):
+                    return False
+                if not self._preserves_backing(operand):
+                    return False
+            return True
+        return False
+
     def _emit_reassignment(self, stmt: AssignStmt) -> None:
         """Emit an assignment statement.
 
@@ -589,27 +616,43 @@ class Lowering:
         if src_ty is None or dst_ty is None:
             self.state.ice("[ICE-1240] missing inferred type for assignment", node=stmt)
 
-        # Handle complex lvalues: if the target contains side effects (like function calls),
-        # we must evaluate the pointer/object/index part ONCE to avoid multiple evaluation
-        # during the release/assign/retain sequence for ARC types.
-        c_target = self._emit_lvalue_with_caching(stmt.target)
+        out = self.state.emitter.statements
+        fresh = self.state.emitter.names.fresh_tmp
+        c_type = self.state.emitter.types.emit_type(dst_ty)
+        projected = not isinstance(stmt.target, VarRef)
+        pending = fresh("pending") if projected and not self._preserves_backing(stmt.value) else None
+        if pending:
+            out.emit_temp_decl("_rt_pending_access", pending, "{0}")
+        target = self._emit_lvalue_with_caching(stmt.target, pending)
+        if projected:
+            # Force every check and mutable target read before any RHS preparation.
+            self.state.emitter.values.state.restore_active_line_directive()
+            if pending:
+                out.emit_expr_stmt(f"_rt_select_slot(&{pending}, &({target}), sizeof({c_type}), __FILE__, __LINE__)")
+            else:
+                slot = fresh("slot")
+                out.emit_temp_decl(c_type + "*", slot, f"&({target})")
+                target = f"(*{slot})"
 
-        # Use _emit_expr_with_expected_type for type conversion
-        c_value = self._emit_owned_expr_with_expected_type(stmt.value, dst_ty)
-        if c_target is None or c_value is None:
-            self.state.ice("[ICE-1241] failed to emit assignment", node=stmt)
+        value = self._emit_owned_expr_with_expected_type(stmt.value, dst_ty)
+        arc = self.state.analysis.has_arc_data(dst_ty)
+        if pending or arc:
+            incoming = fresh("incoming")
+            out.emit_temp_decl(c_type, incoming, value)
+            value = incoming
+        if pending:
+            slot = fresh("slot")
+            self.state.emitter.values.state.restore_active_line_directive()
+            out.emit_temp_decl(
+                c_type + "*", slot,
+                f"_rt_resume_slot(&{pending}, sizeof({c_type}), _RT_ALIGNOF({c_type}), __FILE__, __LINE__)",
+            )
+            target = f"(*{slot})"
+        if arc:
+            self.lifetime._emit_value_cleanup(target, dst_ty)
+        out.emit_assignment(target, value)
 
-        if self.state.analysis.has_arc_data(dst_ty):
-            temp = self.state.emitter.names.fresh_tmp("tmp")
-            self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(dst_ty), temp, c_value)
-            self.lifetime._emit_value_cleanup(c_target, dst_ty)
-            self.state.emitter.statements.emit_assignment(c_target, temp)
-        else:
-            self.state.emitter.statements.emit_assignment(c_target, c_value)
-
-        return None
-
-    def _emit_lvalue_with_caching(self, target: Expr) -> str:
+    def _emit_lvalue_with_caching(self, target: Expr, pending: str | None = None) -> str:
         """Emit an lvalue expression, caching sub-expressions with side effects.
 
         For targets like `*(func_call())`, the pointer expression `func_call()` must
@@ -617,6 +660,7 @@ class Lowering:
 
         Args:
             target: The lvalue expression.
+            pending: Optional allocation evidence for the selected storage.
 
         Returns:
             A C lvalue expression string.
@@ -634,13 +678,13 @@ class Lowering:
                 ptr_temp = self.state.emitter.names.fresh_tmp("ptr")
                 c_ptr_expr = self._emit_expr(target.operand)
                 self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(ptr_ty), ptr_temp, c_ptr_expr)
-                checked_ptr = self.convert._emit_checked_pointer_expr(ptr_temp, ptr_ty, target.operand, "_RT_ACCESS_WRITE")
+                checked_ptr = self.convert._emit_checked_pointer_expr(ptr_temp, ptr_ty, target.operand, "_RT_ACCESS_WRITE", pending)
                 return self.state.emitter.values.emit_deref_lvalue(checked_ptr)
             ptr_ty = self.state.analysis.expr_types.get(id(target.operand))
             if ptr_ty is None:
                 self.state.ice("[ICE-1242] missing type for dereference operand", node=target.operand)
             checked_ptr = self.convert._emit_checked_pointer_expr(
-                self._emit_expr(target.operand), ptr_ty, target.operand, "_RT_ACCESS_WRITE"
+                self._emit_expr(target.operand), ptr_ty, target.operand, "_RT_ACCESS_WRITE", pending
             )
             return self.state.emitter.values.emit_deref_lvalue(checked_ptr)
 
@@ -654,20 +698,20 @@ class Lowering:
                 # The store lands inside the object's own storage, so the object
                 # must be emitted as an lvalue: inner pointer accesses keep
                 # write mode and no struct temp copy is introduced.
-                c_obj_expr = self._emit_lvalue_with_caching(target.obj)
+                c_obj_expr = self._emit_lvalue_with_caching(target.obj, pending)
                 return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, False)
             if self.state._has_side_effects(target.obj):
                 obj_temp = self.state.emitter.names.fresh_tmp("obj")
                 c_obj_expr = self._emit_expr(target.obj)
                 self.state.emitter.statements.emit_temp_decl(self.state.emitter.types.emit_type(obj_ty), obj_temp, c_obj_expr)
                 if obj_ptr_ty is not None:
-                    checked_obj = self.convert._emit_checked_pointer_expr(obj_temp, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE")
+                    checked_obj = self.convert._emit_checked_pointer_expr(obj_temp, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE", pending)
                     return self.state.emitter.values.emit_field_lvalue(checked_obj, target.field, True)
                 return self.state.emitter.values.emit_field_lvalue(obj_temp, target.field, False)
             c_obj_expr = self._emit_expr(target.obj)
             if obj_ptr_ty is not None:
                 c_obj_expr = self.convert._emit_checked_pointer_expr(
-                    c_obj_expr, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE"
+                    c_obj_expr, obj_ptr_ty, target.obj, "_RT_ACCESS_WRITE", pending
                 )
                 return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, True)
             return self.state.emitter.values.emit_field_lvalue(c_obj_expr, target.field, False)
@@ -696,19 +740,19 @@ class Lowering:
 
                 base_ty = self.state.analysis.expr_types.get(id(target.array))
                 if base_ty is not None and self.state._pointer_type_or_none(base_ty) is not None:
-                    return self.convert._emit_pointer_index_lvalue(c_base, c_index, base_ty, target)
+                    return self.convert._emit_pointer_index_lvalue(c_base, c_index, base_ty, target, pending=pending)
 
                 return self.state.emitter.values.emit_index_lvalue(c_base, c_index)
             c_base = self._emit_expr(target.array)
             c_index = self._emit_expr(target.index)
             base_ty = self.state.analysis.expr_types.get(id(target.array))
             if base_ty is not None and self.state._pointer_type_or_none(base_ty) is not None:
-                return self.convert._emit_pointer_index_lvalue(c_base, c_index, base_ty, target)
+                return self.convert._emit_pointer_index_lvalue(c_base, c_index, base_ty, target, pending=pending)
             return self.state.emitter.values.emit_index_lvalue(c_base, c_index)
 
         # Case 4: Parenthesized expression - unwrap and recurse
         if isinstance(target, ParenExpr):
-            return self._emit_lvalue_with_caching(target.inner)
+            return self._emit_lvalue_with_caching(target.inner, pending)
 
         # Default: no side effects, use normal emission
         return self._emit_expr(target)

@@ -593,9 +593,20 @@ Evaluate an indirect callee before its arguments. Named arguments follow written
 declaration order. Labels determine where each result goes. Array literal elements and packed variadic arguments also
 follow written order.
 
-For an indexed assignment, evaluate the base once, then evaluate the index and complete its bounds or offset check
-before the right-hand side. A fixed-array assignment writes through the selected storage. A slice access uses the
-original descriptor's length and data pointer even when a later operand changes the descriptor or index variable.
+Select an assignment target once, from left to right, before evaluating the right-hand side. Finish the required
+destination checks first. In `holder.child.value = redirect(holder, other)`, the selected child receives the value even
+if `redirect` changes `holder.child`. Naming a whole binding for replacement does not read its old value. The same order
+applies in a `for` update.
+
+If `?` propagates from either operand, preserve completed effects, skip the rest of the assignment and run the usual
+cleanups. An invalid target detected during selection fails even if the right-hand side would have propagated. When
+evaluation resumes after a possible invalidation, validate the selected storage before using it again. A skipped store
+needs no final check.
+
+For indexed reads and writes, select the base before the index. Keep the original data pointer and length of a slice.
+After the index completes, check the identity of known backing before converting the offset or checking bounds. An error
+or propagation inside the index stops evaluation there. All required conversions and bounds checks precede the
+assignment value, including in `--unchecked` mode.
 
 The right operand of `&&` runs only when the left is true. The right operand of `||` runs only when the left is false.
 If `?` propagates absence, skip the remaining operands and the enclosing operation. Run the usual cleanup for acquired

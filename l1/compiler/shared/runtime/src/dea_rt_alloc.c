@@ -1356,13 +1356,16 @@ static void _rt_track_alloc_record_kind(
         _rt_panic_fmt("runtime allocation tracker: duplicate allocation address %p", ptr);
     }
 
+    if (_rt_alloc_next_generation == UINT64_MAX) {
+        _rt_panic("allocation generation exhausted");
+    }
+
     _rt_alloc_record_cold *cold = NULL;
     _rt_alloc_record *rec = _rt_rec_new(&cold);
 
     rec->base = ptr;
     rec->size = size == 0 ? 1u : size;
     rec->generation = _rt_alloc_next_generation++;
-    if (_rt_alloc_next_generation == 0) _rt_alloc_next_generation = 1;
     rec->state = _RT_ALLOC_LIVE;
     rec->read_only = read_only ? 1u : 0u;
     rec->mem_kind = (uint8_t)mem_kind;
@@ -1728,6 +1731,7 @@ void *_rt_check_ptr_site_slow(_rt_ptr_site *site, void *ptr, dea_int required_si
     }
 
 #ifdef DEA_RT_CHECK_BASIC
+    if (site) site->owner = NULL;
     _rt_check_ptr_align(ptr, need_align, loc_file, loc_line);
     return ptr;
 #else
@@ -1774,18 +1778,34 @@ void *_rt_check_index_ptr_site_slow(_rt_ptr_site *site, void *base_ptr, dea_int 
     size_t need_align = _rt_required_align(required_align);
     int mode = _rt_index_access_mode(access_mode);
 
-    _rt_alloc_record *owner = _rt_alloc_table_lookup(base_ptr);
+
+    /* Single-threaded tracker. A removal cannot turn a miss into a hit.
+     * Every insertion advances the generation, including in-place reallocation. */
+    static struct {
+        uintptr_t address;
+        uint64_t generation;
+    } misses[16];
+    const uintptr_t key = (uintptr_t)base_ptr;
+    const unsigned bucket = (unsigned)((key >> 2) & 15u);
+    const int cacheable = (access_mode & _RT_ACCESS_UNTRACKED_OK) != 0;
+    _rt_alloc_record *owner = NULL;
+    if (!cacheable || misses[bucket].generation != _rt_alloc_next_generation || misses[bucket].address != key) {
+        owner = _rt_alloc_table_lookup(base_ptr);
 #ifndef DEA_RT_CHECK_BASIC
-    if (owner == NULL) {
-        owner = _rt_alloc_tree_find_containing(base_ptr, 1);
-    }
+        if (!owner) owner = _rt_alloc_tree_find_containing(base_ptr, 1);
 #endif
+        if (cacheable && !owner) {
+            misses[bucket].address = key;
+            misses[bucket].generation = _rt_alloc_next_generation;
+        }
+    }
     if (owner == NULL) {
 #ifdef DEA_RT_CHECK_BASIC
         {
 #else
         if (_rt_index_allows_untracked(access_mode)) {
 #endif
+            if (site) site->owner = NULL;
             uintptr_t base_addr = (uintptr_t)base_ptr;
             if (index_offset > UINTPTR_MAX - base_addr) {
                 _rt_panic_invalid_access("pointer index outside allocation", base_ptr, loc_file, loc_line);

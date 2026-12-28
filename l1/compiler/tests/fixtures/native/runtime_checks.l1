@@ -24,6 +24,72 @@ func tick(calls: int*) -> int {
 }
 
 /**
+ * Flush an operand marker to standard output.
+ *
+ * @param marker Digit to record.
+ * @return Original marker.
+ */
+extern func fixture_event(marker: int) -> int;
+
+/**
+ * Select the target once.
+ *
+ * @param p Storage to select.
+ * @return The same pointer.
+ */
+func select_cell(p: int*) -> int* {
+    fixture_event(1);
+    return p;
+}
+
+/**
+ * Report the effect that a failed early check must suppress.
+ *
+ * @return Absence.
+ */
+func absent_rhs() -> int? {
+    fixture_event(2);
+    return null;
+}
+
+/**
+ * Attempt a store with a propagating RHS.
+ *
+ * @param p Already released storage.
+ * @return Presence only on a completed store.
+ */
+func early_check(p: int*) -> int? {
+    *select_cell(p) = absent_rhs()?; // access: early_absent
+    return 0;
+}
+
+/**
+ * Register a still-live foreign buffer after an untracked access.
+ *
+ * @param p Base of the unregistered buffer.
+ * @return Proposed value for the forbidden write.
+ */
+unsafe func make_readonly(p: int*) -> int {
+    fixture_event(2);
+    rt_register_foreign(p as void*, sizeof(int[2]), true);
+    return 9;
+}
+
+/**
+ * Replace or remove the registration while keeping the bytes alive.
+ *
+ * @param p Registered base.
+ * @param renew Whether to install another registration at that base.
+ * @return Invalid index or a scalar right-hand side.
+ */
+unsafe func retire(p: int*, renew: bool) -> int {
+    fixture_event(2);
+    rt_unregister_foreign(p as void*);
+    if (renew) rt_register_foreign(p as void*, sizeof(int), false);
+    return 9;
+}
+
+/**
  * Return the fixture's writable foreign cell.
  *
  * @return Borrowed static storage, initially 7.
@@ -151,6 +217,19 @@ unsafe func probe(op: string, zero: int) -> int {
         *p = 'X';
         return 1;
     }
+    if (op == "early_absent") {
+        let p = new int(7);
+        let alias = p;
+        drop p;
+        let result = early_check(alias);
+        if (result == null) return 1;
+        return 2;
+    }
+    if (op == "early_readonly") {
+        let p = rt_string_bytes_ptr("Hi");
+        *p = fixture_event(3) as byte; // access: early_readonly
+        return 1;
+    }
     if (op == "stale") {
         let p = new int(7);
         let alias = p;
@@ -183,8 +262,50 @@ unsafe func probe(op: string, zero: int) -> int {
         rt_unregister_foreign(raw);
         return 1;
     }
+    if (op == "array_read_lost" || op == "array_write_lost" || op == "slice_write_lost" ||
+        op == "slice_read_lost" || op == "slice_interior" || op == "late_readonly" ||
+        op == "raw_offset_lost") {
+        let p = fixture_foreign();
+        rt_register_foreign(p as void*, sizeof(int[2]), false);
+        let row = (p as void*) as int[2]*;
+        let view = slice(*row);
+        if (op == "late_readonly") {
+            rt_unregister_foreign(p as void*);
+            view[0] = 5;
+            fixture_event(view[0]);
+            view[0] = make_readonly(p); // access: late_readonly
+        }
+        if (op == "array_read_lost") {
+            return (*row)[retire(p, false)]; // access: array_read_lost
+        }
+        if (op == "array_write_lost") {
+            (*row)[retire(p, false)] = fixture_event(3); // access: array_write_lost
+        }
+        if (op == "slice_read_lost") {
+            return view[retire(p, true)]; // access: slice_read_lost
+        }
+        if (op == "slice_write_lost") {
+            view[retire(p, false)] = fixture_event(3); // access: slice_write_lost
+        }
+        if (op == "slice_interior") {
+            slice(*row, 1, 1)[0] = retire(p, false); // access: slice_interior
+        }
+        if (op == "raw_offset_lost") {
+            let wide: long = 4294967296;
+            p[(retire(p, false) as long) + wide] = fixture_event(3); // access: raw_offset_lost
+        }
+        return 1;
+    }
     let foreign = fixture_foreign();
     rt_register_foreign(foreign as void*, sizeof(int), false);
+    if (op == "renew_rhs") {
+        *select_cell(foreign) = retire(foreign, true); // access: renew_rhs
+        return 1;
+    }
+    if (op == "missing_rhs") {
+        *select_cell(foreign) = retire(foreign, false); // access: missing_rhs
+        return 1;
+    }
     if (op == "conflict") { rt_register_foreign(foreign as void*, sizeof(int), true); }
     rt_register_foreign(foreign as void*, sizeof(int), false);
     if (op == "reallocate") {

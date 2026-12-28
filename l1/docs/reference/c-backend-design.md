@@ -351,6 +351,30 @@ Implemented lowering currently includes:
 - variadic direct and indirect calls, including empty descriptors, scope-owned fixed-array packs, and pass-through
   `pack...` slice forwarding
 
+## Assignment selection and validation
+
+The backend materializes the destination before lowering the right-hand side. A simple binding already identifies its
+slot. For a projection with a provably harmless interval, a checked address suffices. Otherwise the generated code keeps
+a local `_rt_pending_access`. It copies the stable tracker record and generation from the successful check, then saves
+the final byte offset with `_rt_select_slot`. A recursive call can update the static site cache without changing that
+copy.
+
+After a successful right-hand side, `_rt_resume_slot` checks liveness and generation before deriving an address. It
+checks the extent, alignment and write permission before ARC cleanup or storage. The tracker stops before its generation
+counter could wrap. An untracked lookup does not erase earlier evidence. The runtime can check for a new registration
+when a previously untracked access resumes.
+
+The indexed read and write paths capture a slice or raw base before an effectful index. A fixed array preserves the
+enclosing address through embedded fields, nested rows and inline slice ranges. `_rt_confirm_access` runs after a
+completed index and before conversion or bounds checks. Slice lookup misses are cached by address and the next
+registration generation. In the single-threaded tracker every insertion advances that generation and deletion alone
+cannot create a hit. The slice representation is unchanged.
+
+Adjacent fixed dimensions use raw C array rows. A whole-row store selects the actual row type and size. An indexed row
+used as a value copies into the array wrapper before the usual retain-on-copy logic. After revalidation, cleanup walks
+the current row in reverse order and `memcpy` transfers the secured elements into that row. Direct indexing and mutable
+slice creation continue to use original storage.
+
 ## Ownership and Cleanup Model
 
 The backend is responsible for scheduling cleanup; the emitter materializes the concrete C.

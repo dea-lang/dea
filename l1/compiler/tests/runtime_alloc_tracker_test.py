@@ -50,6 +50,15 @@ dea_int rt_strlen(dea_string str) {{ (void)str; return 0; }}
 
 int main(void) {{
     if (_RT_ALIGNOF(dea_int) != offsetof(struct align_dea_int_probe, value)) return 3;
+#ifdef TEST_GENERATION_EXHAUSTION
+    int a, b;
+    _rt_alloc_next_generation = UINT64_MAX - 1;
+    rt_register_foreign(&a, sizeof(a), 0);
+    rt_register_foreign(&a, sizeof(a), 0);
+    if (_rt_alloc_next_generation != UINT64_MAX) return 1;
+    rt_register_foreign(&b, sizeof(b), 0);
+    return 2;
+#endif
     static void *live[CHURN_WINDOW];
     unsigned rng = 12345;
     for (int i = 0; i < 300000; i++) {{
@@ -200,6 +209,12 @@ def main() -> int:
     cc = resolve_cc()
     with tempfile.TemporaryDirectory() as tmp:
         work_dir = Path(tmp)
+
+        # A duplicate registration keeps its identity even at the counter limit.
+        for mode in ([], ["-DDEA_RT_CHECK_BASIC"]):
+            exe = build_harness(work_dir, cc, window=2, extra_defines=["-DTEST_GENERATION_EXHAUSTION", *mode])
+            exhausted = subprocess.run([exe], capture_output=True, text=True, timeout=10)
+            assert exhausted.returncode != 0 and "allocation generation exhausted" in exhausted.stderr, exhausted
 
         # The live set is one 4096-slot window plus the bounded quarantine
         # (default count cap 4096), so a live-count-sized table stays at or

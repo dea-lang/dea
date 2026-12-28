@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-27
+Version: 2026-12-28
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -179,6 +179,11 @@ checks, double-drop and untracked-drop diagnostics, exact-base ARC/static string
 checks for hash-miss accesses while compiling out the interior-pointer treap. In `--unchecked` builds, pointer-access
 validations compile out and raw pointer indexing lowers to direct C pointer arithmetic and dereference; the
 `unsafe func` author is then solely responsible for the range/provenance proof.
+
+An assignment or indexed read keeps the identity of recognized backing through each required access. Both checked modes
+reject lost or replaced registrations, including after eviction or reuse at the same address. An interior projection
+retains a known enclosing owner. A fresh basic lookup can miss an interior address. Revalidation checks for new
+registrations even after an allowed tracking miss.
 
 AddressSanitizer builds poison quarantined user payloads until eviction. Generated checked accesses retain the tracker
 metadata needed for Dea diagnostics, while direct stale C accesses remain sanitizer-visible; eviction unpoisons the

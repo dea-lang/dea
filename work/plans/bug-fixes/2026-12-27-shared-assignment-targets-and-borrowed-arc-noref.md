@@ -69,7 +69,8 @@ explicit memory management.
 The first implementation covers writable targets, whole-local revival and assignment propagation into registered
 cleanups on all targets. L1 checks constant storage at view creation and shares array storage classification between
 lifetime analysis and lowering. The second phase adds caller protection, defensive parameter ownership and independent
-pattern binding cleanup on all targets. Integration with the companion's dynamic checks remains open.
+pattern binding cleanup on all targets. The companion now uses the same storage classification to select and revalidate
+destinations. Generated-program traces cover the combined behavior on all three targets.
 
 ## Boundary with the evaluation plan
 
@@ -408,6 +409,10 @@ fourteen.
 - L1 passed `backend_test`, `expr_types_test`, `locals_test` and `slice_lifetimes_test` in normal and trace modes with
   no object or string leaks. `l1c_arc_trace_regression_test` and `l1c_build_run_multi_cu_test` also passed, including
   the interface-only mutator.
+
+The evaluation fixtures also cover a nested array field reached by calling a function that returns a pointer to an array
+of structs. Explicit and implicit mutable views both update the original field. Even a constant row index requires the
+storage path here, independently of whether a later effect requires allocation evidence.
 
 ## Verification criteria
 

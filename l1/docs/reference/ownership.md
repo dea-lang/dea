@@ -163,13 +163,16 @@ That rule applies to:
 - fixed-size array element destinations such as `arr[i]`
 - other ordinary assignment destinations whose type is `string`
 
-The intended behavior is:
+Replacement proceeds in this order.
 
-1. evaluate the right-hand side completely
-2. materialize and stabilize any temporary ARC values needed by that expression
-3. release the old value currently stored in the destination slot exactly once
-4. move the stabilized result into the destination slot without requiring a clone-like copy
-5. release temporary ARC values after their last use
+1. Select the destination once and perform its required checks without reading the final occupant.
+2. Evaluate and convert the incoming value. Secure its ARC references before releasing anything in the slot.
+3. Revalidate the selected storage after possible invalidation, before reading or releasing its contents.
+4. Release the **current** occupant once, transfer the incoming value and clean up remaining temporary owners.
+
+In `*p = replace_and_return(p)`, the call may replace A with B and return C. The call releases A. The outer assignment
+releases B and installs C. If the right-hand side propagates absence, the inner write survives and the outer assignment
+does not touch the slot again.
 
 This means self-referential ARC assignments are valid ordinary code. For example:
 
@@ -204,6 +207,21 @@ still validates the pointer access dynamically before identifying the destinatio
 keeps exact-base validation and hash-miss overflow/alignment checks; in `--unchecked` builds the access lowers directly
 and trusts the `unsafe func` contract. Once the destination slot is identified, every mode must retain the incoming
 ARC-managed value before releasing the overwritten contents of that slot.
+
+### Lifetime of a selected location
+
+In checked modes a recognized backing allocation or foreign registration must stay continuously live through each
+required access. Freeing, dropping, unregistering or successfully reallocating it ends that identity, even if the same
+address is used again. Repeating an identical live registration preserves it. Selecting a pointer to a separately
+allocated child makes that child the relevant backing. Releasing its former parent need not invalidate the child.
+
+Full checking recognizes both base and interior addresses. `--check-basic` protects known owners but can miss a newly
+encountered interior pointer. A lookup miss leaves lifetime obligations with the caller. `--unchecked` omits tracking.
+The check does not pin memory or recover history lost before selection.
+
+For indexed operations this protection starts before an effectful index. Initially untracked slices, such as a view of a
+local array, retain their ordinary lifetime requirements. An interior projection from a known enclosing allocation keeps
+its identity even when a fresh basic lookup at the projected address would miss.
 
 ### Call arguments, by-value parameters and pattern bindings
 

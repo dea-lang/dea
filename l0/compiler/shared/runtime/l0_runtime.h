@@ -737,6 +737,169 @@ static inline void *_rt_check_index_ptr_site(
 #endif
 }
 
+/**
+ * Per-evaluation evidence for a selected location. The tracker keeps record
+ * storage stable across eviction. Only the matching live generation may
+ * supply the payload address. An untracked base carries no such guarantee.
+ */
+typedef struct {
+    _rt_alloc_record *owner;
+    union {
+        uint64_t generation;
+        uintptr_t untracked_base;
+    } key;
+    uintptr_t offset;
+} _rt_pending_access;
+
+/**
+ * Check that a previously observed allocation still exists before using its payload.
+ *
+ * @param access Active evaluation, independent of mutable call-site caches.
+ * @param file Source file of the access.
+ * @param line Source line of the access.
+ */
+static inline void _rt_confirm_access(const _rt_pending_access *access, const char *file, int line) {
+#ifndef L0_RT_UNCHECKED
+    const _rt_alloc_record *owner = access->owner;
+    if (owner && (owner->state != _RT_ALLOC_LIVE || owner->generation != access->key.generation)) {
+        _rt_panic_fmt("runtime error: assignment backing changed\n  accessed at: %s:%d", file, line);
+    }
+#else
+    (void)access; (void)file; (void)line;
+#endif
+}
+
+/**
+ * Snapshot a successful lookup without weakening evidence from an enclosing projection.
+ *
+ * @param access Active evaluation updated in place.
+ * @param site Cache immediately after checking the base.
+ * @param base Original base for a possible late lookup on an untracked miss.
+ */
+static inline void _rt_save_access(_rt_pending_access *access, const _rt_ptr_site *site, const void *base) {
+#ifndef L0_RT_UNCHECKED
+    if (!access->owner) {
+        access->owner = site->owner;
+        if (site->owner) access->key.generation = site->generation;
+        else access->key.untracked_base = (uintptr_t)base;
+    }
+#else
+    (void)access; (void)site; (void)base;
+#endif
+}
+
+/**
+ * Validate a pointer and preserve its allocation identity across later effects.
+ *
+ * @param access Evidence local to this evaluation.
+ * @param site Non-null cache for this source site.
+ * @param ptr Pointer being projected.
+ * @param size Required byte extent.
+ * @param align Required alignment.
+ * @param mode Access mode.
+ * @param file Source file of the access.
+ * @param line Source line of the access.
+ * @return Validated pointer or the unchecked input.
+ */
+static inline void *_rt_capture_ptr_site(_rt_pending_access *access, _rt_ptr_site *site,
+        void *ptr, l0_int size, l0_int align, int mode, const char *file, int line) {
+    void *result = _rt_check_ptr_site(site, ptr, size, align, mode, file, line);
+    _rt_save_access(access, site, ptr);
+    return result;
+}
+
+/**
+ * Check an indexed access and preserve any known enclosing allocation.
+ *
+ * @param access Evidence local to this evaluation.
+ * @param site Non-null cache for this source site.
+ * @param base Captured slice data or raw pointer.
+ * @param index Checked element offset.
+ * @param size Byte extent of each element.
+ * @param align Required alignment.
+ * @param mode Read or write with optional untracked backing.
+ * @param file Source file of the access.
+ * @param line Source line of the access.
+ * @return Validated address of the element.
+ */
+static inline void *_rt_capture_index_ptr_site(_rt_pending_access *access, _rt_ptr_site *site,
+        void *base, l0_int index, l0_int size, l0_int align, int mode, const char *file, int line) {
+    void *result = _rt_check_index_ptr_site(site, base, index, size, align, mode, file, line);
+    _rt_save_access(access, site, base);
+    return result;
+}
+
+/**
+ * Select the final slot before the right-hand side, without reading its contents.
+ *
+ * @param access Evidence accumulated along the selected projection.
+ * @param slot Validated slot in live storage.
+ * @param width Size of the selected value.
+ * @param file Source file of the assignment.
+ * @param line Source line of the assignment.
+ */
+static inline void _rt_select_slot(_rt_pending_access *access, void *slot, size_t width, const char *file, int line) {
+#ifndef L0_RT_UNCHECKED
+    const _rt_alloc_record *owner = access->owner;
+    if (owner) {
+        _rt_confirm_access(access, file, line);
+        uintptr_t offset = (uintptr_t)slot - (uintptr_t)owner->base;
+        if (offset > owner->size || width > owner->size - offset || owner->read_only) {
+            _rt_panic_fmt("runtime error: invalid assignment slot\n  accessed at: %s:%d", file, line);
+        }
+        access->offset = offset;
+        return;
+    }
+#else
+    (void)width; (void)file; (void)line;
+#endif
+    access->offset = (uintptr_t)slot;
+}
+
+/**
+ * Revalidate the selected slot before reading, releasing or replacing its current contents.
+ *
+ * @param access Evidence saved before evaluating the right-hand side.
+ * @param width Size of the stored value in bytes.
+ * @param align Alignment required by the stored type.
+ * @param file Source file of the assignment.
+ * @param line Source line of the assignment.
+ * @return Address derived from the same live allocation or caller-managed storage.
+ */
+static inline void *_rt_resume_slot(const _rt_pending_access *access, l0_int width, l0_int align,
+        const char *file, int line) {
+#ifndef L0_RT_UNCHECKED
+    _rt_confirm_access(access, file, line);
+    const _rt_alloc_record *owner = access->owner;
+    uintptr_t offset = access->offset;
+    if (!owner && access->key.untracked_base) {
+
+        /* A registration may have appeared during evaluation. Check the original
+         * base as well as a projected slot that could itself be an exact base. */
+        _rt_ptr_site site = {0};
+        void *base = (void *)access->key.untracked_base;
+        (void)_rt_check_index_ptr_site(&site, base, 0, 1, 1, _RT_ACCESS_WRITE | _RT_ACCESS_UNTRACKED_OK, file, line);
+        if (!site.owner) {
+            return _rt_check_index_ptr_site(NULL, (void *)offset, 0, width, align,
+                    _RT_ACCESS_WRITE | _RT_ACCESS_UNTRACKED_OK, file, line);
+        }
+        owner = site.owner;
+        offset -= (uintptr_t)owner->base;
+    }
+    if (owner) {
+        if (owner->read_only || offset > owner->size || (size_t)width > owner->size - offset ||
+            offset > UINTPTR_MAX - (uintptr_t)owner->base ||
+            (align > 1 && ((uintptr_t)owner->base + offset) % (size_t)align != 0)) {
+            _rt_panic_fmt("runtime error: invalid assignment slot\n  accessed at: %s:%d", file, line);
+        }
+        return (unsigned char *)owner->base + offset;
+    }
+#else
+    (void)width; (void)align; (void)file; (void)line;
+#endif
+    return (void *)access->offset;
+}
+
 /* =========================================================================
  * String construction and operations
  * ========================================================================= */
@@ -3962,13 +4125,16 @@ static void _rt_track_alloc_record_kind(
         _rt_panic_fmt("runtime allocation tracker: duplicate allocation address %p", ptr);
     }
 
+    if (_rt_alloc_next_generation == UINT64_MAX) {
+        _rt_panic("allocation generation exhausted");
+    }
+
     _rt_alloc_record_cold *cold = NULL;
     _rt_alloc_record *rec = _rt_rec_new(&cold);
 
     rec->base = ptr;
     rec->size = size == 0 ? 1u : size;
     rec->generation = _rt_alloc_next_generation++;
-    if (_rt_alloc_next_generation == 0) _rt_alloc_next_generation = 1;
     rec->state = _RT_ALLOC_LIVE;
     rec->read_only = read_only ? 1u : 0u;
     rec->mem_kind = (uint8_t)mem_kind;
@@ -4367,6 +4533,7 @@ static void *_rt_check_ptr_site_slow(_rt_ptr_site *site, void *ptr, l0_int requi
     }
 
 #ifdef L0_RT_CHECK_BASIC
+    if (site) site->owner = NULL;
     _rt_check_ptr_align(ptr, need_align, loc_file, loc_line);
     return ptr;
 #else
@@ -4426,6 +4593,7 @@ static void *_rt_check_index_ptr_site_slow(_rt_ptr_site *site, void *base_ptr, l
 #else
         if (_rt_index_allows_untracked(access_mode)) {
 #endif
+            if (site) site->owner = NULL;
             uintptr_t base_addr = (uintptr_t)base_ptr;
             if (index_offset > UINTPTR_MAX - base_addr) {
                 _rt_panic_invalid_access("pointer index outside allocation", base_ptr, loc_file, loc_line);

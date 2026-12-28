@@ -227,11 +227,166 @@ func abandoned_rows(n: int*) -> int? {
 }
 
 /**
+ * Copy and replace complete nested array rows, including a self-assignment.
+ *
+ * @return Whether each row still owns its elements after replacing the source.
+ */
+func row_replacement() -> bool {
+    let rows: Record[2][1] = [[Record("le" + "ft", 1)], [Record("ri" + "ght", 2)]];
+    rows[0] = (rows[1]);
+    (rows[0]) = rows[0];
+    rows[1] = [Record("la" + "st", 3)];
+    let saved: Record[1] = rows[0];
+    rows[0] = rows[1];
+    return saved[0].text == "right" && saved[0].value == 2 &&
+        rows[0][0].text == "last" && rows[1][0].value == 3;
+}
+
+struct Row { values: int[2]; }
+
+/**
+ * Select the original heap array through an effectful base.
+ *
+ * @param rows Heap array.
+ * @param calls Counts evaluations of the base.
+ * @return Original pointer.
+ */
+func select_rows(rows: Row[2]*, calls: int*) -> Row[2]* {
+    tick(calls);
+    return rows;
+}
+
+/**
+ * Change a row through its slice.
+ *
+ * @param values Original elements.
+ */
+func change_row(values: int[]) {
+    values[0] = 9;
+}
+
+/**
+ * Require both explicit and implicit views to reach the original nested field.
+ *
+ * @return Whether each call ran once and stored through its own row.
+ */
+func view_selection() -> bool {
+    with (let rows = new Row[2](Row([1, 2])) => drop rows,
+          let calls = new int(0) => drop calls) {
+        change_row(slice((*select_rows(rows, calls))[0].values));
+        if ((*rows)[0].values[0] != 9 || (*rows)[1].values[0] != 1) return false;
+        change_row((*select_rows(rows, calls))[1].values);
+        return (*rows)[1].values[0] == 9 && *calls == 2;
+    }
+}
+
+struct Holder { child: Box*; }
+
+/**
+ * Redirect the holder and replace the old child's contents before returning.
+ *
+ * @param h Holder to redirect.
+ * @param other New destination for future assignments.
+ * @return Incoming value of the outer assignment.
+ */
+func redirect(h: Holder*, other: Box*) -> string {
+    h.child.text = "in" + "ner";
+    h.child = other;
+    return "ou" + "ter";
+}
+
+/**
+ * Replace a value that the outer assignment will never overwrite.
+ *
+ * @param p Selected live cell.
+ * @return Absence after the inner assignment.
+ */
+func replace_then_stop(p: Box*) -> string? {
+    p.text = "ke" + "pt";
+    return null;
+}
+
+/**
+ * Record selection of a target that may subsequently become invalid.
+ *
+ * @param p Existing cell.
+ * @param n Evaluation counter.
+ * @return The selected cell.
+ */
+func select_box(p: Box*, n: int*) -> Box* {
+    tick(n);
+    return p;
+}
+
+/**
+ * Propagate out of an assignment after an inner write.
+ *
+ * @param p Live cell to update.
+ * @param n Target and cleanup counter.
+ * @return Absence without performing the outer store.
+ */
+func skip_store(p: Box*, n: int*) -> int? {
+    with (let mark = 0 => tick(n)) {
+        select_box(p, n).text = replace_then_stop(p)?;
+    }
+    return 0;
+}
+
+/**
+ * Invalidate the selected address but propagate before any further use.
+ *
+ * @param p Cell to consume.
+ * @return Absence.
+ */
+func consume(p: Box*) -> string? {
+    drop p;
+    return null;
+}
+
+/**
+ * Skip the final validation when the assignment has no value to store.
+ *
+ * @param p Cell consumed by the RHS.
+ * @return Absence.
+ */
+func skip_after_drop(p: Box*) -> int? {
+    p.text = consume(p)?;
+    return 0;
+}
+
+/**
+ * Exercise stable selection and replacement of the current ARC occupant.
+ *
+ * @return Whether all assignments targeted the expected slots.
+ */
+func assignment_order() -> bool {
+    with (let a = new Box("fir" + "st") => drop a,
+          let b = new Box("sec" + "ond") => drop b,
+          let h = new Holder(a) => drop h,
+          let n = new int(0) => drop n) {
+        (h.child.text) = redirect(h, b);
+        if (a.text != "outer" || b.text != "second" || h.child.text != "second") return false;
+        h.child = a;
+        for (let i = 0; i < 1; h.child.text = redirect(h, b)) {
+            i = i + 1;
+        }
+        if (a.text != "outer" || b.text != "second") return false;
+        if (skip_store(a, n) != null || *n != 2 || a.text != "kept") return false;
+        a.text = a.text;
+        if (a.text != "kept") return false;
+    }
+    return skip_after_drop(new Box("te" + "mp")) == null;
+}
+
+/**
  * Verify observable order and ownership on normal and propagating exits.
  *
  * @return Zero on success, otherwise the failing scenario.
  */
 func main() -> int {
+    if (!assignment_order()) return 30;
+    if (!view_selection()) return 31;
+    if (!row_replacement()) return 32;
     with (let n = new int(0) => drop n) {
         if (digits(tick(n), tick(n)) != 12 || *n != 2) return 1;
     }

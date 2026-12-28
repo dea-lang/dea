@@ -332,13 +332,16 @@ func cem_emit_cast(c_type: string, c_inner: string) -> string {
  * @param c_required_size Required byte extent expression.
  * @param c_required_align Required alignment expression.
  * @param access_mode Runtime access mode expression.
+ * @param pending Name of the local allocation evidence, or an empty string.
  * @return Checked pointer expression.
  */
-func cem_emit_checked_ptr_access(self: CEmitter*, c_ptr_expr: string, c_ptr_type: string, c_required_size: string, c_required_align: string, access_mode: string) -> string {
+func cem_emit_checked_ptr_access(self: CEmitter*, c_ptr_expr: string, c_ptr_type: string, c_required_size: string, c_required_align: string, access_mode: string, pending: string) -> string {
     let site = cem_fresh_tmp(self, "site");
     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
     cem_restore_active_line_directive(self);
-    return "((" + c_ptr_type + ")_rt_check_ptr_site(&" + site + ", (void*)(" + c_ptr_expr + "), (l0_int)(" +
+    let helper = "_rt_check_ptr_site(";
+    if (pending != "") helper = "_rt_capture_ptr_site(&" + pending + ", ";
+    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_ptr_expr + "), (l0_int)(" +
         c_required_size + "), (l0_int)(" + c_required_align + "), " + access_mode + ", __FILE__, __LINE__))";
 }
 
@@ -352,14 +355,17 @@ func cem_emit_checked_ptr_access(self: CEmitter*, c_ptr_expr: string, c_ptr_type
  * @param c_element_size Element byte extent expression.
  * @param c_required_align Required alignment expression.
  * @param access_mode Runtime access mode expression.
+ * @param pending Name of the local allocation evidence, or an empty string.
  * @return Checked pointer expression.
  */
 func cem_emit_checked_ptr_index_access(self: CEmitter*, c_base_expr: string, c_index_expr: string, c_ptr_type: string,
-                                       c_element_size: string, c_required_align: string, access_mode: string) -> string {
+                                       c_element_size: string, c_required_align: string, access_mode: string, pending: string) -> string {
     let site = cem_fresh_tmp(self, "site");
     ccb_emit(self.out, "static _rt_ptr_site " + site + ";");
     cem_restore_active_line_directive(self);
-    return "((" + c_ptr_type + ")_rt_check_index_ptr_site(&" + site + ", (void*)(" + c_base_expr + "), (l0_int)(" +
+    let helper = "_rt_check_index_ptr_site(";
+    if (pending != "") helper = "_rt_capture_index_ptr_site(&" + pending + ", ";
+    return "((" + c_ptr_type + ")" + helper + "&" + site + ", (void*)(" + c_base_expr + "), (l0_int)(" +
         c_index_expr + "), (l0_int)(" + c_element_size + "), (l0_int)(" + c_required_align + "), " +
         access_mode + ", __FILE__, __LINE__))";
 }
@@ -380,7 +386,7 @@ func cem_emit_checked_ptr_access_for_base(self: CEmitter*, c_ptr_expr: string, c
         c_base_type + "*",
         "sizeof(" + c_base_type + ")",
         "_RT_ALIGNOF(" + c_base_type + ")",
-        access_mode
+        access_mode, ""
     );
 }
 

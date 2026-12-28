@@ -22,6 +22,8 @@ deterministic tracker-internal bounds, never wall-clock time.
 
 from pathlib import Path
 
+import pytest
+
 
 BENCH_HARNESS_PATH = Path(__file__).resolve().parents[4] / "scripts" / "bench_runtime_harness.c"
 
@@ -208,3 +210,24 @@ def test_quarantine_count_override_shrinks_retention_and_table(compile_and_run, 
     assert stats["quarantined"] <= 16
     assert stats["cnt"] <= 8 + 16
     assert stats["cap"] == 256, stats
+
+
+@pytest.mark.parametrize("defines", ["", "#define L0_RT_CHECK_BASIC"])
+def test_generation_exhaustion_precedes_reuse(compile_and_run, tmp_path, defines):
+    """Allow the last safe registration and refuse one that would wrap the counter."""
+    code = defines + """
+#define SIPHASH_IMPLEMENTATION
+#include "l0_runtime.h"
+
+int main(void) {
+    int a, b;
+    _rt_alloc_next_generation = UINT64_MAX - 1;
+    rt_register_foreign(&a, sizeof(a), 0);
+    rt_register_foreign(&a, sizeof(a), 0);
+    if (_rt_alloc_next_generation != UINT64_MAX) return 1;
+    rt_register_foreign(&b, sizeof(b), 0);
+    return 2;
+}
+"""
+    success, _, stderr = compile_and_run(code, tmp_path)
+    assert not success and "allocation generation exhausted" in stderr, stderr

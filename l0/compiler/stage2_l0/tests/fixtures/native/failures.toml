@@ -17,6 +17,10 @@ null_pointer = "unwrap of empty optional: 'int*?'"
 
 # Only base-address checks and tracked release operations are required in basic mode.
 [tracked]
+early_absent = { panic = "use after drop/free", events = "1" }
+early_readonly = { panic = "read-only pointer write", events = "" }
+renew_rhs = { panic = "assignment backing changed", events = "12" }
+missing_rhs = { panic = "assignment backing changed", events = "12" }
 static_write = "read-only pointer write"
 heap_write = "read-only pointer write"
 free_new = "new allocation must be released with drop"

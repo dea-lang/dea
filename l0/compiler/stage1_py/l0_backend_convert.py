@@ -31,6 +31,7 @@ class OwnershipConversion:
         ptr_ty: Type,
         node: Node | None = None,
         access_mode: str = "_RT_ACCESS_READ",
+        pending: str | None = None,
     ) -> str:
         """Emit a pointer expression checked for one pointee-sized access."""
         represented_ptr = self.state._pointer_type_or_none(ptr_ty)
@@ -40,7 +41,9 @@ class OwnershipConversion:
         c_ptr_ty = self.state.emitter.types.emit_type(represented_ptr)
         required_size = self._sizeof_expr_for_type(represented_ptr.inner)
         required_align = self._alignof_expr_for_type(represented_ptr.inner)
-        return self.state.emitter.values.emit_checked_ptr_access(c_ptr_expr, c_ptr_ty, required_size, required_align, access_mode)
+        return self.state.emitter.values.emit_checked_ptr_access(
+            c_ptr_expr, c_ptr_ty, required_size, required_align, access_mode, pending
+        )
 
     def _emit_pointer_index_lvalue(
         self,
@@ -49,6 +52,7 @@ class OwnershipConversion:
         base_ty: Type,
         node: Node | None = None,
         access_mode: str = "_RT_ACCESS_WRITE",
+        pending: str | None = None,
     ) -> str:
         """Emit a checked pointer-index lvalue expression."""
         ptr_ty = self.state._pointer_type_or_none(base_ty)
@@ -63,6 +67,7 @@ class OwnershipConversion:
             self._sizeof_expr_for_type(ptr_ty.inner),
             self._alignof_expr_for_type(ptr_ty.inner),
             access_mode,
+            pending,
         )
         return self.state.emitter.values.emit_deref_lvalue(checked)
 

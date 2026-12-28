@@ -222,7 +222,8 @@ def fail_phase(target: Target, key: str, phase: str, proc: subprocess.CompletedP
 
 def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
            status: int = 0, outputs: tuple[Path, ...] = (), diagnostics: Case | None = None,
-           stdout: bytes | None = None, panic: str | None = None) -> subprocess.CompletedProcess:
+           stdout: bytes | None = None, panic: str | None = None,
+           access: tuple[str, int] | None = None) -> subprocess.CompletedProcess:
     """Run one isolated phase, keeping host warnings separate from Dea diagnostics.
 
     Args:
@@ -236,6 +237,7 @@ def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
         diagnostics: Optional semantic expectation to match.
         stdout: Optional exact expected program output.
         panic: Require an abort with this runtime failure category.
+        access: Expected source basename and line of the failing access.
 
     Returns:
         Captured binary process output.
@@ -261,8 +263,13 @@ def invoke(target: Target, key: str, phase: str, cwd: Path, args: list, *,
         expected = (3, 0xC0000409) if os.name == "nt" else (-signal.SIGABRT,)
     if proc.returncode not in expected:
         errors.append("expected status " + " or ".join(map(str, expected)))
-    if panic is not None and (not stderr.startswith("Software Failure:") or panic not in stderr):
+    reason = stderr.partition("\n")[0] if access is not None else stderr
+    if panic is not None and (not stderr.startswith("Software Failure:") or panic not in reason):
         errors.append(f"expected Software Failure: {panic}")
+    if access is not None:
+        match = re.search(r"^  accessed at: (.+):([0-9]+)\r?$", stderr, re.MULTILINE)
+        if not match or (os.path.basename(match[1]), int(match[2])) != access:
+            errors.append(f"expected access at {access[0]}:{access[1]}")
     if stdout is not None and proc.stdout != stdout:
         errors.append(f"expected stdout {stdout!r}")
     for path in outputs:
@@ -362,6 +369,28 @@ def submit_runtime(pool: ThreadPoolExecutor, target: Target, fixtures: Path, scr
     key = "native/runtime_checks" + suffix
     with (root / "failures.toml").open("rb") as stream:
         groups = tomllib.load(stream)
+    # Simple cases need only a category. Competing failures must also prove the
+    # exact flushed operand sequence and the line of the access, independent of
+    # where the storage was allocated or released.
+    lines = None
+    locations = {}
+    markers = {}
+    for group in groups.values():
+        if not isinstance(group, dict):
+            raise ValueError(f"{key}: invalid runtime failure groups")
+        for name, spec in group.items():
+            if not isinstance(spec, dict):
+                continue
+            if set(spec) != {"panic", "events"} or not isinstance(spec["events"], str):
+                raise ValueError(f"{key}: invalid runtime failure {name}")
+            if lines is None:
+                lines = (fixtures / key).read_text(encoding="utf-8").splitlines()
+            sites = [i for i, line in enumerate(lines, 1) if line.rstrip().endswith(f"// access: {name}")]
+            if len(sites) != 1:
+                raise ValueError(f"{key}: expected one access marker for {name}")
+            locations[name] = (Path(key).name, sites[0])
+            markers[name] = spec["events"].encode("ascii")
+            group[name] = spec["panic"]
     if set(groups) != {"all", "tracked", "checked"} or not all(
         isinstance(group, dict) and group and all(isinstance(reason, str) and reason.strip() for reason in group.values())
         for group in groups.values()
@@ -413,7 +442,8 @@ def submit_runtime(pool: ThreadPoolExecutor, target: Target, fixtures: Path, scr
         if mode == "checked":
             failures.update(groups["checked"])
         for name, reason in failures.items():
-            invoke(target, key, f"run/{mode}/{name}", work, [exe, name], panic=reason)
+            invoke(target, key, f"run/{mode}/{name}", work, [exe, name], panic=reason,
+                   stdout=markers.get(name), access=locations.get(name))
         return 1 + len(failures)
 
     return [pool.submit(check_mode, mode, flags) for mode, flags in PROBE_MODES]

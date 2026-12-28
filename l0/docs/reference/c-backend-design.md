@@ -203,6 +203,19 @@ Implemented lowering includes:
   Negating the minimum `int` fails before overflow in every pointer-checking mode.
 - Checked narrowing casts use runtime helpers (`_rt_narrow_*`)
 
+### Assignment selection and validation
+
+The backend materializes the destination before lowering the right-hand side. A simple binding already identifies its
+slot. For a projection with a provably harmless interval, a checked address suffices. Otherwise the generated code keeps
+a local `_rt_pending_access`. It copies the stable tracker record and generation from the successful check, then saves
+the final byte offset with `_rt_select_slot`. A recursive call can update the static site cache without changing that
+copy.
+
+After a successful right-hand side, `_rt_resume_slot` checks liveness and generation before deriving an address. It
+checks the extent, alignment and write permission before ARC cleanup or storage. The tracker stops before its generation
+counter could wrap. An untracked lookup does not erase earlier evidence. The runtime can check for a new registration
+when a previously untracked access resumes.
+
 ### Statements
 
 Implemented lowering includes:

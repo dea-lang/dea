@@ -11,6 +11,60 @@ import sys.memory;
 import sys.rt;
 
 /**
+ * Flush an operand marker to standard output.
+ *
+ * @param marker Digit to record.
+ * @return Original marker.
+ */
+extern func fixture_event(marker: int) -> int;
+
+/**
+ * Select the target once.
+ *
+ * @param p Storage to select.
+ * @return The same pointer.
+ */
+func select_cell(p: int*) -> int* {
+    fixture_event(1);
+    return p;
+}
+
+/**
+ * Report the effect that a failed early check must suppress.
+ *
+ * @return Absence.
+ */
+func absent_rhs() -> int? {
+    fixture_event(2);
+    return null;
+}
+
+/**
+ * Attempt a store with a propagating RHS.
+ *
+ * @param p Already released storage.
+ * @return Presence only on a completed store.
+ */
+func early_check(p: int*) -> int? {
+    *select_cell(p) = absent_rhs()?; // access: early_absent
+    return 0;
+}
+
+/**
+ * Replace or remove the registration while keeping the bytes alive.
+ *
+ * @param p Registered base.
+ * @param renew Whether to install another registration at that base.
+ * @return Invalid index or a scalar right-hand side.
+ */
+func retire(p: int*, renew: bool) -> int {
+    fixture_event(2);
+    rt_unregister_foreign(p as void*);
+    if (renew) rt_register_foreign(p as void*, sizeof(int), false);
+    return 9;
+}
+
+/**
  * Return the fixture's writable foreign cell.
  *
  * @return Borrowed static storage, initially 7.
@@ -102,6 +156,19 @@ func probe(op: string, zero: int) -> int {
         *p = 'X';
         return 1;
     }
+    if (op == "early_absent") {
+        let p = new int(7);
+        let alias = p;
+        drop p;
+        let result = early_check(alias);
+        if (result == null) return 1;
+        return 2;
+    }
+    if (op == "early_readonly") {
+        let p = rt_string_bytes_ptr("Hi");
+        *p = fixture_event(3) as byte; // access: early_readonly
+        return 1;
+    }
     if (op == "stale") {
         let p = new int(7);
         let alias = p;
@@ -136,6 +203,14 @@ func probe(op: string, zero: int) -> int {
     }
     let foreign = fixture_foreign();
     rt_register_foreign(foreign as void*, sizeof(int), false);
+    if (op == "renew_rhs") {
+        *select_cell(foreign) = retire(foreign, true); // access: renew_rhs
+        return 1;
+    }
+    if (op == "missing_rhs") {
+        *select_cell(foreign) = retire(foreign, false); // access: missing_rhs
+        return 1;
+    }
     if (op == "conflict") { rt_register_foreign(foreign as void*, sizeof(int), true); }
     rt_register_foreign(foreign as void*, sizeof(int), false);
     if (op == "reallocate") {

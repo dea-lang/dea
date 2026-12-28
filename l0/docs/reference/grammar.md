@@ -339,6 +339,16 @@ preserve the location. A pointer returned by a call can select writable storage 
 Literals, arithmetic results, casts, calls returning values and fields of temporary values cannot be assigned to
 (`TYP-0317`).
 
+Select an assignment target once, from left to right, before evaluating the right-hand side. Finish the required
+destination checks first. In `holder.child.value = redirect(holder, other)`, the selected child receives the value even
+if `redirect` changes `holder.child`. Naming a whole binding for replacement does not read its old value. The same order
+applies in a `for` update.
+
+If `?` propagates from either operand, preserve completed effects, skip the rest of the assignment and run the usual
+cleanups. An invalid target detected during selection fails even if the right-hand side would have propagated. When
+evaluation resumes after a possible invalidation, validate the selected storage before using it again. A skipped store
+needs no final check.
+
 Only a successful assignment to the whole local binding revives it after `drop`. The RHS still sees the dropped binding.
 A store to a qualified module name cannot revive a local with the same spelling. When `?` skips the store, active
 cleanups see the state before replacement.

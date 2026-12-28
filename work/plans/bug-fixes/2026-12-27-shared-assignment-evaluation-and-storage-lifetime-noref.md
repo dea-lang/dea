@@ -61,8 +61,8 @@
 
 Assignments select and validate the target before the RHS, then revalidate before access after possible invalidation.
 Known tracked backing must retain continuous allocation identity. This contract applies to L0 Stage 1, L0 Stage 2 and
-L1. The experiment used isolated compilers. Production changes, normative references, regression tests and final
-validation are pending on all three targets.
+L1. The three production backends now implement the contract. The runtime and regression changes are integrated with the
+companion's ownership work. Validation and performance measurements are in progress.
 
 Severity is High. Equivalent assignments can select different objects with Clang and GCC. A stale write can bypass the
 runtime checks or release the wrong ARC value. L1 can also write through a slice after its registration disappears.
@@ -310,6 +310,98 @@ Add these L1-owned cases.
   observe missing records without dereferencing freed storage. For known backing, verify rejection occurs before forming
   a stale address or releasing an ARC occupant.
 
+## Production implementation and verification
+
+- All three backends finish target selection before emitting RHS preparation. A projected store saves one slot and
+  secures the incoming value before any ARC cleanup. When evaluation can invalidate backing, the checked runtimes save
+  the owner's stable record, generation and byte offset in the current evaluation. Resumption checks identity before
+  deriving an address. The same validated slot supplies the current occupant and receives the new value. Absence skips
+  the final access. A conservative proof for simple reads, literals and scalar operations avoids redundant checks.
+
+- L1 carries the enclosing owner through inline slice ranges, array rows and embedded fields. Delayed indexed reads and
+  writes check identity after the index returns and before conversion or bounds checks. Reading a separate pointer or a
+  stored descriptor starts a new selection. The indexed lookup cache records allowed misses only until the next
+  registration. Neither runtime allows generation wraparound.
+
+- A nested fixed row has a raw C array type. The L1 backend selects that exact storage, copies a row used as a value
+  into a wrapper and moves the secured elements after cleanup. `evaluation_order` covers copying a row, self-assignment,
+  replacing the source and retaining an independent copy of ARC-bearing elements.
+
+- The shared native runner matches the exact flushed event sequence, abort category and marked access line for competing
+  failures. Tests distinguish the access site from the release site and exercise POSIX, Windows drive, mixed and UNC
+  paths. Both trackers have forced exhaustion probes, including a repeated live registration.
+
+- On Intel macOS, the programs in
+  [work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/README.md][experiment] passed 440 executions
+  across both L0 stages and 528 in L1. Clang 20.1.8 and GCC 15.3.0 ran the main cases at `-O0` and `-O2` and additional
+  L1 cases at `-O2`, with the modes and zero-quarantine variants applicable to each case. All 60 L1 programs regenerated
+  byte-identical C after the nested array view and whole-row corrections.
+
+- Separate memory and ARC traces of generated programs passed on 12 cases per L0 stage and 20 in L1, including
+  `evaluation_order` and `assignment_ownership`. The compiler traces of `backend_test` and `c_emitter_test` also passed
+  without object or string leaks on both native compilers.
+
+- L0 Stage 1 passed 1,785 tests and six subtests. Both stages passed 66 native runtime checks each. Stage 2 passed all
+  60 compiler tests, including the triple bootstrap and generated-program ARC regressions. The extended gate passed all
+  34 trace checks, 82 native fixtures per stage, example checks and workflow tests. The shared repository checks passed
+  713 tests with one skip.
+
+- L1 passed all 208 native fixtures (79 compiled and 129 expected rejections), with 182 executions. Focused runs
+  verified 164 native runtime checks and all three `typing_conversions_ok` modes. The tracker and multi-unit suites
+  passed. The tooling and predecessor compatibility checks passed 53 tests and 72 subtests.
+
+- The L1 pointer suite passed with normal preparation and with explicitly supplied runtime archives. The L1
+  `l1c_arc_trace_regression_test` suite passed with explicit runtime archives after the whole-row correction.
+
+- The level-owned `evaluation_order` and `assignment_ownership` programs passed 72 additional executions across all
+  three targets, both host compilers, both optimization levels and all three runtime modes.
+
+### Production measurements
+
+Compare the ARC implementation with the new lowering using the same Stage 2 sources for both Stage 1 compilers. Compile
+each generated C file with its own header, MacPorts Clang 20.1.8 at `-O2`, ordinary inlining and a 256-entry quarantine.
+Check identical generated output outside each timed interval. Time elapsed from process startup through output for
+`--gen hamurabi` and `--gen l0c`. Randomize the first of each two pairs and reverse the second. Report the median of the
+paired percentage differences. Generated C grew from 9,533,097 to 9,617,634 bytes (0.89%). The Mach-O `__text` section
+grew from 1,422,112 to 1,431,136 bytes in basic mode and from 1,423,728 to 1,432,768 in full (0.63% in each).
+
+For the L1 comparison, link each version of a generated loop against its matching runtime with Clang 20.1.8 at `-O2`.
+Use a slice over either of two tracked `int[2]` arrays, call an external identity function for the RHS in a separate
+translation unit and store at index zero. Compare one fixed owner with alternating owners. Warm up 16,384 stores, time
+1,048,576 stores with a monotonic clock and verify both arrays.
+
+The first timings overlapped the test suites. The middle half of four self-generation pairs spanned -12.2% to +6.5% in
+basic and -23.5% to +7.9% in full. This spread exceeds the engineering budget. The following block began after L0
+validation finished, while some L1 tests continued. For comparison with the prototype, force the pointer check and the
+capture, selection and resumption helpers out of line in private copies of the headers. This reduced code growth to
+0.28% in both modes.
+
+[work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/production-pairs.csv][pairs] records all measured
+pairs. `concurrent` identifies the first block under load. `steady` and `rotate` are the fixed and alternating owner
+loops. The table uses the `ordinary` and `out_of_line` blocks. Each timing is a paired median against the corresponding
+ARC build. The parentheses give the middle half of paired percentage changes. Warm up twice per build for Hamurabi and
+the L1 loops, once for self-generation.
+
+| Workload                     |           Pairs |                               Basic |                                Full |
+| ---------------------------- | --------------: | ----------------------------------: | ----------------------------------: |
+| Hamurabi                     |              20 |           +1.55% (-2.47% to +4.77%) |           +2.11% (-1.10% to +3.99%) |
+| Stage 2 self-generation      | 8 basic, 4 full |           +1.72% (+1.02% to +3.32%) |           -4.43% (-9.39% to +0.73%) |
+| Hamurabi, out-of-line checks |              20 |           +0.75% (-2.19% to +4.64%) |           -2.33% (-4.40% to +1.00%) |
+| L1 fixed owner               |              20 | +4.54 ns/store (+69.31% to +71.32%) | +5.21 ns/store (+72.77% to +77.88%) |
+| L1 alternating owners        |              20 | +5.16 ns/store (+19.36% to +22.86%) | +5.76 ns/store (+18.91% to +31.40%) |
+
+The ordinary build met the basic median budget on both compiler workloads. Three of the eight self-generation pairs
+exceeded 3%. The basic sample combines two blocks of four pairs, each with a separate warmup. The small full sample does
+not establish a speedup. The L1 loops isolate deliberately frequent delayed stores. They show why the compiler workload
+cannot establish a general percentage bound. Keep ordinary inlining for now. An application using many changing owners
+needs separate measurement before making further performance claims.
+
+### Remaining validation
+
+Run the L1 extended gate and record remaining platform gaps before closure. Keep validation of this implementation
+separate from the historical prototype replay. The timings cover one Intel macOS host. Resolve the ADR amendments
+alongside the companion after the final review.
+
 ## Verification criteria
 
 Run valid programs in full, basic and unchecked modes. Exercise invalid lifetime cases only where the mode promises
@@ -317,11 +409,11 @@ detection. Compare generated C and observable results under supported GCC and Cl
 sequencing and lifetime without requiring a particular temporary name or helper. Distinguish compiler traces from
 generated-program traces.
 
-Keep named failures in the native fixture directories' `failures.toml` and run each in an isolated process. The current
-runner checks the abort status and panic text. For competing failures, require a harness that also captures flushed
-event markers on a separate channel and checks their exact order and absence of later effects. Assert the first failure
-category and the source file and line of the failing access independently of allocation and release locations. Include
-two sites with the same panic category so a failure at the wrong site cannot pass.
+Keep named failures in the native fixture directories' `failures.toml` and run each in an isolated process. The runner
+checks the abort status and panic text. For competing failures, capture flushed event markers on a separate channel and
+check their exact order and absence of later effects. Assert the first failure category and the source file and line of
+the failing access independently of allocation and release locations. Include two sites with the same panic category so
+a failure at the wrong site cannot pass.
 
 Run `typing_conversions_ok` explicitly in all runtime modes. The L1 aggregate selects a native sample that omits it, and
 semantic analysis alone cannot verify the fixture's runtime assertions.
@@ -356,5 +448,6 @@ and account for every target as implemented or explicitly deferred before closur
 [order]: ../../../docs/decisions/0031-expression-evaluation-order.md
 [own0]: ../../../l0/docs/reference/ownership.md
 [own1]: ../../../l1/docs/reference/ownership.md
+[pairs]: attachments/2026-12-28-assignment-experiments/production-pairs.csv
 [prior]: closed/2026-12-15-shared-expression-evaluation-order-noref.md
 [safety]: ../features/2026-12-17-shared-language-safety-model-noref.md

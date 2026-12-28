@@ -258,8 +258,8 @@ the rules in [l0/docs/reference/ownership.md][l0-owners] and [l1/docs/reference/
   - **L0 Stage 2** ARC checks header failure, LIFO order, overrides and loop exits.
   - **L1** ARC checks the corresponding header, override and loop cases.
 
-- **ARC stabilizes incoming strings before replacement.** Parameters borrow until reassigned. Returning a borrowed value
-  must keep it alive.
+- **ARC stabilizes incoming strings before replacement.** Callers protect borrowed arguments across mutation. Writable
+  by-value parameters and pattern bindings own their ARC values. Returning a borrow must keep it alive.
 
   - **L0 Stage 1** ARC checks copies, parameter reassignment, borrowed returns and optional unwrapping.
   - **L0 Stage 2** ARC checks the same events and temporary cleanup.
@@ -335,16 +335,25 @@ extent and external synchronization. Tracking an address cannot prove type ident
   - **L0 Stage 1** The pointer suite checks reads, rejected writes and rejected drop.
   - **L0 Stage 2 and L1** The native runner rejects both writes in full and basic modes.
 
-- **Full checks reject stale aliases while the allocation record is quarantined.** Detection after address reuse is
-  outside the guarantee.
+- **Assignments select and validate the target before the RHS.** A completed replacement rechecks storage after possible
+  invalidation and releases the current occupant. Propagation skips the remaining evaluation and store. Both checked
+  modes preserve the identity of known backing even across eviction and same-address re-registration.
+
+  - **Both L0 stages and L1** `evaluation_order` checks redirection, propagation and ARC replacement. Native failures
+    check early rejection, identity loss, marker order and the access location.
+  - **L1** Indexed reads and writes also check known backing after an effectful index, before bounds or conversion. A
+    fresh basic lookup can miss an interior address. An inline projection preserves an already recognized owner.
+
+- **Full checks reject stale aliases while the allocation record is quarantined.** A fresh access cannot recover
+  allocation history lost before selection.
 
   - **L0 Stage 1** The pointer suite checks callee-side drop, cached source location, raw release and derived access.
   - **L0 Stage 2** ARC checks stale double drop. The native runner also checks a stale base read before reuse.
   - **L1** The pointer suite checks stale slice backing and basic exact-base access.
 
 - **Register foreign extent and permissions, then unregister before external release.** Registration never transfers
-  ownership. Checked modes accept identical registrations and reject conflicts and invalid unregistration. Basic mode
-  cannot guarantee detection of access after unregistration.
+  ownership. Checked modes accept identical registrations and reject conflicts and invalid unregistration. A fresh basic
+  lookup can miss a prior unregistration. An already selected tracked destination retains its identity requirement.
 
   - **L0 Stage 1** The pointer suite checks duplicate and conflicting registrations, read-only writes, post-unregister
     reads and forbidden free/drop.

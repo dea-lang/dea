@@ -46,9 +46,10 @@ func be_alignof_expr_for_type(ty: Type*) -> string {
  * @param c_ptr_expr Pointer expression.
  * @param ptr_ty L0 pointer-shaped type.
  * @param access_mode Runtime access mode expression.
+ * @param pending Name of the local allocation evidence, or an empty string.
  * @return Checked pointer expression.
  */
-func be_emit_checked_pointer_expr(self: Backend*, c_ptr_expr: string, ptr_ty: Type*, access_mode: string) -> string {
+func be_emit_checked_pointer_expr(self: Backend*, c_ptr_expr: string, ptr_ty: Type*, access_mode: string, pending: string) -> string {
     let represented_ptr = be_pointer_type_or_null(ptr_ty);
     if (represented_ptr == null) {
         return be_ice_string("[ICE-1245] expected pointer type, got '" + type_format(ptr_ty) + "'");
@@ -61,7 +62,7 @@ func be_emit_checked_pointer_expr(self: Backend*, c_ptr_expr: string, ptr_ty: Ty
         cem_emit_type(ptr),
         be_sizeof_expr_for_type(ptr.inner as Type*),
         be_alignof_expr_for_type(ptr.inner as Type*),
-        access_mode
+        access_mode, pending
     );
 }
 
@@ -73,9 +74,10 @@ func be_emit_checked_pointer_expr(self: Backend*, c_ptr_expr: string, ptr_ty: Ty
  * @param c_index Index expression.
  * @param base_ty L0 pointer-shaped base type.
  * @param access_mode Runtime access mode expression.
+ * @param pending Name of the local allocation evidence, or an empty string.
  * @return Checked lvalue expression.
  */
-func be_emit_pointer_index_lvalue(self: Backend*, c_base: string, c_index: string, base_ty: Type*, access_mode: string) -> string {
+func be_emit_pointer_index_lvalue(self: Backend*, c_base: string, c_index: string, base_ty: Type*, access_mode: string, pending: string) -> string {
     let ptr_ty = be_pointer_type_or_null(base_ty);
     if (ptr_ty == null) {
         return be_ice_string("[ICE-1246] expected pointer index base, got '" + type_format(base_ty) + "'");
@@ -90,7 +92,7 @@ func be_emit_pointer_index_lvalue(self: Backend*, c_base: string, c_index: strin
         c_ptr_ty,
         be_sizeof_expr_for_type(ptr.inner as Type*),
         be_alignof_expr_for_type(ptr.inner as Type*),
-        access_mode
+        access_mode, pending
     );
     return cem_emit_deref_lvalue(checked);
 }
