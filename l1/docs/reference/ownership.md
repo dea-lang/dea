@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-12-18
+Version: 2026-12-28
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -121,6 +121,10 @@ and may not be returned or stored in long-lived locations (see [design-decisions
 slice emits only the descriptor copy. If the compiler materializes a fixed-array rvalue to back a slice, that backing
 temporary is still an owned array and is cleaned up by the normal array rules when its element type transitively
 contains ARC-managed data.
+
+A view formed from an array location borrows the original storage, including a row or embedded field selected by a call.
+Identity casts preserve this origin. Forming a mutable view of constant storage fails at the conversion, even if the
+receiving function only reads its argument. Use a mutable array copy for independent storage.
 
 A borrowed slice's backing must outlive its destination binding or storage, including indexed descriptor-array slots. L1
 tracks direct aliases by binding identity and rejects shorter-lived or unprovable transfers before C emission
@@ -333,8 +337,9 @@ Current compiler behavior:
   enclosing loop, while body loop control targets the `for` itself
 - normal `for` condition-false and body-break exits clean initialization-scope ARC values exactly once
 - drop liveness is definite across loop fixed points; `if`, `match`, and `case` alternatives start from the same
-  incoming state and meet only reachable fallthrough states, while assignment to a bare local revives it only after the
-  right-hand side checks successfully
+  incoming state and meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives
+  only the selected binding after a successful store. A qualified store cannot revive a same-named local. If either
+  operand propagates absence, the registered `with` cleanups observe the state before replacement
 - abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it, and inline cleanup is LIFO
 
 ## 9. Validation and Bug Reporting

@@ -824,6 +824,24 @@ func test_typing_drop_err() {
 }
 
 /**
+ * Check writable locations, binding identity and cleanup after a skipped store.
+ */
+func test_typing_assignment_storage() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_assignment_storage", cfg);
+        assert(count_diag_code(result, "TYP-0317") == 7, "expected only non-storage destinations");
+        assert(has_diag_start(result, "TYP-0317", 38, 5), "expected diagnostic at the literal target");
+        assert(!has_diag_code(result, "TYP-0311"), "invalid target suppresses dependent mismatches");
+        assert(count_diag_code(result, "TYP-0150") == 5, "expected qualified shadow, RHS and cleanup reads");
+        assert(has_diag_start(result, "TYP-0150", 81, 29), "expected cleanup to see a skipped store");
+        assert(!has_diag_code(result, "TYP-0062"), "successful whole stores must revive their bindings");
+        analysis_result_free(result);
+    }
+    sp_free(sp);
+}
+
+/**
  * Tests `drop` flow diagnostics for second drop and later use.
  */
 func test_typing_drop_flow_err() {
@@ -963,6 +981,7 @@ func main() {
     test_typing_new_err();
     test_default_initialization();
     test_typing_drop_err();
+    test_typing_assignment_storage();
     test_typing_drop_flow_err();
     test_typing_loop_liveness_err();
     test_typing_loop_liveness_ok();

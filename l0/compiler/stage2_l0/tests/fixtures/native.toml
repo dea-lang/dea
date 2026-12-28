@@ -34,6 +34,8 @@ value_cycle_main = "SIG-0040"
 typing_alias_struct_constructor_ok = "accept"
 typing_alias_value_err = "TYP-0151"
 typing_argument_spans_err = "TYP-0312"
+typing_assignment_module = "accept"
+typing_assignment_storage = { expect = "TYP-0317", imports = ["typing_assignment_module"] }
 typing_binding_identity_err = "TYP-0156"
 typing_binding_identity_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], sample = true }
 typing_branch_liveness_err = "TYP-0150"

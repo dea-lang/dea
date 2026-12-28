@@ -15,7 +15,35 @@ func packed(values: int...) -> int { return forward(values); }
 func restore_row(rows: int[][]) { rows[0] = rows[0]; }
 func make() -> int[2] { return [4, 5]; }
 
+/**
+ * Count a row selection for a view formed inside a nested scope.
+ *
+ * @param calls Borrowed counter.
+ * @return First row.
+ */
+func index(calls: int*) -> int {
+    *calls = *calls + 1;
+    return 0;
+}
+
+/**
+ * Check that an effectful projection of an outer array survives the inner scope.
+ *
+ * @return True when the selector ran once and the original row received the write.
+ */
+func outer_row() -> bool {
+    let rows: int[1][1] = [[1]];
+    let view: int[] = rows[0];
+    let calls = new int(0);
+    { view = slice(rows[index(calls)]); }
+    view[0] = 9;
+    let ok = rows[0][0] == 9 && *calls == 1;
+    drop calls;
+    return ok;
+}
+
 func test(flag: bool) -> int {
+    if (!outer_row()) return 5;
     let outer: int[2] = [1, 2];
     let view: int[] = outer;
     {

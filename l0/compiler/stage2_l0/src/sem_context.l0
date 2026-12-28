@@ -310,3 +310,30 @@ func analysis_has_arc_data(self: AnalysisResult*, ty: Type*) -> bool {
 
     return false;
 }
+
+/**
+ * Follow embedded projections to a binding or the indirection selecting separate backing.
+ *
+ * Only previously resolved expression types are consulted. A module reference
+ * still needs its declaration checked for writability by the expression checker.
+ *
+ * @param self Analysis owning the types and binding resolutions.
+ * @param module_name Module containing the expression.
+ * @param arena Expression arena for that module.
+ * @param expr_id Typed expression to classify.
+ * @return Root expression id, or -1 for a temporary value.
+ */
+func analysis_storage_root(self: AnalysisResult*, module_name: string, arena: ExprArena*, expr_id: ExprId) -> ExprId {
+    let expr = expr_arena_get(arena, expr_id);
+    let kind = ord(expr.kind);
+    if (kind == ord(EX_VAR_REF) || (kind == ord(EX_UNARY) && expr.text_value == "*")) return expr_id;
+    if (kind == ord(EX_PAREN)) return analysis_storage_root(self, module_name, arena, expr.expr_a);
+    if (kind == ord(EX_FIELD)) {
+        let base = spm_get(self.expr_types, analysis_expr_key(module_name, expr.expr_a));
+        if (base == null) return -1;
+        let ty = base as Type*;
+        if (ord(ty.kind) == ord(TY_POINTER)) return expr_id;
+        return analysis_storage_root(self, module_name, arena, expr.expr_a);
+    }
+    return -1;
+}

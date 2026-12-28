@@ -1,6 +1,6 @@
 # L0 Ownership and Memory Management Reference
 
-Version: 2026-12-18
+Version: 2026-12-28
 
 This document describes how ownership works in L0 today, covering:
 
@@ -290,8 +290,9 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   release initialization-scope ARC values exactly once.
 - **Drop liveness:** A pointer binding is usable only when it is alive on every path reaching the use. Loop analysis
   converges liveness across backedges; `if`, `match`, and `case` alternatives start from the same incoming state and
-  meet only reachable fallthrough states. Assignment to a bare local revives the binding only after the right-hand side
-  checks successfully.
+  meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives only the selected
+  binding after a successful store. A qualified store cannot revive a same-named local. If either operand propagates
+  absence, the registered `with` cleanups observe the state before replacement.
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
 - **`with` exit precedence:** Cleanup fallthrough resumes the pending exit. An abrupt cleanup replaces that exit, and
   inline cleanup runs in LIFO order until one statement transfers control.

@@ -129,6 +129,63 @@ func be_emit_array_fill_value(self: Backend*, value_expr: ExprId, expected: Type
 }
 
 /**
+ * Skip wrappers on a storage path already validated by analysis.
+ *
+ * The only casts admitted on such a path are identity casts in array views.
+ * Conversions that produce pointers are evaluated separately as values.
+ *
+ * @param self Active backend.
+ * @param expr_id Validated location.
+ * @return Expression selecting the storage.
+ */
+func be_storage_expr(self: Backend*, expr_id: ExprId) -> ExprId {
+    let source = be_unwrap_paren_expr_id(self, expr_id);
+    let expr = expr_arena_get(be_current_expr_arena(self), source);
+    if (ord(expr.kind) == ord(EX_CAST)) return be_storage_expr(self, expr.expr_a);
+    return source;
+}
+
+/**
+ * Determine whether a row is represented by a raw nested C array.
+ *
+ * @param self Active backend.
+ * @param expr Source without parentheses.
+ * @return True for an index into a fixed array.
+ */
+func be_raw_array_row(self: Backend*, expr: ExprNode*) -> bool {
+    if (ord(expr.kind) != ord(EX_INDEX)) return false;
+    with (let base = be_expr_type(self, expr.expr_a) => type_free_opt(base)) {
+        return base != null && ord((base as Type*).kind) == ord(TY_ARRAY);
+    }
+}
+
+/**
+ * Select a fixed array for a mutable view without copying a projected location.
+ *
+ * @param self Active backend.
+ * @param expr_id Typed source expression.
+ * @param array_ty Resolved fixed array type.
+ * @param prefix Temporary prefix for genuine array values.
+ * @return Data pointer expression for the original location or scoped temporary.
+ */
+func be_slice_array_data(self: Backend*, expr_id: ExprId, array_ty: Type*, prefix: string) -> string {
+    let arena = be_current_expr_arena(self);
+    let root = analysis_storage_root(self.result, self.current_module as string, arena, expr_id, true);
+    if (root < 0) {
+        let value = be_emit_expr(self, expr_id);
+        let source = expr_arena_get(arena, be_unwrap_paren_expr_id(self, expr_id));
+        // Index lowering already gave the enclosing temporary a scoped owner.
+        if (be_raw_array_row(self, source)) return value;
+        let temp = be_materialize_slice_array_temp(self, value, expr_id, array_ty, prefix);
+        return "(" + temp + ").data";
+    }
+    let source_id = be_storage_expr(self, expr_id);
+    let location = be_emit_lvalue(self, source_id);
+    if (be_raw_array_row(self, expr_arena_get(arena, source_id))) return location;
+    return "(" + location + ").data";
+}
+
+/**
  * Emit a fixed-array value as a non-owning slice descriptor for a slice target.
  *
  * Arrays always have a positive compile-time length, so the descriptor length is
@@ -141,12 +198,9 @@ func be_emit_array_fill_value(self: Backend*, value_expr: ExprId, expected: Type
  * @return Lowered slice descriptor expression.
  */
 func be_emit_array_to_slice(self: Backend*, expr_id: ExprId, array_ty: Type*, slice_ty: Type*) -> string {
-    let arr_c = be_emit_expr(self, expr_id);
-    if (be_has_side_effects(self, expr_id)) {
-        arr_c = be_materialize_slice_array_temp(self, arr_c, expr_id, array_ty, "slice_arr");
-    }
+    let data = be_slice_array_data(self, expr_id, array_ty, "slice_arr");
     return "((" + cem_emit_type(slice_ty) + "){ .len = ((dea_int)" + int_to_string(array_ty.array_len) +
-        "), .data = (" + arr_c + ").data })";
+        "), .data = " + data + " })";
 }
 
 /**
@@ -240,20 +294,17 @@ func be_emit_index(self: Backend*, expr: ExprNode*, access_mode: string) -> stri
         }
         let base_ty = base_ty_for_index as Type*;
         let array = ord(base_ty.kind) == ord(TY_ARRAY);
-        let raw_array_base = false;
-        let base_expr = expr_arena_get(be_current_expr_arena(self), be_unwrap_paren_expr_id(self, expr.expr_a));
-        if (array && ord(base_expr.kind) == ord(EX_INDEX)) {
-            with (let nested_base_ty = be_expr_type(self, base_expr.expr_a) => type_free_opt(nested_base_ty)) {
-                raw_array_base = nested_base_ty != null &&
-                    ord((nested_base_ty as Type*).kind) == ord(TY_ARRAY);
-            }
-        }
+        let selecting_array = array && access_mode == "_RT_ACCESS_WRITE";
+        let base_id = be_unwrap_paren_expr_id(self, expr.expr_a);
+        if (selecting_array) base_id = be_storage_expr(self, base_id);
+        let base_expr = expr_arena_get(be_current_expr_arena(self), base_id);
+        let raw_array_base = array && be_raw_array_row(self, base_expr);
 
         let final_base = "";
-        if (array && access_mode == "_RT_ACCESS_WRITE" && be_is_place_expr(self, expr.expr_a)) {
+        if (selecting_array) {
             // A write needs the original storage. Nested raw rows already have
             // a stable enclosing array and captured indexes.
-            final_base = be_emit_lvalue(self, expr.expr_a);
+            final_base = be_emit_lvalue(self, base_id);
             if (!raw_array_base && ord(base_expr.kind) != ord(EX_VAR_REF)) {
                 let address = cem_fresh_tmp(self.emitter, "array_ptr");
                 cem_emit_temp_decl(self.emitter, cem_emit_pointer_type(base_ty), address, "&(" + final_base + ")");
@@ -324,32 +375,18 @@ func be_emit_lvalue(self: Backend*, expr_id: ExprId) -> string {
                     return be_ice_string("[ICE-1243] missing type for field access object");
                 }
                 let obj_ptr_ty = be_pointer_type_or_null(obj_ty as Type*);
-                if (obj_ptr_ty == null && be_is_place_expr(self, expr.expr_a)) {
-                    // The store lands inside the object's own storage, so the
-                    // object must be emitted as an lvalue: inner pointer
-                    // accesses keep write mode and no struct temp copy is
-                    // introduced.
-                    return cem_emit_field_lvalue(be_emit_lvalue(self, expr.expr_a), expr.text_value, false);
+                if (obj_ptr_ty == null) {
+                    let base = be_storage_expr(self, expr.expr_a);
+                    return cem_emit_field_lvalue(be_emit_lvalue(self, base), expr.text_value, false);
                 }
+                let obj = be_emit_expr(self, expr.expr_a);
                 if (be_has_side_effects(self, expr.expr_a)) {
-                    let obj_temp = cem_fresh_tmp(self.emitter, "obj");
-                    let c_obj_expr = be_emit_expr(self, expr.expr_a);
-                    cem_emit_temp_decl(self.emitter, cem_emit_type(obj_ty as Type*), obj_temp, c_obj_expr);
-                    if (obj_ptr_ty != null) {
-                        return cem_emit_field_lvalue(
-                            be_emit_checked_pointer_expr(self, obj_temp, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE"),
-                            expr.text_value,
-                            true
-                        );
-                    }
-                    return cem_emit_field_lvalue(obj_temp, expr.text_value, false);
+                    let temp = cem_fresh_tmp(self.emitter, "obj");
+                    cem_emit_temp_decl(self.emitter, cem_emit_type(obj_ty as Type*), temp, obj);
+                    obj = temp;
                 }
-                let c_obj_expr = be_emit_expr(self, expr.expr_a);
-                if (obj_ptr_ty != null) {
-                    c_obj_expr = be_emit_checked_pointer_expr(self, c_obj_expr, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE");
-                    return cem_emit_field_lvalue(c_obj_expr, expr.text_value, true);
-                }
-                return cem_emit_field_lvalue(c_obj_expr, expr.text_value, false);
+                let checked = be_emit_checked_pointer_expr(self, obj, obj_ptr_ty as Type*, "_RT_ACCESS_WRITE");
+                return cem_emit_field_lvalue(checked, expr.text_value, true);
             }
         }
         EX_INDEX => { return be_emit_index(self, expr, "_RT_ACCESS_WRITE"); }
@@ -868,21 +905,21 @@ func be_emit_slice_descriptor(self: Backend*, expr: ExprNode*, expr_id: ExprId) 
         }
         let elem_c = cem_emit_type((src_ty as Type*).inner as Type*);
 
-        let src_ref = be_emit_expr(self, src_id);
-        if (!src_is_array) {
-            // A later range argument may replace the source descriptor through an alias.
+        let base_len = "";
+        let base_data = "";
+        if (src_is_array) {
+            // Select the data before either range operand can redirect the source.
+            let data = be_slice_array_data(self, src_id, src_ty as Type*, "slice_src");
+            base_data = cem_fresh_tmp(self.emitter, "slice_data");
+            cem_emit_temp_decl(self.emitter, elem_c + " *", base_data, data);
+            base_len = "((dea_int)" + int_to_string((src_ty as Type*).array_len) + ")";
+        } else {
+            let src_ref = be_emit_expr(self, src_id);
             let src_temp = cem_fresh_tmp(self.emitter, "slice_src");
             cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), src_temp, src_ref);
-            src_ref = src_temp;
-        } else if (be_has_side_effects(self, src_id)) {
-            src_ref = be_materialize_slice_array_temp(self, src_ref, src_id, src_ty as Type*, "slice_src");
+            base_len = "(" + src_temp + ").len";
+            base_data = "(" + src_temp + ").data";
         }
-
-        let base_len = "(" + src_ref + ").len";
-        if (src_is_array) {
-            base_len = "((dea_int)" + int_to_string((src_ty as Type*).array_len) + ")";
-        }
-        let base_data = "(" + src_ref + ").data";
 
         let start_c = "((dea_int)0)";
         let len_init = base_len;

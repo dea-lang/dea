@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-27
+Version: 2026-12-28
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -452,6 +452,20 @@ LValue          ::=     PrimaryExpr ( PostfixOp )*
                         (* Must resolve to an assignable location; checked semantically. *)
 ```
 
+A writable location is a mutable binding, a field embedded in writable storage, or a dereferenced pointer. Parentheses
+preserve the location. A pointer returned by a call can select writable storage through dereference or field access.
+Literals, arithmetic results, casts, calls returning values and fields of temporary values cannot be assigned to
+(`TYP-0317`).
+
+Only a successful assignment to the whole local binding revives it after `drop`. The RHS still sees the dropped binding.
+A store to a qualified module name cannot revive a local with the same spelling. When `?` skips the store, active
+cleanups see the state before replacement.
+
+A fixed-array element inherits the writability of its array. Slice and raw pointer indexing select separate backing. A
+variable of function type is assignable, while the function declaration itself is not. Assigning to constant storage or
+forming a mutable slice of it is an error (`TYP-0360`), including implicit conversions and identity casts. Make a
+mutable array copy explicitly to obtain independent storage.
+
 ### 5.3 Conditionals and loops
 
 ```ebnf
@@ -739,3 +753,6 @@ Notes:
   respectively. A zero-length slice may start at the end.
 - A fixed array `T[N]` converts to a slice `T[]` only in known slice target contexts: function arguments, annotated
   local initialization, and assignment to an existing slice variable. There is no unconstrained C-style array decay.
+  Both implicit conversion and `slice` borrow the selected array location, including a field or row selected by a call.
+  A selector such as `next()` in `boxes[next()].items` runs once. Only an array value without an existing location needs
+  temporary backing. The view cannot outlive its backing.

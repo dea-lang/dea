@@ -95,6 +95,8 @@ slice_shape_nullable_err = "TYP-0814"
 slice_shape_pointer_err = "TYP-0814"
 typing_alias_struct_constructor_ok = "accept"
 typing_alias_value_err = "TYP-0151"
+typing_assignment_module = "accept"
+typing_assignment_storage = { expect = "TYP-0317", imports = ["typing_assignment_module"] }
 typing_binding_identity_err = "TYP-0156"
 typing_binding_identity_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"] }
 typing_bitwise_err = "TYP-0170"

@@ -322,9 +322,11 @@ func sl_value(self: SliceChecker*, state: SliceState*, expr_id: ExprId, expected
     if (ord(expr.kind) == ord(EX_PAREN)) return sl_value(self, state, expr.expr_a, expected);
     let actual = sl_type(self, expr_id);
     if (ord(expected.kind) == ord(TY_SLICE) && actual != null && ord((actual as Type*).kind) == ord(TY_ARRAY)) {
-        if (expr_has_side_effects(self.unit.parse_result.expr_arena, expr_id)) return self.temporary_region;
+        let root = analysis_storage_root(self.result, self.env.module_name, self.unit.parse_result.expr_arena,
+            expr_id, true);
+        if (root >= 0) return sl_place(self, state, root);
         if (analysis_has_arc_data(self.result, actual as Type*) && sl_unowned_extraction(self, expr_id)) return -1;
-        return sl_place(self, state, expr_id);
+        return self.temporary_region;
     }
     if (ord(expr.kind) == ord(EX_VAR_REF)) {
         let index = sl_expr_binding(self, expr_id);

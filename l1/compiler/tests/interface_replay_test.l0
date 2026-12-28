@@ -399,6 +399,12 @@ func test_direct_interface_replay_const_diagnostics() {
     assert(has_diag_code(assign_result, "TYP-0360"), "expected TYP-0360 for imported const assignment");
     analysis_result_free(assign_result);
 
+    let views = analyze_with_provider("replay_const_views_err");
+    assert(diag_code_count(views, "TYP-0360") == 4,
+        "expected one error per indexed write or view of aliased interface constants");
+    assert(!has_diag_code(views, "TYP-0311"), "constant views must suppress dependent mismatches");
+    analysis_result_free(views);
+
     let bound_result = analyze_with_provider("replay_const_nonint_bound_err");
     assert(analysis_has_errors(bound_result), "non-int imported const array bound should fail");
     assert(has_diag_code(bound_result, "TYP-0816"), "expected TYP-0816 for non-int imported const bound");

@@ -45,6 +45,9 @@ class CheckerState:
         self.func_envs = self.analysis.func_envs
         self.diagnostics = self.analysis.diagnostics
         self.expr_types = self.analysis.expr_types
+        # The innermost with owns propagation edges until its cleanups have run.
+        self._assignment_exits: list[tuple[int, list[dict[str, bool]]]] | None = None
+        self._registered_items = 0
 
         # Cached builtin types
         self.int_type: BuiltinType = get_builtin_type("int")

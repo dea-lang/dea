@@ -22,13 +22,17 @@
   - L1 canonical compiler: In Progress
 - Subsystem: Assignment checking, binding resolution, definite liveness, ARC lowering and scope cleanup
 - Modules:
-  - `l0/compiler/stage1_py/l0_check_flow.py`, `l0/compiler/stage1_py/l0_check_expr.py`,
+  - `l0/compiler/stage1_py/l0_check_flow.py`, `l0/compiler/stage1_py/l0_check_state.py`,
+    `l0/compiler/stage1_py/l0_check_lookup.py`, `l0/compiler/stage1_py/l0_check_expr.py`,
     `l0/compiler/stage1_py/l0_backend_module.py`, `l0/compiler/stage1_py/l0_backend_lowering.py`,
     `l0/compiler/stage1_py/l0_backend_ordering.py`
-  - `l0/compiler/stage2_l0/src/expr_types/flow.l0`, `l0/compiler/stage2_l0/src/expr_types/liveness.l0`,
-    `l0/compiler/stage2_l0/src/backend/output.l0`, `l0/compiler/stage2_l0/src/backend/lowering.l0`,
-    `l0/compiler/stage2_l0/src/backend/ordering.l0`
-  - `l1/compiler/src/expr_types/stmt.l0`, `l1/compiler/src/expr_types/liveness.l0`,
+  - `l0/compiler/stage2_l0/src/sem_context.l0`, `l0/compiler/stage2_l0/src/expr_types/flow.l0`,
+    `l0/compiler/stage2_l0/src/expr_types/liveness.l0`, `l0/compiler/stage2_l0/src/expr_types/lookup.l0`,
+    `l0/compiler/stage2_l0/src/expr_types/state.l0`, `l0/compiler/stage2_l0/src/backend/output.l0`,
+    `l0/compiler/stage2_l0/src/backend/lowering.l0`, `l0/compiler/stage2_l0/src/backend/ordering.l0`
+  - `l1/compiler/src/sem_context.l0`, `l1/compiler/src/expr_types.l0`, `l1/compiler/src/expr_types/stmt.l0`,
+    `l1/compiler/src/expr_types/liveness.l0`, `l1/compiler/src/expr_types/lookup.l0`,
+    `l1/compiler/src/expr_types/state.l0`, `l1/compiler/src/expr_types/expr.l0`,
     `l1/compiler/src/expr_types/convert.l0`, `l1/compiler/src/slice_lifetimes.l0`, `l1/compiler/src/backend/stmt.l0`,
     `l1/compiler/src/backend/coerce.l0`, `l1/compiler/src/backend/expr.l0`, `l1/compiler/src/backend/lower.l0`
 - Test modules:
@@ -37,9 +41,9 @@
     `l0/compiler/stage1_py/tests/backend/test_trace_arc.py`
   - `l0/compiler/stage2_l0/tests/expr_types_test.l0`, `l0/compiler/stage2_l0/tests/backend_test.l0`,
     `l0/compiler/stage2_l0/tests/l0c_stage2_arc_trace_regression_test.py`
-  - `l1/compiler/tests/expr_types_test.l0`, `l1/compiler/tests/slice_lifetimes_test.l0`,
-    `l1/compiler/tests/backend_test.l0`, `l1/compiler/tests/l1c_arc_trace_regression_test.py`,
-    `l1/compiler/tests/l1c_build_run_multi_cu_test.py`
+  - `l1/compiler/tests/expr_types_test.l0`, `l1/compiler/tests/interface_replay_test.l0`,
+    `l1/compiler/tests/slice_lifetimes_test.l0`, `l1/compiler/tests/backend_test.l0`,
+    `l1/compiler/tests/l1c_arc_trace_regression_test.py`, `l1/compiler/tests/l1c_build_run_multi_cu_test.py`
 - Related:
   - *Assignment target evaluation and storage lifetime in L0 and L1*
     ([work/plans/bug-fixes/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][companion])
@@ -52,9 +56,14 @@
 ## Summary
 
 The joint investigation confirmed premature ARC release, missing ownership of replacements, incorrect local revival and
-missing writable-target validation in both L0 stages and L1. L1 additionally loses array backing origins and accepts
-mutable views of constant storage. Severity is High because ordinary, well-typed aggregate updates can break ownership
-without explicit memory management. Baselines are collected on all three targets. Implementation remains pending.
+missing writable-target validation in both L0 stages and L1. L1 also lost array backing origins and accepted mutable
+views of constant storage. Severity is High because ordinary, well-typed aggregate updates can break ownership without
+explicit memory management.
+
+The first implementation covers writable targets, whole-local revival and assignment propagation into registered
+cleanups on all targets. L1 checks constant storage at view creation and shares array storage classification between
+lifetime analysis and lowering. Caller protection, defensive parameter ownership, pattern cleanup and the companion's
+dynamic assignment checks remain open.
 
 ## Boundary with the evaluation plan
 
@@ -69,7 +78,9 @@ allocation across intervening effects. Secure the incoming value before releasin
 occupant. If either operand propagates absence, the outer write and any resulting revival do not happen. Keep binding
 and call rules in this plan and slot replacement in the companion when amending the ARC decisions.
 
-The semantic handoff must distinguish the following cases. Agree on the representation before backend integration.
+The checkers follow typed projections to the reference or indirection selecting the storage. The next ownership pass
+must connect those roots to the declaration or pattern slot used by the backend. The following cases distinguish the
+information needed for each store.
 
 | Source shape                                            | Facts supplied by analysis                              | Consequence for lowering and flow                                                                                                               |
 | ------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,7 +98,7 @@ slice refers to a local array. A valid ARC retain cannot keep a manually managed
 The 2026-12-28 joint report and reproducer are in
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-baselines/README.md][baseline]. The report records per-target
 results, C-compiler differences, valid controls and uncovered cases. Native evidence covers Intel macOS with Clang and
-GCC. No compiler repair is included.
+GCC. The following findings describe the original compilers.
 
 - Both L0 stages and L1 release the caller's original ARC value for parenthesized and projected parameter writes. Bare
   parameter reassignment and independent read-only parameters pass. Reassigned pattern binders also release the source's
@@ -106,13 +117,13 @@ The subsequent assignment experiments are in
 [work/plans/bug-fixes/attachments/2026-12-28-assignment-experiments/README.md][experiment]. The isolated lowerings
 preserved the selected slot and current-occupant ARC behavior. Both the original and optimized L1 compilers still
 printed `1 3 1` instead of `9 3 1` for both effectful array-to-slice probes. The selector ran once, but the write
-changed a temporary. Fix origin classification in lifetime analysis and conversion lowering together. The timings
-exclude argument protection, parameter promotion and binder ownership.
+changed a temporary. The production repair addresses both lifetime analysis and conversion lowering. The timings exclude
+argument protection, parameter promotion and binder ownership.
 
 ## Implementation order
 
 1. Resolve storage and declaration identity, classify writable targets and L1 array origins, and propagate liveness
-   through success, absence and cleanup edges. Recheck the diagnostic catalog and precedence in section 4.
+   through success, absence and cleanup edges. Use the diagnostic rules in section 4.
 2. Use those facts for caller protection, writable parameter ownership and pattern binding cleanup. Test the original
    argument and writable copy independently. Measure retains and releases with and without a proven covering owner.
 3. Integrate with the companion's selected storage, validation and ARC replacement rules. Use the corrected expectations
@@ -269,19 +280,18 @@ including through an alias. Account for ownership moved out by a return and bala
 
 ### 4. Diagnostics and documentation
 
-Provisionally use the unused `TYP-0317` for "assignment target is not a writable location" at the target span. This is
-one addition to the existing assignment family. Recheck the live
-[docs/specs/compiler/diagnostic-code-catalog.md][catalog] and reservations at implementation time. Choose another nearby
-unused code if occupied. Keep `TYP-0311` for RHS type mismatch, `TYP-0150` for dropped reads and L1 `TYP-0360` for
-constant writes. Prefer the specific existing diagnostic for an invalid base, index or unresolved name. Suppress
-dependent target and mismatch errors while preserving independent RHS errors.
+The [docs/specs/compiler/diagnostic-code-catalog.md][catalog] now assigns `TYP-0317` to an assignment target that is not
+a writable location. Report it at the target. Preserve specific diagnostics for unresolved names, invalid bases and
+indexes. Suppress dependent mismatch errors while checking independent RHS errors. Keep `TYP-0311` for RHS mismatches
+and `TYP-0150` for dropped reads.
 
-Plan to extend L1 `TYP-0360` to mutable views of constants and update its catalog meaning. Report it once at view
-creation even if the program never writes through the view. Reserve `TYP-0818` for backing lifetime failures.
+L1 uses `TYP-0360` for both constant writes and mutable views of constant storage. Report it at view creation even if
+the program never writes through the view. Keep `TYP-0818` for backing lifetime failures.
 
-Update the shared catalog, `l0/compiler/stage1_py/l0_diagnostics.py`, the Stage 1 diagnostic trigger matrix, Stage 2
-parity checks and L1 diagnostic fixtures. Document the rules in both levels' grammar, ownership and C backend
-references. Coordinate ARC decision edits with the companion at closure.
+The first implementation updates the shared catalog, Stage 1 registry and triggers, native typing fixtures, L1 code and
+message fixtures, both grammar and ownership references and the L1 backend reference. Stage 1 now emits `TYP-0025` when
+a local shadows a module variable, matching Stage 2 and L1. Document the remaining ARC lowering and coordinate decision
+edits with the companion at closure.
 
 ## Regression tests
 
@@ -328,6 +338,34 @@ Add these L1 cases in L1-owned fixtures.
 - Reject a store to a returned fixed array element or a function declaration. Accept mutable arrays, slice views and
   function-valued variables. Assert the original index, bounds, unsafe and slice lifetime diagnostics survive.
 
+## First implementation evidence
+
+- The common `typing_assignment_storage` fixtures cover whole and projected stores, temporary values, a qualified
+  shadow, skipped assignments, nested cleanups, partial registration and cleanup overrides. Both L0 stages and L1
+  diagnose dropped reads at the cleanup or subsequent read. The diagnostic trigger matrix covers `TYP-0317`.
+- All 44 baseline checks for this phase matched their expected results (nine per L0 stage and 26 in L1). The full Stage
+  1 test suite passed with 1,781 tests and six subtests.
+- With `--gen`, all 30 rejected baseline cases produced exactly the expected error and no C file (seven per L0 stage and
+  16 in L1). Both L0 stages agree on the diagnostic inventories for 80 fixtures. L0 Stage 2 and L1 passed their
+  diagnostic code and message checks.
+- L1 passed `interface_replay_test`. An aliased interface constant rejects an indexed write and three mutable view
+  conversions while the same-named local array copy remains writable. The six baseline programs run directly with
+  `l1c --run` produced the expected values.
+- L1 now accepts an outer row selected by a call in an inner scope. `slice_lifetime_ok` writes through that view after
+  the inner scope exits. `slice_lifetime_effectful_subobject_err` uses an inner array and still requires `TYP-0818`. The
+  original effectful field probes now produce `9 3 1`. `typing_conversions_ok` also covers raw matrix rows, genuine
+  temporary arrays, identity casts, changing range arguments and ARC elements.
+- Local Intel macOS validation used Clang 20.1.8 and GCC 15.3.0. Eight L1 programs passed in full, basic and unchecked
+  modes at `-O0` and `-O2` with both C compilers (96 executions). Eight additional Clang `-O2` ARC and memory traces
+  passed the generated-program checker. The matrix used the four baseline array view cases, `const_copy`,
+  `view_escape_effect`, the conversion fixture and a combined temporary-row and identity-cast probe.
+- L0 Stage 2 passed `expr_types_test` and `backend_test` in normal and trace modes. L1 passed both tests and
+  `slice_lifetimes_test` in normal and trace modes, plus `slice_trace_test`. The compiler traces reported zero leaked
+  objects and strings.
+- The remaining ARC work needs binding-specific ownership and retention across calls, then integration with dynamic
+  target selection. These checks cover the first implementation only. Final aggregate and other platform evidence remain
+  outstanding.
+
 ## Verification criteria
 
 Record each target's baseline, focused results and final validation separately. Check diagnostic code, count, source
@@ -337,12 +375,16 @@ programs. Use the owning level's directory for each command.
 ```sh
 # l0/
 make test-stage1
+make test-native-fixtures FULL=1 FIXTURE=typing_assignment_storage
 make test-stage2 TESTS="expr_types_test backend_test l0c_stage2_arc_trace_regression_test"
 make test-extended
 
 # l1/
 make test-compiler TESTS="expr_types_test slice_lifetimes_test backend_test l1c_arc_trace_regression_test l1c_build_run_multi_cu_test"
-make test-compiler-trace TESTS="expr_types_test backend_test"
+make test-compiler-trace TESTS="expr_types_test backend_test slice_lifetimes_test"
+make test-native-fixtures FULL=1 FIXTURE=typing_assignment_storage
+make test-native-fixtures FULL=1 FIXTURE=typing_conversions_ok
+make test-native-fixtures FULL=1 FIXTURE=slice_lifetime_ok
 make test-extended
 ```
 

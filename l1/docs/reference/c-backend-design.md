@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-27
+Version: 2026-12-28
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -391,6 +391,9 @@ Key rules:
   `ulong` so the diagnostic preserves every digit
 - capture a slice descriptor before evaluating an index or range arguments. Use the same length and data pointer through
   the access, even when a later call replaces the descriptor through an alias
+- explicit and implicit views use the same typed storage path as slice lifetime analysis. Select a projected location
+  once and preserve its data pointer before evaluating range operands. A nested fixed-array row already supplies raw C
+  array storage. It needs no additional wrapper
 - slice descriptors are non-owning and do not retain or clean up elements. Fixed-array rvalues materialized as slice
   backing storage are registered for normal scope cleanup when their element type transitively contains ARC-managed data
 - in per-module output, `I4fini` cleans only ARC-managed top-level `let` values owned by that module; it never cleans

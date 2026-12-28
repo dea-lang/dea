@@ -1,0 +1,185 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_assignment_storage;
+
+import typing_assignment_module;
+
+struct Box { n: int; }
+enum Color { Red; }
+
+/**
+ * Supply a temporary aggregate.
+ *
+ * @return Fresh value.
+ */
+func make() -> Box { return Box(1); }
+
+/**
+ * Forward a pointer to independent storage.
+ *
+ * @param p Borrowed pointer.
+ * @return The same pointer.
+ */
+func ptr(p: Box*) -> Box* { return p; }
+
+/**
+ * Distinguish invalid temporary stores from valid projections.
+ *
+ * @param p Writable backing.
+ */
+func stores(p: Box*) {
+    let b = Box(1);
+    ((b).n) = 2;
+    ptr(p).n = 3;
+    (*ptr(p)).n = 4;
+    1 = true;
+    (1 + 2) = 3;
+    (b.n as int) = 3;
+    make() = b;
+    make().n = 4;
+    Box(1).n = 5;
+    Red = Red;
+}
+
+/**
+ * Check the liveness of a local after qualified and parenthesized stores.
+ */
+func revive() {
+    let p = new int(0);
+    drop p;
+    ((p)) = new int(1);
+    drop p;
+    typing_assignment_module::p = new int(2);
+    let invalid = *p;
+    (p) = p;
+}
+
+/**
+ * Supply a propagating RHS.
+ *
+ * @return Absence.
+ */
+func maybe() -> int*? { return null; }
+
+/**
+ * Read a value in a cleanup.
+ *
+ * @param n Value to observe.
+ */
+func use(n: int) {}
+
+/**
+ * Check cleanup on the pre-store path and liveness on success.
+ *
+ * @return Zero after a successful store.
+ */
+func cleanup_read() -> int? {
+    let p = new int(0);
+    with (let g = 0 => use(*p)) {
+        drop p;
+        (p) = maybe()?;
+    }
+    drop p;
+    return 0;
+}
+
+const values: int[2] = [1, 2];
+
+/**
+ * Construct an array value.
+ *
+ * @return Temporary array.
+ */
+func pair() -> int[2] { return values; }
+
+/**
+ * Receive a mutable view.
+ *
+ * @param view Input slice.
+ */
+func consume(view: int[]) {}
+
+/**
+ * Reject function declarations, array rvalues and mutable constant views.
+ */
+func views() {
+    let f = pair;
+    f = pair;
+    pair = f;
+    pair()[0] = 4;
+    let answer = 0;
+    typing_assignment_module::answer = 2;
+    (values)[0] = 3;
+    let explicit = slice(values);
+    let implicit: int[] = (values);
+    consume(values as int[2]);
+    let copy = values;
+    consume(copy);
+}
+
+/**
+ * Propagate from the target through a nested cleanup before the later revival.
+ *
+ * @return Zero on the normal path.
+ */
+func target_absent() -> int? {
+    let q = new int(0);
+    with (let outer = 0) {
+        with (let inner = 1 => use(1)) {
+            drop q;
+            *(maybe()?) = 1;
+            q = new int(1);
+        }
+    } cleanup {
+        use(*q);
+    }
+    drop q;
+    return 0;
+}
+
+/**
+ * Carry the pre-store state to a break that overrides propagation.
+ *
+ * @return Value read after the loop.
+ */
+func break_override() -> int? {
+    let q = new int(0);
+    while (true) {
+        with (let guard = 0 => break) {
+            drop q;
+            (q) = maybe()?;
+        }
+    }
+    return *q;
+}
+
+/**
+ * Register the inline cleanup only when its own header assignment completes.
+ *
+ * @return Zero after successful initialization.
+ */
+func partial_header() -> int? {
+    let q = new int(0);
+    drop q;
+    with (let g = 0 => use(1), (q) = maybe()? => use(*q)) {
+        use(2);
+    }
+    drop q;
+    return 0;
+}
+
+/**
+ * Stop inline cleanup at the first unconditional transfer.
+ *
+ * @return Absence without reading the skipped binding.
+ */
+func early_cleanup_return() -> int? {
+    let q = new int(0);
+    with (let start = 1 => use(*q), let guard = 0 => return null) {
+        drop q;
+        q = maybe()?;
+    }
+}

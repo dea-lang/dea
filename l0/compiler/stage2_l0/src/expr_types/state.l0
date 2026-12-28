@@ -40,6 +40,17 @@ struct ExpressionTypeChecker {
     liveness_diagnostics_only: bool;
     loop_flow_capture_stack: LoopFlowCapture*?;
     cleanup_header_guard_stack: CleanupHeaderGuard*?;
+    assignment_exits: AssignmentExit*?;
+    registered_items: int; // -1 outside a with statement.
+}
+
+/**
+ * A propagating assignment owns the liveness snapshot from before its store.
+ */
+struct AssignmentExit {
+    next: AssignmentExit*?;
+    registered: int;
+    alive: VectorBase*;
 }
 
 /**
@@ -674,7 +685,7 @@ func etc_type_free_opt(ty: Type*?) {
  */
 func etc_create(result: AnalysisResult*) -> ExpressionTypeChecker* {
     return new ExpressionTypeChecker(result, "", null, null, null, null, null, ptr_vec_create(4),
-        ptr_vec_create(4), 0, ptr_vec_create(4), 0, false, false, false, false, null, null);
+        ptr_vec_create(4), 0, ptr_vec_create(4), 0, false, false, false, false, null, null, null, -1);
 }
 
 /**

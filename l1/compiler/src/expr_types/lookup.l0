@@ -13,6 +13,7 @@ import std.vector;
 import util.diag;
 import util.intset;
 import ast;
+import sem_context;
 import driver.state;
 import locals;
 import name_resolver.query;
@@ -878,4 +879,36 @@ func etc_unwrap_paren_expr_id(self: ExpressionTypeChecker*, expr_id: ExprId) -> 
         }
     }
     return current;
+}
+
+/**
+ * Check a typed storage path against its resolved binding and report invalid destinations.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Source expression for the write.
+ * @param view Allow temporary array backing for view creation.
+ * @return Whether the storage may be used for this operation.
+ */
+func etc_check_writable(self: ExpressionTypeChecker*, expr_id: ExprId, view: bool) -> bool {
+    let unit = self.current_unit as DriverUnit*;
+    let arena = unit.parse_result.expr_arena;
+    let root_id = analysis_storage_root(self.result, self.current_module, arena, expr_id, view);
+    if (view && root_id < 0) return true;
+    if (root_id >= 0) {
+        let root = expr_arena_get(arena, root_id);
+        if (ord(root.kind) != ord(EX_VAR_REF)) return true;
+        let resolution = analysis_get_var_ref_resolution(self.result, self.current_module, root_id);
+        if (resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) return true;
+        let symbol = etc_lookup_symbol(self, root.text_value, root.module_path, root.name_qualifier);
+        if (symbol != null && ord((symbol as Symbol*).kind) == ord(SYM_LET) && (symbol as Symbol*).is_const) {
+            let message = "cannot assign to const '" + root.text_value + "'";
+            if (view) message = "cannot form mutable slice of const '" + root.text_value + "'";
+            etc_diag_error(self, "TYP-0360", message, unit.path, expr_arena_get(arena, expr_id).span);
+            return false;
+        }
+        if (symbol != null && ord((symbol as Symbol*).kind) == ord(SYM_LET)) return true;
+    }
+    etc_diag_error(self, "TYP-0317", "assignment target is not a writable location",
+        unit.path, expr_arena_get(arena, expr_id).span);
+    return false;
 }

@@ -136,53 +136,6 @@ func etc_loop_liveness_fixed_point(self: ExpressionTypeChecker*, pre_loop: Vecto
 }
 
 /**
- * Return the referenced `const` binding name for an assignment target, if any.
- *
- * @param self Expression checker state.
- * @param expr_id Assignment target expression id.
- * @return Binding name when `expr_id` targets a top-level `const`, otherwise `null`.
- */
-func etc_assignment_const_target_name(self: ExpressionTypeChecker*, expr_id: ExprId) -> string? {
-    if (expr_id < 0 || self.current_unit == null) {
-        return null;
-    }
-    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
-    if (ord(expr.kind) == ord(EX_PAREN)) {
-        return etc_assignment_const_target_name(self, expr.expr_a);
-    }
-    if (ord(expr.kind) == ord(EX_FIELD)) {
-        let base_ty = etc_infer_expr(self, expr.expr_a);
-        if (base_ty == null) {
-            return null;
-        }
-        let ty = base_ty as Type*;
-        let is_ptr_base = ord(ty.kind) == ord(TY_POINTER) ||
-            (ord(ty.kind) == ord(TY_NULLABLE) && ty.inner != null && ord((ty.inner as Type*).kind) == ord(TY_POINTER));
-        type_free(ty);
-        if (is_ptr_base) {
-            return null;
-        }
-        return etc_assignment_const_target_name(self, expr.expr_a);
-    }
-    if (ord(expr.kind) != ord(EX_VAR_REF)) {
-        return null;
-    }
-
-    let local_ty = etc_lookup_local(self, expr.text_value);
-    if (local_ty != null) {
-        type_free(local_ty as Type*);
-        return null;
-    }
-
-    let sym = etc_lookup_symbol(self, expr.text_value, expr.module_path, expr.name_qualifier);
-    if (sym == null || ord((sym as Symbol*).kind) != ord(SYM_LET) || !(sym as Symbol*).is_const) {
-        return null;
-    }
-
-    return (sym as Symbol*).name;
-}
-
-/**
  * Evaluate a condition expression to a compile-time boolean for flow only.
  *
  * This helper follows source short-circuit reachability. A local reference only
@@ -349,6 +302,66 @@ func etc_check_dead_const_loop_parts(self: ExpressionTypeChecker*, body: StmtId,
 }
 
 /**
+ * Save the state in which an assignment exits before storing.
+ *
+ * @param self Checker owning the innermost active cleanup list.
+ */
+func etc_capture_assignment_exit(self: ExpressionTypeChecker*) {
+    if (self.registered_items < 0 || self.alive_scopes == null ||
+        self.suppress_liveness_diagnostics || self.next_stmt_unreachable) return;
+    let alive = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
+    self.assignment_exits = new AssignmentExit(self.assignment_exits, self.registered_items, alive);
+}
+
+/**
+ * Replay only liveness on failed assignments, keeping the normal continuation separate.
+ *
+ * Loop-control overrides record their states in the active loop. Other exits
+ * continue through the enclosing cleanup list with the resulting liveness.
+ *
+ * @param self Checker with the enclosing cleanup list restored.
+ * @param stmt Completed with statement.
+ * @param exits Owned snapshots of propagating assignment paths.
+ */
+func etc_replay_assignment_exits(self: ExpressionTypeChecker*, stmt: StmtNode*, exits: AssignmentExit*?) {
+    let normal = self.alive_scopes;
+    let unreachable = self.next_stmt_unreachable;
+    let replay = self.liveness_diagnostics_only;
+    self.liveness_diagnostics_only = true;
+    while (exits != null) {
+        let edge = exits as AssignmentExit*;
+        exits = edge.next;
+        self.alive_scopes = edge.alive;
+        while (vec_size(self.alive_scopes as VectorBase*) > vec_size(normal as VectorBase*)) {
+            etc_alive_scope_pop(self);
+        }
+        self.next_stmt_unreachable = false;
+        let override = FLOW_FALLTHROUGH;
+        if (stmt.stmt_b >= 0) {
+            override = etc_check_stmt(self, stmt.stmt_b);
+        } else if (stmt.with_items != null) {
+            for (let j = edge.registered - 1; j >= 0; j = j - 1) {
+                let item = ptr_vec_get(stmt.with_items as VectorBase*, j) as WithItem*;
+                if (item.has_cleanup && item.cleanup_stmt >= 0) {
+                    self.next_stmt_unreachable = false;
+                    override = etc_check_stmt(self, item.cleanup_stmt);
+                    if (ord(override) != ord(FLOW_FALLTHROUGH)) break;
+                }
+            }
+        }
+        if (ord(override) != ord(FLOW_STOPS)) {
+            self.next_stmt_unreachable = false;
+            etc_capture_assignment_exit(self);
+        }
+        etc_alive_scope_stack_free(self.alive_scopes);
+        drop edge;
+    }
+    self.alive_scopes = normal;
+    self.next_stmt_unreachable = unreachable;
+    self.liveness_diagnostics_only = replay;
+}
+
+/**
  * Type-check a statement and its nested statements.
  *
  * @param self Expression checker state.
@@ -475,36 +488,30 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             }
         }
         ST_ASSIGN => {
-            let target_name: string? = null;
-            let prior_alive: int? = null;
-            let target_expr = expr_arena_get(unit.parse_result.expr_arena, stmt.expr_a);
-            if (ord(target_expr.kind) == ord(EX_VAR_REF)) {
-                let local_ty = etc_lookup_local(self, target_expr.text_value);
-                if (local_ty != null) {
-                    target_name = target_expr.text_value;
-                    prior_alive = etc_alive_lookup(self, target_expr.text_value);
-                    type_free(local_ty as Type*);
-                }
+            if (self.registered_items >= 0 && etc_stmt_contains_try(unit, stmt_id)) {
+                etc_capture_assignment_exit(self);
             }
-            etc_alive_revive_assignment_target(self, stmt.expr_a);
-            let const_target_name_opt = etc_assignment_const_target_name(self, stmt.expr_a);
+            let target_name = etc_whole_local_target(self, stmt.expr_a);
+            let prior_alive: int? = null;
+            if (target_name != null) {
+                prior_alive = etc_alive_lookup(self, target_name as string);
+                etc_alive_set(self, target_name as string, true);
+            }
             let left_ty = etc_infer_expr(self, stmt.expr_a);
             if (target_name != null && prior_alive != null) {
                 etc_alive_set(self, target_name as string, (prior_alive as int) != 0);
             }
-            if (const_target_name_opt != null) {
-                let const_target_name = const_target_name_opt as string;
-                const_target_name_opt = null;
-                etc_diag_error(self, "TYP-0360",
-                    "cannot assign to const '" + const_target_name + "'", unit.path, stmt.span);
-            } else if (left_ty != null) {
+            if (left_ty != null && etc_check_writable(self, stmt.expr_a, false)) {
                 let assign_result = etc_check_expr_against_expected(self, left_ty as Type*, stmt.expr_b,
                     unit.path, stmt.span);
                 if (ord(assign_result) == ord(ASSIGN_REJECT)) {
                     etc_diag_error(self, "TYP-0311", "assignment type mismatch", unit.path, stmt.span);
-                } else if (target_name != null) {
+                } else if (ord(assign_result) == ord(ASSIGN_ACCEPT) && target_name != null) {
                     etc_alive_set(self, target_name as string, true);
                 }
+            } else {
+                // Check independent errors even when the target supplies no valid context.
+                etc_type_free_opt(etc_infer_expr(self, stmt.expr_b));
             }
             if (left_ty != null) type_free(left_ty as Type*);
         }
@@ -1028,6 +1035,10 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             }
         }
         ST_WITH => {
+            let outer_exits = self.assignment_exits;
+            let outer_registered = self.registered_items;
+            self.assignment_exits = null;
+            self.registered_items = 0;
             let cleanup_guards: IntSet*? = null;
             let header_returns = false;
             if (stmt.with_items != null) {
@@ -1037,6 +1048,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     let item = ptr_vec_get(items, i) as WithItem*;
                     let init_has_try = etc_stmt_contains_try(unit, item.init);
                     let init_flow = etc_check_stmt(self, item.init);
+                    self.registered_items = i + 1;
                     if (ord(init_flow) == ord(FLOW_RETURNS)) {
                         header_returns = true;
                     }
@@ -1071,6 +1083,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             if (stmt.with_items != null && stmt.stmt_b < 0) {
                 let items2 = stmt.with_items as VectorBase*;
                 for (let j = vec_size(items2) - 1; j >= 0; j = j - 1) {
+                    self.registered_items = j;
                     let cleanup_item = ptr_vec_get(items2, j) as WithItem*;
                     if (cleanup_item.has_cleanup && cleanup_item.cleanup_stmt >= 0) {
                         let cleanup_flow_item = etc_check_stmt(self, cleanup_item.cleanup_stmt);
@@ -1084,6 +1097,9 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     }
                 }
             }
+            let exits = self.assignment_exits;
+            self.assignment_exits = outer_exits;
+            self.registered_items = outer_registered;
             let cleanup_guard_node: CleanupHeaderGuard*? = null;
             if (stmt.stmt_b >= 0 && cleanup_guards != null) {
                 cleanup_guard_node = new CleanupHeaderGuard(self.cleanup_header_guard_stack,
@@ -1092,6 +1108,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 cleanup_guards = null;
             }
             let cleanup_flow = etc_check_stmt(self, stmt.stmt_b);
+            if (exits != null) etc_replay_assignment_exits(self, stmt, exits);
             if (cleanup_guards != null) {
                 iset_free(cleanup_guards as IntSet*);
             }

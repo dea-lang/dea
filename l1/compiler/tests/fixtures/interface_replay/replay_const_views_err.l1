@@ -1,0 +1,32 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module replay_const_views_err;
+
+import replay_provider as rp;
+
+/**
+ * Read a view without modifying its elements.
+ *
+ * @param data Borrowed view.
+ * @return First element.
+ */
+func first(data: int[]) -> int { return data[0]; }
+
+/**
+ * Compare an explicit local copy with the aliased interface constant.
+ *
+ * @return First element of the writable copy.
+ */
+func main() -> int {
+    let weights = rp::weights;
+    let view: int[] = weights;
+    view[0] = 9;
+    rp::weights[0] = 7;
+    view = rp::weights;
+    let selected = dea::slice(rp::weights, 0, 1);
+    let read = first(rp::weights as int[3]);
+    return first(weights);
+}

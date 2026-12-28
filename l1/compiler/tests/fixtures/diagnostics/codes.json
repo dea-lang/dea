@@ -1359,6 +1359,13 @@
     }
   },
   {
+    "code": "TYP-0317",
+    "target": "main",
+    "files": {
+      "main.l1": "6d6f64756c65206d61696e3b0a66756e6320666f6f2829207b2031203d20323b207d0a"
+    }
+  },
+  {
     "code": "TYP-0700",
     "target": "main",
     "files": {

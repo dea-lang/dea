@@ -655,6 +655,10 @@ TYP_TRIGGERS = {
         struct S { v: int; }
         func foo() -> int { let p: S* = new S(true); return 0; }
     """),
+    "TYP-0317": dedent("""\
+        module main;
+        func foo() { 1 = 2; }
+    """),
     "TYP-0700": dedent("""\
         module main;
         func foo() -> byte { return 300 as byte; }

@@ -503,6 +503,7 @@ func etc_check_assign_expr(self: ExpressionTypeChecker*, dst: Type*, src: Type*,
     }
 
     if (ord(dst.kind) == ord(TY_SLICE) && type_array_to_slice_compatible(src, dst)) {
+        if (!etc_check_writable(self, expr_id, true)) return ASSIGN_REPORTED;
         return ASSIGN_ACCEPT;
     }
 

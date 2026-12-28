@@ -38,6 +38,17 @@ struct ExpressionTypeChecker {
     liveness_diagnostics_only: bool;
     loop_flow_capture_stack: LoopFlowCapture*?;
     cleanup_header_guard_stack: CleanupHeaderGuard*?;
+    assignment_exits: AssignmentExit*?;
+    registered_items: int; // -1 outside a with statement.
+}
+
+/**
+ * A propagating assignment owns the liveness snapshot from before its store.
+ */
+struct AssignmentExit {
+    next: AssignmentExit*?;
+    registered: int;
+    alive: VectorBase*;
 }
 
 /**

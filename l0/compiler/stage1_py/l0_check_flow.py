@@ -3,6 +3,8 @@
 
 from dataclasses import dataclass
 from l0_ast import Stmt, Block, LetStmt, AssignStmt, ExprStmt, IfStmt, WhileStmt, ReturnStmt, MatchArm, MatchStmt, CaseStmt, Expr, VarRef, VariantPattern, DropStmt, WildcardPattern, BreakStmt, ContinueStmt, ForStmt, WithStmt
+from l0_ast import FieldAccessExpr, ParenExpr, UnaryOp
+from l0_analysis import VarRefResolution
 from l0_locals import FunctionEnv
 from l0_resolve import resolve_symbol
 from l0_symbols import SymbolKind
@@ -26,6 +28,76 @@ class StatementFlow:
     lookup: SemanticLookup
     patterns: PatternAnalysis
     state: CheckerState
+
+    def _capture_assignment_exit(self) -> None:
+        """Save liveness before a potentially skipped assignment commits."""
+        if (self.state._assignment_exits is not None and not self.state._suppress_liveness_diagnostics
+                and not self.state._next_stmt_unreachable):
+            self.state._assignment_exits.append((self.state._registered_items, self.state._clone_alive_scopes()))
+
+    def _replay_assignment_exits(
+        self, stmt: WithStmt, exits: list[tuple[int, list[dict[str, bool]]]]
+    ) -> None:
+        """Check registered cleanups separately on propagating assignment paths.
+
+        Args:
+            stmt: Enclosing with whose normal cleanup path has been checked.
+            exits: Registered item count and pre-store liveness for each exit.
+        """
+        normal = self.state._alive_scopes
+        unreachable = self.state._next_stmt_unreachable
+        replay = self.state._liveness_diagnostics_only
+        self.state._liveness_diagnostics_only = True
+        try:
+            for registered, scopes in exits:
+                self.state._alive_scopes = scopes[:len(normal)]
+                self.state._next_stmt_unreachable = False
+                override = StmtFlow.FALLTHROUGH
+                if stmt.cleanup_body is not None:
+                    override = self._check_block(stmt.cleanup_body, check_return_paths=False)
+                else:
+                    for item in reversed(stmt.items[:registered]):
+                        if item.cleanup is not None:
+                            self.state._next_stmt_unreachable = False
+                            override = self._check_stmt(item.cleanup, check_return_paths=False)
+                            if override is not StmtFlow.FALLTHROUGH:
+                                break
+                if override is not StmtFlow.STOPS:
+                    self.state._next_stmt_unreachable = False
+                    self._capture_assignment_exit()
+        finally:
+            self.state._alive_scopes = normal
+            self.state._next_stmt_unreachable = unreachable
+            self.state._liveness_diagnostics_only = replay
+
+    def _storage_root(self, expr: Expr) -> Expr | None:
+        """Find the binding or indirection that owns a typed destination.
+
+        Args:
+            expr: Target whose resolved expression types are already available.
+
+        Returns:
+            The storage root, or None for a value without writable storage.
+        """
+        while isinstance(expr, (ParenExpr, FieldAccessExpr)):
+            if isinstance(expr, ParenExpr):
+                expr = expr.inner
+            elif isinstance(self.state.expr_types.get(id(expr.obj)), PointerType):
+                return expr
+            else:
+                expr = expr.obj
+        if isinstance(expr, UnaryOp) and expr.op == "*":
+            return expr
+        if isinstance(expr, VarRef):
+            if self.state.analysis.var_ref_resolution.get(id(expr)) is VarRefResolution.LOCAL:
+                return expr
+            assert self.state._current_module is not None
+            symbol = resolve_symbol(
+                self.state.module_envs, self.state._current_module, expr.name, module_path=expr.module_path
+            ).symbol
+            if symbol is not None and symbol.kind is SymbolKind.LET:
+                return expr
+        return None
 
     def _check_function(self, func_env: FunctionEnv, func_type: FuncType) -> None:
         """Check a single function definition.
@@ -311,18 +383,26 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, AssignStmt):
-            # A bare assignment target may revive a dropped variable, but the
-            # old value remains dead while the RHS is evaluated.
-            prior_alive = None
-            if isinstance(stmt.target, VarRef):
-                prior_alive = self.state._lookup_alive(stmt.target.name)
-                self.state._set_alive(stmt.target.name, True)
-
-            # Infer target type first, then use it as context for value
+            if self.state._assignment_exits is not None and self.liveness._stmt_contains_try(stmt):
+                self._capture_assignment_exit()
+            # A whole local names its slot without reading the old value.
+            target = stmt.target
+            while isinstance(target, ParenExpr):
+                target = target.inner
+            local = None
+            if isinstance(target, VarRef) and target.module_path is None and target.name_qualifier is None:
+                if self.lookup._lookup_local(target.name) is not None:
+                    local = target.name
+            prior_alive = self.state._lookup_alive(local) if local is not None else None
+            if local is not None and prior_alive is False:
+                self.state._set_alive(local, True)
             target_ty = self.expr._infer_expr(stmt.target)
+            if local is not None and prior_alive is False:
+                self.state._set_alive(local, False)
 
-            if isinstance(stmt.target, VarRef) and prior_alive is not None:
-                self.state._set_alive(stmt.target.name, prior_alive)
+            if target_ty is not None and self._storage_root(stmt.target) is None:
+                self.state._error(stmt.target, "[TYP-0317] assignment target is not a writable location")
+                target_ty = None
 
             if target_ty is not None:
                 # Use target type as widening context for the value
@@ -336,8 +416,8 @@ class StatementFlow:
                 # Target type inference failed, still check value for errors
                 value_ty = self.expr._infer_expr(stmt.value)
 
-            if isinstance(stmt.target, VarRef) and value_ty is not None:
-                self.state._set_alive(stmt.target.name, True)
+            if local is not None and target_ty is not None and value_ty is not None:
+                self.state._set_alive(local, True)
 
             return StmtFlow.FALLTHROUGH
 
@@ -700,6 +780,11 @@ class StatementFlow:
         if isinstance(stmt, WithStmt):
             # Type-check items sequentially in a new scope
             self.state._push_scope()
+            outer_exits = self.state._assignment_exits
+            outer_registered = self.state._registered_items
+            exits: list[tuple[int, list[dict[str, bool]]]] = []
+            self.state._assignment_exits = exits
+            self.state._registered_items = 0
             try:
                 seen_header_try = False
                 maybe_uninit_nonnullable: set[str] = set()
@@ -708,6 +793,7 @@ class StatementFlow:
                 for item_index, item in enumerate(stmt.items):
                     init_has_try = self.liveness._stmt_contains_try(item.init)
                     self._check_stmt(item.init, check_return_paths=check_return_paths)
+                    self.state._registered_items = item_index + 1
 
                     if check_return_paths and isinstance(item.init, ReturnStmt):
                         override = None
@@ -740,6 +826,7 @@ class StatementFlow:
                 # Inline cleanups (=>) in reverse order (LIFO), only if reachable.
                 inline_override = None
                 for item in reversed(stmt.items):
+                    self.state._registered_items -= 1
                     if item.cleanup is not None:
                         cleanup_flow = self._check_stmt(item.cleanup, check_return_paths=check_return_paths)
                         if inline_override is None:
@@ -748,6 +835,8 @@ class StatementFlow:
                             elif cleanup_flow is StmtFlow.STOPS:
                                 inline_override = "loop"
 
+                self.state._assignment_exits = outer_exits
+                self.state._registered_items = outer_registered
                 # Cleanup body in the item scope (not body scope)
                 cleanup_body_returns = False
                 cleanup_body_flow = StmtFlow.FALLTHROUGH
@@ -763,6 +852,8 @@ class StatementFlow:
                     finally:
                         self.state._cleanup_header_ref_guard_stack.pop()
 
+                if exits:
+                    self._replay_assignment_exits(stmt, exits)
                 with_returns = False
                 if check_return_paths:
                     if cleanup_body_returns or inline_override == "return":
@@ -784,6 +875,8 @@ class StatementFlow:
                     return StmtFlow.STOPS
                 return StmtFlow.FALLTHROUGH
             finally:
+                self.state._assignment_exits = outer_exits
+                self.state._registered_items = outer_registered
                 self.state._pop_scope()
 
         # Handle standalone block statements (nested blocks)

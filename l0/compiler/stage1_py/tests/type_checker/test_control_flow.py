@@ -900,3 +900,117 @@ def test_for_loop_only_update(analyze_single):
     )
 
     assert not result.has_errors()
+
+
+def test_assignment_storage(analyze_single):
+    """Distinguish embedded storage from temporaries and independent pointees."""
+    result = analyze_single("main", """
+        module main;
+        struct Box { n: int; }
+        enum Color { Red; }
+        func make() -> Box { return Box(1); }
+        func ptr(p: Box*) -> Box* { return p; }
+        func f(p: Box*) {
+            let b = Box(1);
+            ((b).n) = 2;
+            ptr(p).n = 3;
+            (*ptr(p)).n = 4;
+            1 = true;
+            (1 + 2) = 3;
+            (b.n as int) = 3;
+            make() = b;
+            make().n = 4;
+            Box(1).n = 5;
+            Red = Red;
+        }
+    """)
+    assert sum("[TYP-0317]" in d.message for d in result.diagnostics) == 7, result.diagnostics
+    assert not has_error_code(result.diagnostics, "TYP-0311")
+
+
+def test_whole_assignment_liveness(analyze_single, temp_project):
+    """Only a successful store to the resolved whole local revives it."""
+    (temp_project / "other.l0").write_text("module other; let p: int*? = null;", encoding="utf-8")
+    result = analyze_single("main", """
+        module main;
+        import other;
+        func f() {
+            let p = new int(0);
+            drop p;
+            ((p)) = new int(1);
+            drop p;
+            other::p = new int(2);
+            let invalid = *p;
+            (p) = p;
+        }
+    """)
+    assert sum("[TYP-0150]" in d.message for d in result.diagnostics) == 2, result.diagnostics
+    assert sum("[TYP-0025]" in d.message for d in result.diagnostics) == 1, result.diagnostics
+    assert not has_error_code(result.diagnostics, "TYP-0062")
+
+
+def test_assignment_absence_reaches_cleanup_before_revival(analyze_single):
+    """Cleanup observes the pre-store state on absence and the replacement on success."""
+    result = analyze_single("main", """
+        module main;
+        func maybe() -> int*? { return null; }
+        func use(n: int) {}
+        func f() -> int? {
+            let p = new int(0);
+            with (let g = 0 => use(*p)) {
+                drop p;
+                (p) = maybe()?;
+            }
+            drop p;
+            return 0;
+        }
+    """)
+    assert sum("[TYP-0150]" in d.message for d in result.diagnostics) == 1, result.diagnostics
+    assert not has_error_code(result.diagnostics, "TYP-0062")
+
+
+def test_assignment_cleanup_edges(analyze_single):
+    """Nested cleanups and overriding breaks propagate the right state to each destination."""
+    result = analyze_single("main", """
+        module main;
+        func maybe() -> int*? { return null; }
+        func use(n: int) {}
+        func target() -> int? {
+            let q = new int(0);
+            with (let outer = 0) {
+                with (let inner = 1 => use(1)) {
+                    drop q;
+                    *(maybe()?) = 1;
+                    q = new int(1);
+                }
+            } cleanup { use(*q); }
+            drop q;
+            return 0;
+        }
+        func override() -> int? {
+            let q = new int(0);
+            while (true) {
+                with (let g = 0 => break) {
+                    drop q;
+                    (q) = maybe()?;
+                }
+            }
+            return *q;
+        }
+        func early_cleanup_return() -> int? {
+            let q = new int(0);
+            with (let start = 1 => use(*q), let guard = 0 => return null) {
+                drop q;
+                q = maybe()?;
+            }
+        }
+        func header() -> int? {
+            let q = new int(0);
+            drop q;
+            with (let g = 0 => use(1), (q) = maybe()? => use(*q)) { use(2); }
+            drop q;
+            return 0;
+        }
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0150" in d.message] == [13, 25]
+    assert not has_error_code(result.diagnostics, "TYP-0062")

@@ -50,8 +50,8 @@ class SemanticLookup:
                         f"[TYP-0022] local variable '{name}' shadows enum variant '{sym.module.name}::{name}'",
                     )
             elif sym is not None and sym.kind in (SymbolKind.FUNC, SymbolKind.STRUCT,
-                                                  SymbolKind.ENUM, SymbolKind.TYPE_ALIAS):
-                kind_label = sym.kind.name.lower().replace("_", " ")
+                                                  SymbolKind.ENUM, SymbolKind.TYPE_ALIAS, SymbolKind.LET):
+                kind_label = "variable" if sym.kind is SymbolKind.LET else sym.kind.name.lower().replace("_", " ")
                 if sym.module.name != module_name:
                     self.state._warn(
                         node,

@@ -44,5 +44,11 @@
     "files": {
       "main": "                module main;\n                func foo() -> int {\n                    let x: int[_] = 0;\n                    return x;\n                }\n            "
     }
+  },
+  "typ-0317-literal-assignment": {
+    "expected": "[TYP-0317] assignment target is not a writable location",
+    "files": {
+      "main": "module main;\nfunc foo() { 1 = 2; }\n"
+    }
   }
 }

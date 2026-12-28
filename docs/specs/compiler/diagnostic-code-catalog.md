@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-12-27
+Version: 2026-12-28
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -596,8 +596,9 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0314` | All     | Enum variant constructor field type mismatch                                                           |
 | `TYP-0315` | All     | Return expression type mismatch                                                                        |
 | `TYP-0316` | All     | Heap allocation initializer type mismatch                                                              |
+| `TYP-0317` | All     | Assignment target is not a writable location                                                           |
 | `TYP-0319` | All     | Internal default code for widening-context type mismatches                                             |
-| `TYP-0360` | L1+     | Cannot assign to const binding                                                                         |
+| `TYP-0360` | L1+     | Cannot assign to constant storage or form a mutable view of it                                         |
 | `TYP-0700` | All     | Compile-time integer value is outside the target integer type range                                    |
 | `TYP-0701` | All     | Explicit cast unwrapping a provably null pointer or function pointer optional                          |
 | `TYP-0702` | All     | Integer literal outside `int` requires a contextual integer type                                       |

@@ -118,6 +118,76 @@ func narrow(b: byte, u: ushort, x: int, y: int) -> bool {
 }
 
 /**
+ * Replace an ARC element through an implicit view.
+ *
+ * @param data Borrowed mutable backing.
+ */
+func replace_text(data: string[]) {
+    data[0] = "changed " + "implicitly";
+}
+
+/**
+ * Select independently live heap storage.
+ *
+ * @param p Borrowed box.
+ * @return The same box.
+ */
+func select_box(p: Box*) -> Box* { return p; }
+
+/**
+ * Redirect a mutable row selector before the range is applied.
+ *
+ * @param index Borrowed selector.
+ * @return Start of the range.
+ */
+func redirect_index(index: int*) -> int {
+    *index = 1;
+    return 0;
+}
+
+/**
+ * Return nested array values to exercise scoped temporary backing.
+ *
+ * @return A fresh matrix.
+ */
+func fresh_matrix() -> int[2][2] { return [[1, 2], [3, 4]]; }
+
+/**
+ * Check that view creation preserves array locations across effectful projections.
+ *
+ * @return True when each selector runs once and writes reach the selected storage.
+ */
+func projected_views() -> bool {
+    let boxes: Box[2] = [Box(["left"]), Box(["right"])];
+    replace_text(boxes[count(0)].items);
+    if (calls != 1 || boxes[0].items[0] != "changed implicitly" || boxes[1].items[0] != "right") return false;
+    slice(boxes[count(1)].items)[0] = "changed " + "explicitly";
+    if (calls != 2 || boxes[0].items[0] != "changed implicitly" || boxes[1].items[0] != "changed explicitly") return false;
+    let matrix: int[2][2] = [[1, 2], [3, 4]];
+    let row: int[] = matrix[count(1)];
+    row[1] = 9;
+    if (calls != 3 || matrix[1][1] != 9 || matrix[0][1] != 2) return false;
+    let selector = new int(0);
+    let first = slice(boxes[*selector].items, redirect_index(selector), 1);
+    first[0] = "range";
+    let moved = *selector == 1;
+    drop selector;
+    if (!moved || boxes[0].items[0] != "range" || boxes[1].items[0] != "changed explicitly") return false;
+    let temporary: int[] = fresh_matrix()[count(1)];
+    if (temporary[0] != 3 || calls != 4) return false;
+    let cast_view: string[] = (boxes[count(1)] as Box).items;
+    cast_view[0] = "cast";
+    if (calls != 5 || boxes[1].items[0] != "cast") return false;
+    let heap = new Box(["old"]);
+    let view: string[] = heap.items;
+    { view = slice(select_box(heap).items); }
+    view[0] = "new";
+    let ok = heap.items[0] == "new";
+    drop heap;
+    return ok;
+}
+
+/**
  * Verify the runtime conversion contract without library imports.
  *
  * @return Zero for success, or the failing check number.
@@ -171,5 +241,7 @@ func main() -> int {
     if (widened == null || widened as double != -16777216.0) return 27;
     calls = 0;
     if (!indexed_storage()) return 28;
+    calls = 0;
+    if (!projected_views()) return 29;
     return 0;
 }

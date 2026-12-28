@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-12-19
+Version: 2026-12-28
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -333,6 +333,15 @@ AssignStmt      ::=     LValue "=" Expr
 LValue          ::=     PrimaryExpr ( PostfixOp )*
                         (* Must resolve to an assignable location; checked semantically. *)
 ```
+
+A writable location is a mutable binding, a field embedded in writable storage, or a dereferenced pointer. Parentheses
+preserve the location. A pointer returned by a call can select writable storage through dereference or field access.
+Literals, arithmetic results, casts, calls returning values and fields of temporary values cannot be assigned to
+(`TYP-0317`).
+
+Only a successful assignment to the whole local binding revives it after `drop`. The RHS still sees the dropped binding.
+A store to a qualified module name cannot revive a local with the same spelling. When `?` skips the store, active
+cleanups see the state before replacement.
 
 ### 5.3 Conditionals and loops
 

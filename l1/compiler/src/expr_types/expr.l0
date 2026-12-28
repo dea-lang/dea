@@ -247,6 +247,9 @@ func etc_infer_slice_intrinsic(self: ExpressionTypeChecker*, expr: ExprNode*) ->
         return null;
     }
 
+    if (ord(src.kind) == ord(TY_ARRAY)) {
+        etc_check_writable(self, id_vec_get(args, 0), true);
+    }
     for (let i = 1; i < arg_count; i = i + 1) {
         let extra_ty = etc_infer_expr(self, id_vec_get(args, i));
         if (extra_ty != null) {

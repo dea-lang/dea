@@ -482,23 +482,19 @@ func etc_alive_declare(self: ExpressionTypeChecker*, name: string) {
 }
 
 /**
- * Mark a simple local assignment target alive again.
+ * Identify a whole local slot without reading its previous value.
  *
  * @param self Expression checker state.
- * @param expr_id Potential local-variable lvalue expression.
+ * @param expr_id Target expression including any parentheses.
+ * @return Unqualified local name in the active scope, or null for a projection or module reference.
  */
-func etc_alive_revive_assignment_target(self: ExpressionTypeChecker*, expr_id: ExprId) {
-    if (expr_id < 0 || self.current_unit == null) {
-        return;
-    }
-    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
-    if (ord(expr.kind) == ord(EX_VAR_REF)) {
-        let local_ty = etc_lookup_local(self, expr.text_value);
-        if (local_ty != null) {
-            etc_alive_set(self, expr.text_value, true);
-            type_free(local_ty as Type*);
-        }
-    }
+func etc_whole_local_target(self: ExpressionTypeChecker*, expr_id: ExprId) -> string? {
+    let arena = (self.current_unit as DriverUnit*).parse_result.expr_arena;
+    let expr = expr_arena_get(arena, expr_id);
+    if (ord(expr.kind) == ord(EX_PAREN)) return etc_whole_local_target(self, expr.expr_a);
+    if (ord(expr.kind) != ord(EX_VAR_REF) || expr.module_path != null || expr.name_qualifier != null) return null;
+    if (etc_lookup_visible_local_symbol(self, expr.text_value) == null) return null;
+    return expr.text_value;
 }
 
 /** Replay local-variable use checks without repeating expression semantics. */
