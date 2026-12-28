@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass
 from l0_analysis import VarRefResolution
-from l0_ast import Stmt, LetStmt, AssignStmt, ExprStmt, Expr, VarRef, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, TryExpr, NewExpr
+from l0_ast import Stmt, LetStmt, AssignStmt, ExprStmt, Expr, VarRef, BoolLiteral, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, TryExpr, NewExpr
 from l0_check_state import CheckerState
 
 
@@ -13,38 +13,83 @@ class ExpressionLiveness:
 
     state: CheckerState
 
-    def _expr_contains_try(self, expr: Expr) -> bool:
-        """Check if an expression contains a '?' try operator."""
+    def _can_yield_bool(self, expr: Expr, value: bool) -> bool:
+        """Check whether a logical operand can enable a short-circuited branch.
+
+        Args:
+            expr: Boolean operand to inspect.
+            value: Value needed to evaluate the next operand.
+
+        Returns:
+            True if the value is possible or unknown.
+        """
+        if isinstance(expr, BoolLiteral):
+            return expr.value == value
+        if isinstance(expr, ParenExpr):
+            return self._can_yield_bool(expr.inner, value)
+        if isinstance(expr, UnaryOp) and expr.op == "!":
+            return self._can_yield_bool(expr.operand, not value)
+        if isinstance(expr, BinaryOp) and expr.op in ("&&", "||"):
+            # True AND and false OR require both operands to have that value.
+            if value == (expr.op == "&&"):
+                return self._can_yield_bool(expr.left, value) and self._can_yield_bool(expr.right, value)
+            return self._can_yield_bool(expr.left, value) or self._can_yield_bool(expr.right, value)
+        return True
+
+    def _expr_contains_try(self, expr: Expr, reachable_only: bool) -> bool:
+        """Find postfix `?`, optionally excluding unreachable logical operands.
+
+        Args:
+            expr: Expression to inspect.
+            reachable_only: Whether to consider short-circuit evaluation.
+
+        Returns:
+            True when a matching propagation operator exists.
+        """
         if isinstance(expr, TryExpr):
             return True
         if isinstance(expr, UnaryOp):
-            return self._expr_contains_try(expr.operand)
+            return self._expr_contains_try(expr.operand, reachable_only)
         if isinstance(expr, BinaryOp):
-            return self._expr_contains_try(expr.left) or self._expr_contains_try(expr.right)
-        if isinstance(expr, CallExpr):
-            if self._expr_contains_try(expr.callee):
+            if self._expr_contains_try(expr.left, reachable_only):
                 return True
-            return any(self._expr_contains_try(arg) for arg in expr.args)
+            if not self._expr_contains_try(expr.right, reachable_only):
+                return False
+            return not reachable_only or expr.op not in ("&&", "||") or self._can_yield_bool(expr.left, expr.op == "&&")
+        if isinstance(expr, CallExpr):
+            if self._expr_contains_try(expr.callee, reachable_only):
+                return True
+            return any(self._expr_contains_try(arg, reachable_only) for arg in expr.args)
         if isinstance(expr, IndexExpr):
-            return self._expr_contains_try(expr.array) or self._expr_contains_try(expr.index)
+            return self._expr_contains_try(expr.array, reachable_only) or self._expr_contains_try(expr.index, reachable_only)
         if isinstance(expr, FieldAccessExpr):
-            return self._expr_contains_try(expr.obj)
+            return self._expr_contains_try(expr.obj, reachable_only)
         if isinstance(expr, ParenExpr):
-            return self._expr_contains_try(expr.inner)
+            return self._expr_contains_try(expr.inner, reachable_only)
         if isinstance(expr, CastExpr):
-            return self._expr_contains_try(expr.expr)
+            return self._expr_contains_try(expr.expr, reachable_only)
         if isinstance(expr, NewExpr):
-            return any(self._expr_contains_try(arg) for arg in expr.args)
+            return any(self._expr_contains_try(arg, reachable_only) for arg in expr.args)
         return False
 
-    def _stmt_contains_try(self, stmt: Stmt) -> bool:
-        """Check if a statement contains a '?' try operator."""
+    def _stmt_contains_try(self, stmt: Stmt, *, reachable_only: bool) -> bool:
+        """Find propagation in an assignment or a ``with`` header item.
+
+        Args:
+            stmt: Statement to inspect.
+            reachable_only: Use runtime reachability for exit replay. Header
+                declarations must also be valid in emitted untaken branches.
+
+        Returns:
+            True when a matching propagation operator exists.
+        """
         if isinstance(stmt, LetStmt):
-            return self._expr_contains_try(stmt.value)
+            return self._expr_contains_try(stmt.value, reachable_only)
         if isinstance(stmt, AssignStmt):
-            return self._expr_contains_try(stmt.target) or self._expr_contains_try(stmt.value)
+            return (self._expr_contains_try(stmt.target, reachable_only)
+                    or self._expr_contains_try(stmt.value, reachable_only))
         if isinstance(stmt, ExprStmt):
-            return self._expr_contains_try(stmt.expr)
+            return self._expr_contains_try(stmt.expr, reachable_only)
         return False
 
     def _check_expr_liveness(self, expr: Expr) -> None:

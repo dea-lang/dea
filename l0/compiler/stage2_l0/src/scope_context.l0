@@ -21,11 +21,19 @@ struct ScopeVar {
 }
 
 /**
+ * Jump targets owned by a loop body scope.
+ */
+struct LoopLabels {
+    break_label: string;
+    continue_label: string;
+}
+
+/**
  * Represents backend cleanup state for a single lexical scope.
  */
 struct ScopeContext {
-    scope_id: int;
     parent: ScopeContext*?;
+    loop_labels: LoopLabels*?;
     owned_vars: VectorBase*;         // ScopeVar*
     declared_vars: VectorBase*;      // ScopeVar*
     with_cleanup_inline: VectorBase*?; // int entries (StmtId)
@@ -40,7 +48,7 @@ struct ScopeContext {
  * @return New scope context.
  */
 func sc_create(parent: ScopeContext*?) -> ScopeContext* {
-    return new ScopeContext(0, parent, ptr_vec_create(4), ptr_vec_create(8), null, invalid_stmt_id(), false);
+    return new ScopeContext(parent, null, ptr_vec_create(4), ptr_vec_create(8), null, invalid_stmt_id(), false);
 }
 
 /**
@@ -79,6 +87,10 @@ func sc_free(self: ScopeContext*) {
     vec_free(self.owned_vars);
     vec_free(self.declared_vars);
     sc_inline_cleanup_free_opt(self.with_cleanup_inline);
+    if (self.loop_labels != null) {
+        let labels = self.loop_labels as LoopLabels*;
+        drop labels;
+    }
     drop self;
 }
 

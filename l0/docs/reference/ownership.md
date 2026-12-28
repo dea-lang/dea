@@ -313,10 +313,12 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   converges liveness across backedges; `if`, `match`, and `case` alternatives start from the same incoming state and
   meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives only the selected
   binding after a successful store. A qualified store cannot revive a same-named local. If either operand propagates
-  absence, the registered `with` cleanups observe the state before replacement.
+  absence, the registered `with` cleanups observe the state before replacement. A `?` in a skipped operand of `&&` or
+  `||` creates no cleanup path. When the operand might run, its propagation path still counts.
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
 - **`with` exit precedence:** Cleanup fallthrough resumes the pending exit. An abrupt cleanup replaces that exit, and
-  inline cleanup runs in LIFO order until one statement transfers control.
+  inline cleanup runs in LIFO order until one statement transfers control. A cleanup's `break` or `continue` targets its
+  nearest enclosing loop even when a pending return came from a loop inside the `with` body.
 - **Move optimization:** Returning a local variable (`return x;`) skips its final `release` because ownership is
   transferred to the caller.
 

@@ -326,7 +326,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             }
         }
         ST_ASSIGN => {
-            if (self.registered_items >= 0 && etc_stmt_contains_try(unit, stmt_id)) {
+            if (self.registered_items >= 0 && etc_stmt_contains_try(unit, stmt_id, true)) {
                 etc_capture_assignment_exit(self);
             }
             let target_name = etc_whole_local_target(self, stmt.expr_a);
@@ -744,7 +744,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 let seen_header_try = false;
                 for (let i = 0; i < vec_size(items); i = i + 1) {
                     let item = ptr_vec_get(items, i) as WithItem*;
-                    let init_has_try = etc_stmt_contains_try(unit, item.init);
+                    let init_has_try = etc_stmt_contains_try(unit, item.init, false);
                     let init_flow = etc_check_stmt(self, item.init);
                     self.registered_items = i + 1;
                     if (ord(init_flow) == ord(FLOW_RETURNS)) {

@@ -23,6 +23,7 @@ class ScopeContext:
         declared_vars: All variables visible in this scope, used for type lookups.
         aliases: Emitted C names for shadowing declarations in this scope.
         parent: The enclosing scope context, if any.
+        loop_labels: Break and continue labels on a loop body scope.
         with_cleanup_inline: List of cleanup statements for inline 'with' items.
         with_cleanup_block: Optional block for 'with ... cleanup { ... }'.
         with_cleanup_in_progress: Reentrancy guard for with-cleanup emission.
@@ -30,6 +31,7 @@ class ScopeContext:
     owned_vars: list[tuple[str, Type]] = field(default_factory=list)
     declared_vars: list[tuple[str, Type]] = field(default_factory=list)
     parent: ScopeContext | None = None
+    loop_labels: tuple[str, str] | None = None
     with_cleanup_inline: list[Stmt] | None = None
     with_cleanup_block: Block | None = None
     with_cleanup_in_progress: bool = False

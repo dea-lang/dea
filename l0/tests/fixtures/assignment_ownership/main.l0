@@ -166,6 +166,32 @@ func finish(text: string, override: bool) -> string {
 }
 
 /**
+ * Override an inner return and use the surviving function owner after the outer loop.
+ *
+ * @param again Whether cleanup continues the outer loop instead of breaking.
+ * @return The surviving string if cleanup ran once per iteration.
+ */
+func redirect(again: bool) -> string {
+    let outer = "sur" + "vived";
+    let cleanups = 0;
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let guard = "gu" + "ard") {
+            while (cleanups < 3) {
+                let inner = "in" + "ner";
+                return inner + guard;
+            }
+        } cleanup {
+            cleanups = cleanups + 1;
+            if (again) continue;
+            break;
+        }
+    }
+    if (again && cleanups != 2) return "bad continue";
+    if (!again && cleanups != 1) return "bad break";
+    return outer;
+}
+
+/**
  * Return through three owned temporaries with active payload bindings.
  *
  * @return The inner binding after both matches and the case unwind.
@@ -214,6 +240,8 @@ func main() -> int {
     if (finish(original.inner.text, false) != "pending") return 11;
     if (finish(original.inner.text, true) != "override") return 12;
     if (nested().text != "inner") return 13;
+    if (redirect(false) != "survived") return 15;
+    if (redirect(true) != "survived") return 16;
     drop slot;
     match (Payload(Box("t" + "emp"))) {
         Payload(copy) => { copy.text = "do" + "ne"; }

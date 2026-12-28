@@ -31,13 +31,44 @@ func etc_whole_local_target(self: ExpressionTypeChecker*, expr_id: ExprId) -> st
 }
 
 /**
+ * Check whether a logical operand can enable a short-circuited branch.
+ *
+ * @param arena Expression arena to inspect.
+ * @param expr_id Boolean operand.
+ * @param value Value needed to evaluate the next operand.
+ * @return True if the value is possible or unknown.
+ */
+func etc_can_yield_bool(arena: ExprArena*, expr_id: ExprId, value: bool) -> bool {
+    if (expr_id < 0) return true;
+    let expr = expr_arena_get(arena, expr_id);
+    match (expr.kind) {
+        EX_BOOL => { return expr.bool_value == value; }
+        EX_PAREN => { return etc_can_yield_bool(arena, expr.expr_a, value); }
+        EX_UNARY => {
+            if (expr.text_value == "!") return etc_can_yield_bool(arena, expr.expr_a, !value);
+        }
+        EX_BINARY => {
+            if (expr.text_value != "&&" && expr.text_value != "||") return true;
+            // True AND and false OR require both operands to have that value.
+            if (value == (expr.text_value == "&&")) {
+                return etc_can_yield_bool(arena, expr.expr_a, value) && etc_can_yield_bool(arena, expr.expr_b, value);
+            }
+            return etc_can_yield_bool(arena, expr.expr_a, value) || etc_can_yield_bool(arena, expr.expr_b, value);
+        }
+        _ => {}
+    }
+    return true;
+}
+
+/**
  * Return whether an expression contains postfix `?`.
  *
  * @param arena Expression arena to inspect.
  * @param expr_id Expression id to walk.
- * @return `true` when the expression tree contains `EX_TRY`.
+ * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether a matching propagation operator exists.
  */
-func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId) -> bool {
+func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId, reachable_only: bool) -> bool {
     if (expr_id < 0) {
         return false;
     }
@@ -45,13 +76,18 @@ func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId) -> bool {
     if (ord(expr.kind) == ord(EX_TRY)) {
         return true;
     }
-    if (etc_expr_contains_try(arena, expr.expr_a)) return true;
-    if (etc_expr_contains_try(arena, expr.expr_b)) return true;
-    if (etc_expr_contains_try(arena, expr.expr_c)) return true;
+    if (etc_expr_contains_try(arena, expr.expr_a, reachable_only)) return true;
+    if (etc_expr_contains_try(arena, expr.expr_b, reachable_only)) {
+        if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
+            return etc_can_yield_bool(arena, expr.expr_a, expr.text_value == "&&");
+        }
+        return true;
+    }
+    if (etc_expr_contains_try(arena, expr.expr_c, reachable_only)) return true;
     if (expr.ids != null) {
         let ids = expr.ids as VectorBase*;
         for (let i = 0; i < vec_size(ids); i = i + 1) {
-            if (etc_expr_contains_try(arena, id_vec_get(ids, i))) {
+            if (etc_expr_contains_try(arena, id_vec_get(ids, i), reachable_only)) {
                 return true;
             }
         }
@@ -64,9 +100,10 @@ func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId) -> bool {
  *
  * @param unit Driver unit owning the statement.
  * @param stmt_id Statement id to inspect.
- * @return `true` when the statement contains `EX_TRY`.
+ * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether a matching propagation operator exists.
  */
-func etc_stmt_contains_try(unit: DriverUnit*, stmt_id: StmtId) -> bool {
+func etc_stmt_contains_try(unit: DriverUnit*, stmt_id: StmtId, reachable_only: bool) -> bool {
     if (stmt_id < 0) {
         return false;
     }
@@ -76,20 +113,20 @@ func etc_stmt_contains_try(unit: DriverUnit*, stmt_id: StmtId) -> bool {
             if (stmt.ids != null) {
                 let ids = stmt.ids as VectorBase*;
                 for (let i = 0; i < vec_size(ids); i = i + 1) {
-                    if (etc_stmt_contains_try(unit, id_vec_get(ids, i))) {
+                    if (etc_stmt_contains_try(unit, id_vec_get(ids, i), reachable_only)) {
                         return true;
                     }
                 }
             }
             return false;
         }
-        ST_LET => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a); }
+        ST_LET => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
         ST_ASSIGN => {
-            return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a) ||
-                etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_b);
+            return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only) ||
+                etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_b, reachable_only);
         }
-        ST_EXPR => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a); }
-        ST_RETURN => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a); }
+        ST_EXPR => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
+        ST_RETURN => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
         _ => { return false; }
     }
 }

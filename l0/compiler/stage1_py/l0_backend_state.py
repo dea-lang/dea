@@ -41,11 +41,7 @@ class BackendState:
 
     _current_scope: ScopeContext | None = None
 
-    _loop_cleanup_scope_stack: list[tuple[ScopeContext, ScopeContext]] = field(default_factory=list)
-
     _switch_depth: int = 0
-
-    _loop_label_stack: list[tuple[str, str]] = field(default_factory=list)
 
     _label_counter: int = 0
 

@@ -239,6 +239,112 @@ func etc_const_bool_flow(self: ExpressionTypeChecker*, expr_id: ExprId) -> Const
 }
 
 /**
+ * Check whether a logical operand can enable a short-circuited branch.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Boolean operand.
+ * @param value Value needed to evaluate the next operand.
+ * @return True if the value is possible or unknown.
+ */
+func etc_can_yield_bool(self: ExpressionTypeChecker*, expr_id: ExprId, value: bool) -> bool {
+    if (expr_id < 0) return true;
+    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
+    match (expr.kind) {
+        EX_BOOL => { return expr.bool_value == value; }
+        EX_PAREN => { return etc_can_yield_bool(self, expr.expr_a, value); }
+        EX_UNARY => {
+            if (expr.text_value == "!") return etc_can_yield_bool(self, expr.expr_a, !value);
+        }
+        EX_BINARY => {
+            if (expr.text_value != "&&" && expr.text_value != "||") return true;
+            // True AND and false OR require both operands to have that value.
+            if (value == (expr.text_value == "&&")) {
+                return etc_can_yield_bool(self, expr.expr_a, value) && etc_can_yield_bool(self, expr.expr_b, value);
+            }
+            return etc_can_yield_bool(self, expr.expr_a, value) || etc_can_yield_bool(self, expr.expr_b, value);
+        }
+        EX_VAR_REF => {
+            let known = etc_const_bool_flow(self, expr_id);
+            if (value) return ord(known) != ord(CONST_BOOL_FALSE);
+            return ord(known) != ord(CONST_BOOL_TRUE);
+        }
+        _ => {}
+    }
+    return true;
+}
+
+/**
+ * Return whether an expression contains postfix `?`.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Expression id to walk.
+ * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether a matching propagation operator exists.
+ */
+func etc_expr_contains_try(self: ExpressionTypeChecker*, expr_id: ExprId, reachable_only: bool) -> bool {
+    if (expr_id < 0) {
+        return false;
+    }
+    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
+    if (ord(expr.kind) == ord(EX_TRY)) {
+        return true;
+    }
+    if (etc_expr_contains_try(self, expr.expr_a, reachable_only)) return true;
+    if (etc_expr_contains_try(self, expr.expr_b, reachable_only)) {
+        if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
+            return etc_can_yield_bool(self, expr.expr_a, expr.text_value == "&&");
+        }
+        return true;
+    }
+    if (etc_expr_contains_try(self, expr.expr_c, reachable_only)) return true;
+    if (expr.ids != null) {
+        let ids = expr.ids as VectorBase*;
+        for (let i = 0; i < vec_size(ids); i = i + 1) {
+            if (etc_expr_contains_try(self, id_vec_get(ids, i), reachable_only)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Return whether a statement contains postfix `?`.
+ *
+ * @param self Expression checker state.
+ * @param stmt_id Statement id to inspect.
+ * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether a matching propagation operator exists.
+ */
+func etc_stmt_contains_try(self: ExpressionTypeChecker*, stmt_id: StmtId, reachable_only: bool) -> bool {
+    if (stmt_id < 0) {
+        return false;
+    }
+    let stmt = stmt_arena_get((self.current_unit as DriverUnit*).parse_result.stmt_arena, stmt_id);
+    match (stmt.kind) {
+        ST_BLOCK => {
+            if (stmt.ids != null) {
+                let ids = stmt.ids as VectorBase*;
+                for (let i = 0; i < vec_size(ids); i = i + 1) {
+                    if (etc_stmt_contains_try(self, id_vec_get(ids, i), reachable_only)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        ST_LET => { return etc_expr_contains_try(self, stmt.expr_a, reachable_only); }
+        ST_ASSIGN => {
+            return etc_expr_contains_try(self, stmt.expr_a, reachable_only) ||
+                etc_expr_contains_try(self, stmt.expr_b, reachable_only);
+        }
+        ST_EXPR => { return etc_expr_contains_try(self, stmt.expr_a, reachable_only); }
+        ST_RETURN => { return etc_expr_contains_try(self, stmt.expr_a, reachable_only); }
+        _ => { return false; }
+    }
+}
+
+/**
  * Type-check a dead compile-time branch while suppressing only liveness errors.
  *
  * @param self Expression checker state.
@@ -488,7 +594,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             }
         }
         ST_ASSIGN => {
-            if (self.registered_items >= 0 && etc_stmt_contains_try(unit, stmt_id)) {
+            if (self.registered_items >= 0 && etc_stmt_contains_try(self, stmt_id, true)) {
                 etc_capture_assignment_exit(self);
             }
             let target_name = etc_whole_local_target(self, stmt.expr_a);
@@ -1046,7 +1152,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 let seen_header_try = false;
                 for (let i = 0; i < vec_size(items); i = i + 1) {
                     let item = ptr_vec_get(items, i) as WithItem*;
-                    let init_has_try = etc_stmt_contains_try(unit, item.init);
+                    let init_has_try = etc_stmt_contains_try(self, item.init, false);
                     let init_flow = etc_check_stmt(self, item.init);
                     self.registered_items = i + 1;
                     if (ord(init_flow) == ord(FLOW_RETURNS)) {

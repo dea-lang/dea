@@ -2063,39 +2063,34 @@ func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: 
 }
 
 /**
- * Emit cleanup required before breaking or continuing out of the innermost loop.
+ * Clean through the nearest lexical loop body and jump to its label.
+ *
+ * A `with` cleanup starts at its own scope, excluding loops already unwound
+ * by a pending return. The same scope determines both the boundary and jump.
  *
  * @param self Backend state to update.
  * @param is_break `true` for break, `false` for continue.
  */
-func be_emit_cleanup_for_loop_exit(self: Backend*, is_break: bool) {
-    if (self.current_loop_cleanup_scopes == null) {
-        be_ice("[ICE-1020] break/continue outside of loop");
-    }
-
-    let frame = self.current_loop_cleanup_scopes as LoopCleanupScopes*;
-    let target_scope_id = frame.continue_scope_id;
-    if (is_break) {
-        target_scope_id = frame.break_scope_id;
-    }
-
+func be_emit_loop_exit(self: Backend*, is_break: bool) {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
-        if (((cur.with_cleanup_block >= 0) || sc_has_inline_cleanup(cur)) && !cur.with_cleanup_in_progress) {
+        if (!cur.with_cleanup_in_progress) {
             be_emit_with_cleanup_from_scope(self, cur, null);
         }
-        for (let i = vec_size(cur.owned_vars) - 1; i >= 0; i = i - 1) {
-            let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
-            if (analysis_has_arc_data(self.result, item.var_type)) {
-                be_emit_value_cleanup(self, item.name, item.var_type);
+        be_emit_cleanup_at_scope_exit(self, cur);
+        if (cur.loop_labels != null) {
+            let labels = cur.loop_labels as LoopLabels*;
+            if (is_break) {
+                cem_emit_goto(self.emitter, labels.break_label);
+            } else {
+                cem_emit_goto(self.emitter, labels.continue_label);
             }
-        }
-        if (cur.scope_id == target_scope_id) {
-            break;
+            return;
         }
         scope = cur.parent;
     }
+    be_ice("[ICE-1020] break/continue outside of loop");
 }
 
 /**
@@ -2774,7 +2769,6 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
         ST_WHILE => {
             let break_label = be_fresh_label(self, "lbrk");
             let continue_label = be_fresh_label(self, "lcont");
-            be_push_loop_labels(self, break_label, continue_label);
             cem_emit_while_header(self.emitter, cem_emit_bool_literal(true));
             cem_emit_block_start(self.emitter);
             let c_cond = be_emit_condition_value(self, stmt.expr_a);
@@ -2783,17 +2777,15 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             cem_emit_goto(self.emitter, break_label);
             cem_emit_block_end(self.emitter);
             let loop_scope = be_push_scope(self);
-            be_push_loop_cleanup_scopes(self, loop_scope, loop_scope);
+            loop_scope.loop_labels = new LoopLabels(break_label, continue_label);
             be_emit_scoped_stmt_body(self, stmt.stmt_a);
             if (!self.next_stmt_unreachable) {
                 be_emit_cleanup_at_scope_exit(self, loop_scope);
             }
             cem_emit_label(self.emitter, continue_label);
-            be_pop_loop_cleanup_scopes(self);
             be_pop_scope(self);
             cem_emit_block_end(self.emitter);
             cem_emit_label(self.emitter, break_label);
-            be_pop_loop_labels(self);
             self.next_stmt_unreachable = false;
         }
         ST_FOR => {
@@ -2805,7 +2797,6 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
                 be_emit_stmt(self, stmt.stmt_a);
             }
 
-            be_push_loop_labels(self, break_label2, continue_label2);
             cem_emit_while_header(self.emitter, cem_emit_bool_literal(true));
             cem_emit_block_start(self.emitter);
             if (stmt.expr_a >= 0) {
@@ -2817,18 +2808,16 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             }
             cem_emit_block_start(self.emitter);
             let loop_scope2 = be_push_scope(self);
-            be_push_loop_cleanup_scopes(self, loop_scope2, loop_scope2);
+            loop_scope2.loop_labels = new LoopLabels(break_label2, continue_label2);
             be_emit_scoped_stmt_body(self, stmt.stmt_c);
             let body_falls_through = !self.next_stmt_unreachable;
             if (body_falls_through) {
                 be_emit_cleanup_at_scope_exit(self, loop_scope2);
             }
-            be_pop_loop_cleanup_scopes(self);
             be_pop_scope(self);
             cem_emit_block_end(self.emitter);
             self.next_stmt_unreachable = false;
             cem_emit_label(self.emitter, continue_label2);
-            be_pop_loop_labels(self);
             if (stmt.stmt_b >= 0) {
                 /* Update temporaries live inside the current while-body C block. */
                 let update_scope = be_push_scope(self);
@@ -2859,19 +2848,11 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             be_emit_case_stmt(self, stmt);
         }
         ST_BREAK => {
-            if (self.current_loop_labels == null) {
-                be_ice("[ICE-1020] break/continue outside of loop");
-            }
-            be_emit_cleanup_for_loop_exit(self, true);
-            cem_emit_goto(self.emitter, (self.current_loop_labels as LoopLabels*).break_label);
+            be_emit_loop_exit(self, true);
             self.next_stmt_unreachable = true;
         }
         ST_CONTINUE => {
-            if (self.current_loop_labels == null) {
-                be_ice("[ICE-1020] break/continue outside of loop");
-            }
-            be_emit_cleanup_for_loop_exit(self, false);
-            cem_emit_goto(self.emitter, (self.current_loop_labels as LoopLabels*).continue_label);
+            be_emit_loop_exit(self, false);
             self.next_stmt_unreachable = true;
         }
         ST_WITH => {

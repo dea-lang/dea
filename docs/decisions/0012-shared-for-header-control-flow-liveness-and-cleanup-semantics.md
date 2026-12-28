@@ -83,6 +83,7 @@ observable control-flow, liveness, and cleanup contract.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md][cleanup-targets]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
 - [work/plans/bug-fixes/closed/2026-06-22-shared-for-header-and-statement-flow-safety-noref.md](../../work/plans/bug-fixes/closed/2026-06-22-shared-for-header-and-statement-flow-safety-noref.md):
   settled and implemented the shared parser, flow-analysis, lowering, and cleanup rules
@@ -99,3 +100,4 @@ observable control-flow, liveness, and cleanup contract.
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md): L1 `for` header grammar
 
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[cleanup-targets]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md

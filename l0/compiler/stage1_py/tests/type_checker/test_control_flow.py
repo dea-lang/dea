@@ -5,6 +5,8 @@ Tests for control flow edge cases: break/continue validation and loop codegen.
 #  SPDX-License-Identifier: MIT OR Apache-2.0
 #  Copyright (c) 2026 gwz
 
+import pytest
+
 from conftest import has_error_code
 
 
@@ -1014,3 +1016,38 @@ def test_assignment_cleanup_edges(analyze_single):
     """)
     assert [d.line for d in result.diagnostics if "TYP-0150" in d.message] == [13, 25]
     assert not has_error_code(result.diagnostics, "TYP-0062")
+
+
+@pytest.mark.parametrize(("expression", "propagates"), [
+    ("false && maybe()?", False),
+    ("true || maybe()?", False),
+    ("(gate && !true) && maybe()?", False),
+    ("!(gate || true) && maybe()?", False),
+    ("true && maybe()?", True),
+    ("false || maybe()?", True),
+    ("gate && maybe()?", True),
+    ("maybe()? || true", True),
+    ("(false && maybe()?) || maybe()?", True),
+])
+def test_assignment_cleanup_short_circuit(analyze_single, expression, propagates):
+    """Only reachable propagation lets cleanup see the dropped pointer."""
+    result = analyze_single("main", f"""
+        module main;
+        func maybe() -> bool? {{ return null; }}
+        func f(gate: bool) -> bool? {{
+            let p = new int(0);
+            let flag = false;
+            with (let g = 0) {{
+                drop p;
+                flag = {expression};
+                p = new int(1);
+            }} cleanup {{
+                drop p;
+            }}
+            return flag;
+        }}
+    """)
+    if propagates:
+        assert has_error_code(result.diagnostics, "TYP-0062"), result.diagnostics
+    else:
+        assert not result.has_errors(), result.diagnostics

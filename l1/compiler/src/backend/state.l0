@@ -44,31 +44,8 @@ struct Backend {
     current_func_result: Type*?;
     current_scope: ScopeContext*?;
     scope_stack: VectorBase*;          // ScopeContext* (for final cleanup)
-    current_loop_labels: LoopLabels*?;
-    current_loop_cleanup_scopes: LoopCleanupScopes*?;
-    scope_counter: int;
     label_counter: int;
     next_stmt_unreachable: bool;
-}
-
-/**
- * Represents one active loop label pair.
- */
-struct LoopLabels {
-    parent: LoopLabels*?;
-    break_label: string;
-    continue_label: string;
-}
-
-/**
- * Represents the cleanup targets for one active loop.
- */
-struct LoopCleanupScopes {
-    parent: LoopCleanupScopes*?;
-    continue_scope: ScopeContext*;
-    break_scope: ScopeContext*;
-    continue_scope_id: int;
-    break_scope_id: int;
 }
 
 /**
@@ -110,7 +87,7 @@ func be_create_module(
     cem_set_analysis(emitter, result);
     cem_set_module_target(emitter, target_module);
     return new Backend(result, opts, cfg, emitter, target_module, null, null, null, null, null, null,
-        ptr_vec_create(8), null, null, 0, 0, false);
+        ptr_vec_create(8), 0, false);
 }
 
 /**
@@ -121,18 +98,6 @@ func be_create_module(
 func be_free(self: Backend*) {
     for (let i = 0; i < vec_size(self.scope_stack); i = i + 1) {
         sc_free(ptr_vec_get(self.scope_stack, i) as ScopeContext*);
-    }
-    let labels = self.current_loop_labels;
-    while (labels != null) {
-        let cur = labels as LoopLabels*;
-        labels = cur.parent;
-        drop cur;
-    }
-    let cleanup_scopes = self.current_loop_cleanup_scopes;
-    while (cleanup_scopes != null) {
-        let cur2 = cleanup_scopes as LoopCleanupScopes*;
-        cleanup_scopes = cur2.parent;
-        drop cur2;
     }
     vec_free(self.scope_stack);
     if (self.required_type_keys != null) {
@@ -540,8 +505,6 @@ func be_fresh_label(self: Backend*, prefix: string) -> string {
  */
 func be_push_scope(self: Backend*) -> ScopeContext* {
     let scope = sc_create(self.current_scope);
-    self.scope_counter = self.scope_counter + 1;
-    scope.scope_id = self.scope_counter;
     ptr_vec_push(self.scope_stack, scope as void*);
     self.current_scope = scope;
     return scope;
@@ -557,57 +520,6 @@ func be_pop_scope(self: Backend*) {
         be_ice("[ICE-1330] scope underflow");
     }
     self.current_scope = (self.current_scope as ScopeContext*).parent;
-}
-
-/**
- * Push one active loop-label frame.
- *
- * @param self Backend state to update.
- * @param break_label Break target label.
- * @param continue_label Continue target label.
- */
-func be_push_loop_labels(self: Backend*, break_label: string, continue_label: string) {
-    self.current_loop_labels = new LoopLabels(self.current_loop_labels, break_label, continue_label);
-}
-
-/**
- * Pop one active loop-label frame.
- *
- * @param self Backend state to update.
- */
-func be_pop_loop_labels(self: Backend*) {
-    if (self.current_loop_labels == null) {
-        be_ice("[ICE-1020] break/continue outside of loop");
-    }
-    let top = self.current_loop_labels as LoopLabels*;
-    self.current_loop_labels = top.parent;
-    drop top;
-}
-
-/**
- * Push one active loop-cleanup frame.
- *
- * @param self Backend state to update.
- * @param continue_scope Scope to clean for `continue`.
- * @param break_scope Scope to clean for `break`.
- */
-func be_push_loop_cleanup_scopes(self: Backend*, continue_scope: ScopeContext*, break_scope: ScopeContext*) {
-    self.current_loop_cleanup_scopes = new LoopCleanupScopes(self.current_loop_cleanup_scopes, continue_scope, break_scope,
-        continue_scope.scope_id, break_scope.scope_id);
-}
-
-/**
- * Pop one active loop-cleanup frame.
- *
- * @param self Backend state to update.
- */
-func be_pop_loop_cleanup_scopes(self: Backend*) {
-    if (self.current_loop_cleanup_scopes == null) {
-        be_ice("[ICE-1020] break/continue outside of loop");
-    }
-    let top = self.current_loop_cleanup_scopes as LoopCleanupScopes*;
-    self.current_loop_cleanup_scopes = top.parent;
-    drop top;
 }
 
 /**

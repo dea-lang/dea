@@ -59,8 +59,8 @@ L1 has one canonical backend implementation.
 - emits helper calls for checked arithmetic, allocation, retain/release, casts, and unwraps
 - C-escapes decoded string bytes while neutralizing every historical trigraph spelling without changing runtime bytes
 
-`backend.state` owns scopes and loop frames; `backend.types` owns target type closure and ordering; `backend.coerce`
-owns conversion; `backend.lifetime` owns independent retain/release and drop operations. `backend.lower` keeps the
+`backend.state` manages lexical scopes. `backend.types` owns target type closure and ordering. `backend.coerce` owns
+conversion and `backend.lifetime` owns independent retain/release and drop operations. `backend.lower` keeps the
 mutually recursive expression, statement, and registered-cleanup kernel together. `backend.stmt` sets up function
 bodies, and `backend.output` assembles the translation unit. `backend.expr` contains independent expression helpers and
 static-initializer recursion.
@@ -401,6 +401,8 @@ Key rules:
 - a direct return can move an owned local when cleanup cannot overwrite it, otherwise the backend saves an owned result
   before running cleanup
 - an overriding exit releases the abandoned result and skips scopes already unwound
+- each loop body scope carries its `break` and `continue` labels. A jump from `with` cleanup cleans through the first
+  loop body enclosing the cleanup site and uses that scope's label, preserving owners outside that loop
 - scope exit cleanup runs in reverse declaration order
 - early exits run pending `with` cleanup before normal owned-value cleanup
 - `for` initialization and update execute in the surrounding loop context; body loop control alone targets the new

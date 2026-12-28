@@ -56,46 +56,30 @@ class Lowering:
                     self.lifetime._emit_value_cleanup(var_name, var_type)
             scope = scope.parent
 
-    def _emit_cleanup_for_loop_exit(self, *, is_break: bool) -> None:
-        """Emit cleanup for break/continue.
+    def _emit_loop_exit(self, *, is_break: bool) -> None:
+        """Clean through the nearest lexical loop body and jump to its label.
 
-        Walks from current scope up to and including the innermost loop cleanup target,
-        executing any with-statement cleanup data along the way.
-        The with-cleanup runs before owned-var cleanup (see
-        ``_emit_cleanup_for_return`` for rationale).
+        During ``with`` cleanup the scope chain starts at the cleanup site,
+        excluding any loops already unwound by a pending return.
 
         Args:
-            is_break: True if cleaning for 'break', False for 'continue'.
+            is_break: True for ``break``, False for ``continue``.
 
         Raises:
             InternalCompilerError: If called outside of a loop.
         """
-        if not self.state._loop_cleanup_scope_stack:
-            # Shouldn't happen if semantic analysis caught it
-            self.state.ice("[ICE-1020] break/continue outside of loop")
-
-        continue_scope, break_scope = self.state._loop_cleanup_scope_stack[-1]
-        target_scope = break_scope if is_break else continue_scope
-
         scope = self.state._current_scope
         while scope is not None:
-            if (
-                    (scope.with_cleanup_block is not None or scope.with_cleanup_inline)
-                    and not scope.with_cleanup_in_progress
-            ):
-                scope.with_cleanup_in_progress = True
-                try:
-                    self._emit_with_cleanup_from_scope(scope, self.state.current_module)
-                finally:
-                    scope.with_cleanup_in_progress = False
-            for var_name, var_type in reversed(scope.owned_vars):
-                if self.state.analysis.has_arc_data(var_type):
-                    self.lifetime._emit_value_cleanup(var_name, var_type)
-
-            if scope is target_scope:
-                break  # Stop after cleaning the selected loop scope itself
-
+            if not scope.with_cleanup_in_progress:
+                self._emit_with_cleanup_from_scope(scope, self.state.current_module)
+            self.lifetime._emit_cleanup_at_scope_exit(scope)
+            if scope.loop_labels is not None:
+                break_label, continue_label = scope.loop_labels
+                self.state.emitter.statements.emit_goto(break_label if is_break else continue_label)
+                return
             scope = scope.parent
+
+        self.state.ice("[ICE-1020] break/continue outside of loop")
 
     def _emit_with_cleanup_from_scope(
         self, scope: ScopeContext, module_name: str, pending: str | None = None
@@ -221,19 +205,8 @@ class Lowering:
             # { stmt... }
             return self._emit_block(stmt, module_name)
 
-        elif isinstance(stmt, BreakStmt):
-            # break;
-            self._emit_cleanup_for_loop_exit(is_break=True)
-            break_label, _ = self.state._loop_label_stack[-1]
-            self.state.emitter.statements.emit_goto(break_label)
-            self.state._next_stmt_unreachable = True
-            return None
-
-        elif isinstance(stmt, ContinueStmt):
-            # continue;
-            self._emit_cleanup_for_loop_exit(is_break=False)
-            _, continue_label = self.state._loop_label_stack[-1]
-            self.state.emitter.statements.emit_goto(continue_label)
+        elif isinstance(stmt, (BreakStmt, ContinueStmt)):
+            self._emit_loop_exit(is_break=isinstance(stmt, BreakStmt))
             self.state._next_stmt_unreachable = True
             return None
 
@@ -429,7 +402,6 @@ class Lowering:
         """
         break_label = self.state._fresh_label("lbrk")
         continue_label = self.state._fresh_label("lcont")
-        self.state._loop_label_stack.append((break_label, continue_label))
 
         self.state.emitter.statements.emit_while_header(self.state.emitter.values.emit_bool_literal(True))
         self.state.emitter.statements.emit_block_start()
@@ -441,7 +413,7 @@ class Lowering:
         self.state.emitter.statements.emit_block_end()
 
         loop_scope = self.state._push_scope()
-        self.state._loop_cleanup_scope_stack.append((loop_scope, loop_scope))
+        loop_scope.loop_labels = (break_label, continue_label)
 
         self._emit_block_sequence(stmt.body, module_name)
 
@@ -450,12 +422,10 @@ class Lowering:
 
         self.state.emitter.statements.emit_label(continue_label)
 
-        self.state._loop_cleanup_scope_stack.pop()
         self.state._pop_scope()
         self.state.emitter.statements.emit_block_end()
 
         self.state.emitter.statements.emit_label(break_label)
-        self.state._loop_label_stack.pop()
         self.state._next_stmt_unreachable = False
         return None
 
@@ -478,7 +448,6 @@ class Lowering:
         if stmt.init:
             self._emit_stmt(stmt.init, module_name)
 
-        self.state._loop_label_stack.append((break_label, continue_label))
         self.state.emitter.statements.emit_while_header(self.state.emitter.values.emit_bool_literal(True))
 
         self.state.emitter.statements.emit_block_start()
@@ -492,14 +461,13 @@ class Lowering:
         loop_scope = self.state._push_scope()
         # Body break/continue clean the iteration scope.  The shared break
         # label below cleans the initialization scope exactly once.
-        self.state._loop_cleanup_scope_stack.append((loop_scope, loop_scope))
+        loop_scope.loop_labels = (break_label, continue_label)
 
         self._emit_block_sequence(stmt.body, module_name)
         body_fallthrough_reachable = not self.state._next_stmt_unreachable
         if body_fallthrough_reachable:
             self.lifetime._emit_cleanup_at_scope_exit(loop_scope)
 
-        self.state._loop_cleanup_scope_stack.pop()
         self.state._pop_scope()  # Pop loop_scope
         self.state.emitter.statements.emit_block_end()
 
@@ -508,7 +476,6 @@ class Lowering:
 
         # The update clause also belongs to the enclosing loop context.  A
         # break/continue here therefore targets an outer loop, when present.
-        self.state._loop_label_stack.pop()
         if stmt.update:
             # Update temporaries live inside the current while-body C block.
             update_scope = self.state._push_scope()

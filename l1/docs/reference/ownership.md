@@ -381,8 +381,11 @@ Current compiler behavior:
 - drop liveness is definite across loop fixed points; `if`, `match`, and `case` alternatives start from the same
   incoming state and meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives
   only the selected binding after a successful store. A qualified store cannot revive a same-named local. If either
-  operand propagates absence, the registered `with` cleanups observe the state before replacement
+  operand propagates absence, the registered `with` cleanups observe the state before replacement. A `?` in a skipped
+  operand of `&&` or `||` creates no cleanup path. When the operand might run, its propagation path still counts
 - abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it, and inline cleanup is LIFO
+- a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop
+  inside the `with` body
 
 ## 9. Validation and Bug Reporting
 

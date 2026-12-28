@@ -149,3 +149,55 @@ func early_cleanup_return() -> int? {
         q = maybe()?;
     }
 }
+
+/**
+ * Supply a propagating logical operand.
+ *
+ * @return Absence.
+ */
+func maybe_bool() -> bool? { return null; }
+
+/**
+ * Exclude skipped propagation from the paths reaching the final drop.
+ *
+ * @param gate Dynamic input to a nested short-circuit expression.
+ * @return The final logical result.
+ */
+func skipped_operands(gate: bool) -> bool? {
+    let p = new int(0);
+    let flag = true;
+    with (let g = 0) {
+        drop p;
+        flag = false && maybe_bool()?;
+        flag = true || maybe_bool()?;
+        flag = (gate && !true) && maybe_bool()?;
+        flag = !(gate || true) && maybe_bool()?;
+        p = new int(1);
+    } cleanup {
+        drop p;
+    }
+    return flag;
+}
+
+/**
+ * Preserve propagation on dynamic right operands and evaluated left operands.
+ *
+ * @param gate Dynamic input that can enable propagation.
+ * @return The final logical result if both assignments complete.
+ */
+func reachable_operands(gate: bool) -> bool? {
+    let p = new int(0);
+    let flag = false;
+    with (let g = 0 => use(*p)) {
+        drop p;
+        flag = gate && maybe_bool()?;
+        p = new int(1);
+    }
+    with (let g = 0 => use(*p)) {
+        drop p;
+        flag = maybe_bool()? || true;
+        p = new int(2);
+    }
+    drop p;
+    return flag;
+}

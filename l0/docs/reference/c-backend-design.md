@@ -258,6 +258,9 @@ Key points:
 - Loop cleanup is path-sensitive: `continue` cleans only the current iteration body scope before jumping to the update
   step, while `break` and `return` clean all nested scopes up to the relevant exit boundary. This ensures that ARC
   locals declared after a `continue` are not released if the `continue` path is taken before their initialization.
+- Each loop body scope carries its `break` and `continue` labels. A jump from `with` cleanup walks outward from the
+  cleanup site through the first such scope, then uses that scope's label. Loops already unwound by a return cannot
+  intercept the jump, and owners outside the target loop remain live.
 - `if`, `match`, and `case` alternatives analyze from the same incoming liveness state and meet only reachable
   fallthrough states; impossible or dead wildcard arms do not make dropped bindings appear live.
 - A `for` initialization or update clause executes in the surrounding loop context. Header `break` / `continue`

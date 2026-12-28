@@ -385,7 +385,7 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, AssignStmt):
-            if self.state._assignment_exits is not None and self.liveness._stmt_contains_try(stmt):
+            if self.state._assignment_exits is not None and self.liveness._stmt_contains_try(stmt, reachable_only=True):
                 self._capture_assignment_exit()
             # A whole local names its slot without reading the old value.
             target = stmt.target
@@ -801,7 +801,7 @@ class StatementFlow:
                 header_returns = False
 
                 for item_index, item in enumerate(stmt.items):
-                    init_has_try = self.liveness._stmt_contains_try(item.init)
+                    init_has_try = self.liveness._stmt_contains_try(item.init, reachable_only=False)
                     self._check_stmt(item.init, check_return_paths=check_return_paths)
                     self.state._registered_items = item_index + 1
 
