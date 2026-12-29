@@ -45,7 +45,9 @@ the `for` whose update is running.
 Flow analysis follows that runtime order and treats the loop as possibly executing zero times. A binding is live at a
 use only if it is live on every path reaching that use. Returns in initialization are definite, but returns in a body or
 update that may execute zero times do not prove that the enclosing function returns. Assignment validates the right-hand
-side before reviving a dropped bare target.
+side before reviving a dropped bare target. Only body fallthrough or a `continue` that survives cleanup reaches the
+update. An unreachable update is still checked for type errors. Its reads and transfers have no effect on liveness,
+startup dependencies or slice lifetimes.
 
 `with` cleanup remains LIFO. Only fallthrough reaches the next inline cleanup or resumes the pending exit. A `return`,
 `break`, `continue` or failed propagation from cleanup ends the sequence and replaces that exit, even when the
@@ -53,9 +55,10 @@ replacement has the same kind. Only evaluated operands can propagate. This exclu
 and, in L1, the operand of intrinsic `len` on a fixed array.
 
 A failing header `?` leaves the current inline cleanup unregistered. A completed header transfer registers its own
-cleanup before leaving. A skipped declaration still hides an outer binding of the same name. An inline cleanup can use
-that header binding only on paths where its declaration has completed. Block cleanup predeclares nullable header
-variables as `null`, so those variables remain available even if their initializers never finish.
+cleanup before leaving. Each initializer sees only the preceding header declarations and outer bindings. Cleanup
+resolves names against the entire header, even when a declaration was skipped. Inline cleanup needs a completed
+declaration to read, assign or drop the variable. Block cleanup can also access a reserved nullable slot, initially
+`null`. A type-only operand needs no initialized storage in either cleanup form.
 
 L0 Stage 1 is the semantic oracle for this shared behavior. The self-hosted analyzers and backends preserve the same
 observable control-flow, liveness, and cleanup contract.
@@ -93,6 +96,7 @@ observable control-flow, liveness, and cleanup contract.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md][cleanup-branches]
 - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md][cleanup-operands]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md][cleanup-reachability]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md][cleanup-targets]
@@ -112,6 +116,7 @@ observable control-flow, liveness, and cleanup contract.
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md): L1 `for` header grammar
 
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[cleanup-branches]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md
 [cleanup-operands]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md
 [cleanup-reachability]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md
 [cleanup-targets]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md

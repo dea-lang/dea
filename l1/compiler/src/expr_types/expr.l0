@@ -83,7 +83,11 @@ func etc_infer_sizeof_intrinsic(self: ExpressionTypeChecker*, expr_id: ExprId, e
         return type_builtin_int();
     }
 
+    // Only the type is needed, even for a header slot that has no storage.
+    let guards = self.cleanup_header_guard_stack;
+    self.cleanup_header_guard_stack = null;
     let arg_ty2 = etc_infer_expr(self, arg_id);
+    self.cleanup_header_guard_stack = guards;
     if (arg_ty2 == null) {
         return type_builtin_int();
     }
@@ -188,6 +192,46 @@ func etc_infer_is_intrinsic(self: ExpressionTypeChecker*, expr: ExprNode*) -> Ty
 }
 
 /**
+ * Check a local use immediately or defer it until an enclosing length query resolves.
+ *
+ * @param self Expression checker state.
+ * @param expr Resolved local reference.
+ */
+func etc_check_header_operand(self: ExpressionTypeChecker*, expr: ExprNode*) {
+    if (self.cleanup_header_guard_stack == null) return;
+    let pending = (self.cleanup_header_guard_stack as CleanupHeaderGuard*).pending_len_refs;
+    if (pending != null) {
+        ptr_vec_push(pending as VectorBase*, expr as void*);
+    } else {
+        etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
+    }
+}
+
+/**
+ * Infer a length operand once, checking header storage only for runtime lengths.
+ *
+ * @param self Expression checker state.
+ * @param arg Operand expression id.
+ * @return Owned inferred operand type, or null on error.
+ */
+func etc_infer_len_operand(self: ExpressionTypeChecker*, arg: ExprId) -> Type*? {
+    if (self.cleanup_header_guard_stack == null) return etc_infer_expr(self, arg);
+    let guard = self.cleanup_header_guard_stack as CleanupHeaderGuard*;
+    let outer = guard.pending_len_refs;
+    with (let pending = ptr_vec_create(2) => vec_free(pending)) {
+        guard.pending_len_refs = pending;
+        let ty = etc_infer_expr(self, arg);
+        guard.pending_len_refs = outer;
+        if (ty == null || ord((ty as Type*).kind) != ord(TY_ARRAY)) {
+            for (let i = 0; i < vec_size(pending); i = i + 1) {
+                etc_check_header_operand(self, ptr_vec_get(pending, i) as ExprNode*);
+            }
+        }
+        return ty;
+    }
+}
+
+/**
  * Infer the type of one `len` intrinsic call.
  *
  * @param self Expression checker state.
@@ -205,7 +249,7 @@ func etc_infer_len_intrinsic(self: ExpressionTypeChecker*, expr_id: ExprId, expr
         return type_builtin_int();
     }
 
-    let arg_ty = etc_infer_expr(self, id_vec_get(args, 0));
+    let arg_ty = etc_infer_len_operand(self, id_vec_get(args, 0));
     if (arg_ty == null) {
         return type_builtin_int();
     }
@@ -1327,7 +1371,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
-                etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
+                etc_check_header_operand(self, expr);
                 let alive = etc_alive_lookup(self, expr.text_value);
                 if (alive != null && (alive as int) == 0) {
                     etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",

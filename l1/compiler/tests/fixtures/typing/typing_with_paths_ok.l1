@@ -1,0 +1,172 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_paths_ok;
+
+let seen = 0;
+
+/**
+ * Check both propagation paths with a live string and a replacing return.
+ *
+ * @param v Optional initializer.
+ * @return The value selected by the outer cleanup.
+ */
+func returning(v: int?) -> int? {
+    seen = 0;
+    with (let a = 0 => seen = 99, let b = 0 => return 17) {
+        with (let s = "foo" + "bar", let n: int? = v?) {
+            if (s == "foobar" && (n as int) == 5) seen = 1;
+        } cleanup { seen = seen + 2; }
+        seen = seen + 4;
+    }
+}
+
+/**
+ * Check a niche pointer with an overriding break.
+ *
+ * @param v Borrowed optional pointer.
+ * @return Accumulated body and cleanup effects.
+ */
+func breaking(v: int*?) -> int? {
+    seen = 0;
+    while (true) {
+        with (let a = 0 => seen = 99, let b = 0 => break) {
+            with (let n: int*? = v?) { seen = 1; } cleanup { seen = seen + 2; }
+            seen = seen + 4;
+        }
+    }
+    return seen;
+}
+
+/**
+ * Check that an overriding continue reaches the update.
+ *
+ * @param v Optional initializer.
+ * @return Accumulated body, cleanup and update effects.
+ */
+func continuing(v: int?) -> int? {
+    seen = 0;
+    for (let i = 0; i < 1; i = i + 1) {
+        with (let a = 0 => seen = 99, let b = 0 => continue) {
+            with (let n: int? = v?) { seen = 1; } cleanup { seen = seen + 2; }
+            seen = seen + 4;
+        }
+    }
+    return seen;
+}
+
+/**
+ * Read and write the outer slot up to the point of declaration.
+ *
+ * @return Zero for sequential lookup and correct ownership.
+ */
+func shadow() -> int {
+    let n: int? = 7;
+    with (let saved = n, let n: int? = 5) {
+        if (saved == null || (saved as int) != 7 || (n as int) != 5) return 1;
+    } cleanup { seen = n as int; }
+    if (seen != 5) return 2;
+    with (n = 9, let n: int? = n) {
+        if (n == null || (n as int) != 9) return 3;
+    } cleanup {}
+    if ((n as int) != 9) return 4;
+    let x = 11;
+    with (let saved: int = x, let x: int? = 12) {
+        if (saved != 11) return 5;
+    } cleanup {}
+    let s: string? = "abc" + "def";
+    with (let s: string? = s) {
+        if (s == null || (s as string) != "abcdef") return 6;
+    } cleanup {}
+    return 0;
+}
+
+/**
+ * Cleanup on a failed initializer must see the reserved null slot.
+ *
+ * @param v Absent value.
+ * @return Absence on failure.
+ */
+func reserved(v: int?) -> int? {
+    let n: int? = 9;
+    seen = 0;
+    with (let first = v?, let n: int? = n) {} cleanup {
+        if (n == null) seen = 1;
+    }
+    return 0;
+}
+
+/**
+ * Type queries need no initialized value, even in a partial cleanup.
+ *
+ * @param v Absent value.
+ * @return Absence on failure.
+ */
+func query(v: int?) -> int? {
+    with (let a = 0 => seen = sizeof(later + 1), let later = v? => null) {}
+    return 0;
+}
+
+/**
+ * A raw array length is known on a skipped declaration.
+ *
+ * @param v Absent array.
+ * @return Absence on failure.
+ */
+func length(v: int[5]?) -> int? {
+    with (let a = 0 => seen = dea::len((later)), let later = v? => null) {}
+    return 0;
+}
+
+/**
+ * Unreachable statements retain their warnings without generating partial cleanup.
+ *
+ * @param v Optional initializer.
+ * @return The explicit result before the second dead statement.
+ */
+func dead(v: int?) -> int? {
+    if (false) {
+        with (let a = 0 => seen = later, let later = v? => null) {}
+    }
+    while (true) {
+        break;
+        with (let a = 0 => seen = later, let later = v? => null) {}
+    }
+    if (true) return 0;
+    with (let a = 0 => seen = later, let later = v? => null) {}
+}
+
+/**
+ * An overriding break removes every path to the dropped read in the update.
+ */
+func no_update() {
+    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 1; seen = *p) {
+        with (let guard = 0 => break) { continue; }
+    }
+}
+
+/**
+ * Verify successful and failed initializers with observable cleanup effects.
+ *
+ * @return Zero when all checks pass.
+ */
+func main() -> int {
+    if ((returning(5) as int) != 17 || seen != 7) return 1;
+    if ((returning(null) as int) != 17 || seen != 2) return 2;
+    let p = new int(5);
+    let result = breaking(p);
+    drop p;
+    if ((result as int) != 7 || (breaking(null) as int) != 2) return 3;
+    if ((continuing(5) as int) != 7 || (continuing(null) as int) != 2) return 4;
+    if (shadow() != 0) return 5;
+    if (reserved(null) != null || seen != 1) return 6;
+    if (query(null) != null || seen != sizeof(int)) return 7;
+    if ((dead(null) as int) != 0) return 8;
+    no_update();
+    if (length(null) != null || seen != 5) return 9;
+    return 0;
+}

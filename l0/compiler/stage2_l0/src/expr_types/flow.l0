@@ -144,18 +144,15 @@ func etc_check_update_from_backedge_states(self: ExpressionTypeChecker*, update:
         }
         let saved_unreachable_update = self.next_stmt_unreachable;
         let saved_registered = self.registered_items;
-        let saved_capture = self.loop_flow_capture_stack;
         self.registered_items = -1;
-        self.loop_flow_capture_stack = null;
         self.next_stmt_unreachable = false;
-        let ignored_update_flow = etc_check_stmt(self, update);
+        let ignored_update_flow = etc_check_dead_liveness_stmt(self, update);
         if (saved_alive_update != null) {
             etc_alive_scope_stack_restore(self, saved_alive_update as VectorBase*);
             etc_alive_scope_stack_free(saved_alive_update);
         }
         self.next_stmt_unreachable = saved_unreachable_update;
         self.registered_items = saved_registered;
-        self.loop_flow_capture_stack = saved_capture;
         return states;
     }
 
@@ -633,6 +630,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_FOR => {
             let init_flow = etc_check_stmt(self, stmt.stmt_a);
+            let saved_suppress_for = self.suppress_liveness_diagnostics;
+            if (ord(init_flow) != ord(FLOW_FALLTHROUGH)) self.suppress_liveness_diagnostics = true;
             if (ord(init_flow) == ord(FLOW_FALLTHROUGH) && self.registered_items >= 0 &&
                 etc_stmt_contains_try(self, stmt, true)) {
                 etc_capture_exit(self, ST_RETURN);
@@ -700,6 +699,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 }
             }
             etc_alive_scope_stack_free(pre_alive_for);
+            self.suppress_liveness_diagnostics = saved_suppress_for;
             if (ord(init_flow) == ord(FLOW_RETURNS)) {
                 flow = FLOW_RETURNS;
             } else if (ord(init_flow) == ord(FLOW_STOPS)) {

@@ -1215,6 +1215,67 @@ def test_unevaluated_header_and_completed_inline_bindings(analyze_single):
     assert not result.has_errors(), result.diagnostics
 
 
+@pytest.mark.parametrize("operand, errors", [
+    ("sizeof(later)", 0),
+    ("sizeof(later + 1)", 0),
+    ("sizeof(later) + later", 1),
+])
+def test_cleanup_type_query_needs_no_header_storage(analyze_single, operand, errors):
+    """Only evaluated references need a completed header declaration.
+
+    Args:
+        analyze_single: Stage 1 analysis fixture.
+        operand: Cleanup expression to check.
+        errors: Expected number of skipped-binding diagnostics.
+    """
+    result = analyze_single("main", f"""
+        module main;
+        func f(v: int?) -> int? {{
+            let seen = 0;
+            with (let a = 0 => seen = {operand}, let later = v? => null) {{}}
+            with (let first = v?, let later = 1) {{}} cleanup {{
+                seen = sizeof(later);
+            }}
+            return seen;
+        }}
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0156" in d.message] == [5] * errors
+    assert len(result.diagnostics) == errors
+
+
+@pytest.mark.parametrize("cleanup, update, error", [
+    ("break", "seen = *p", None),
+    ("return", "seen = *p", None),
+    ("null", "seen = *p", "TYP-0150"),
+    ("continue", "seen = *p", "TYP-0150"),
+    ("break", "seen = true", "TYP-0311"),
+])
+def test_cleanup_controls_update_liveness(analyze_single, cleanup, update, error):
+    """A dead update still receives ordinary type checks.
+
+    Args:
+        analyze_single: Stage 1 analysis fixture.
+        cleanup: Inline cleanup statement that handles the pending continue.
+        update: Loop step to check.
+        error: Expected diagnostic code, or None for success.
+    """
+    result = analyze_single("main", f"""
+        module main;
+        func f() {{
+            let seen = 0;
+            let p = new int(0);
+            drop p;
+            for (let i = 0; i < 1; {update}) {{
+                with (let guard = 0 => {cleanup}) {{ continue; }}
+            }}
+        }}
+    """)
+    if error is None:
+        assert not result.has_errors(), result.diagnostics
+    else:
+        assert [d.line for d in result.diagnostics if error in d.message] == [7]
+
+
 def test_unreachable_for_update_has_no_cleanup_exit(analyze_single):
     """The return update cannot run after an unconditional break."""
     result = analyze_single("main", """

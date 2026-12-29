@@ -240,14 +240,19 @@ class StatementFlow:
                 saved_unreachable = self.state._next_stmt_unreachable
                 saved_exits = self.state._cleanup_exits
                 saved_capture = self.state._loop_flow_capture_stack
+                saved_suppress = self.state._suppress_liveness_diagnostics
                 self.state._cleanup_exits = None
                 self.state._loop_flow_capture_stack = []
                 self.state._next_stmt_unreachable = False
-                self._check_stmt(update)
-                self.state._cleanup_exits = saved_exits
-                self.state._loop_flow_capture_stack = saved_capture
-                self.state._alive_scopes = saved_alive
-                self.state._next_stmt_unreachable = saved_unreachable
+                self.state._suppress_liveness_diagnostics = True
+                try:
+                    self._check_stmt(update)
+                finally:
+                    self.state._cleanup_exits = saved_exits
+                    self.state._loop_flow_capture_stack = saved_capture
+                    self.state._alive_scopes = saved_alive
+                    self.state._next_stmt_unreachable = saved_unreachable
+                    self.state._suppress_liveness_diagnostics = saved_suppress
             return []
         if update is None:
             return [[dict(scope) for scope in state] for state in states]
@@ -662,12 +667,15 @@ class StatementFlow:
 
         if isinstance(stmt, ForStmt):
             self.state._push_scope()
+            saved_suppress = self.state._suppress_liveness_diagnostics
             try:
                 init_returns = False
                 init_flow = StmtFlow.FALLTHROUGH
                 if stmt.init:
                     init_flow = self._check_stmt(stmt.init, check_return_paths=check_return_paths)
                     init_returns = self.state._return_paths if check_return_paths else False
+                    if init_flow is not StmtFlow.FALLTHROUGH:
+                        self.state._suppress_liveness_diagnostics = True
 
                 if stmt.cond:
                     if (init_flow is StmtFlow.FALLTHROUGH and self.state._cleanup_exits is not None
@@ -722,6 +730,7 @@ class StatementFlow:
                     self.state._return_paths = init_returns
                 return StmtFlow.FALLTHROUGH
             finally:
+                self.state._suppress_liveness_diagnostics = saved_suppress
                 self.state._pop_scope()
 
         if isinstance(stmt, CaseStmt):

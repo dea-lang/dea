@@ -393,8 +393,13 @@ class ExpressionInference:
 
             # Fall through to treat as expression
 
-        # sizeof(expr) - use expression's type
-        arg_ty = self._infer_expr(arg)
+        # The operand needs a type even when its header slot has no storage.
+        guards = self.state._cleanup_header_ref_guard_stack
+        self.state._cleanup_header_ref_guard_stack = []
+        try:
+            arg_ty = self._infer_expr(arg)
+        finally:
+            self.state._cleanup_header_ref_guard_stack = guards
         if arg_ty is None:
             return self.state.int_type
         if self.compat._is_void(arg_ty):

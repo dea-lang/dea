@@ -331,6 +331,18 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
         startup_with(self, id, stmt, path);
         return;
     }
+    if (ord(stmt.kind) == ord(ST_FOR)) {
+        startup_stmt(self, stmt.stmt_a, path);
+        if (stmt.stmt_a >= 0) {
+            let init = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, stmt.stmt_a);
+            if (ord(init.kind) == ord(ST_RETURN) || ord(init.kind) == ord(ST_BREAK) ||
+                ord(init.kind) == ord(ST_CONTINUE)) return;
+        }
+        startup_expr(self, stmt.expr_a, path);
+        startup_stmt(self, stmt.stmt_c, path);
+        startup_stmt(self, stmt.stmt_b, path);
+        return;
+    }
     if (ord(stmt.kind) != ord(ST_ASSIGN) ||
         ord(expr_arena_get(self.arena, etc_unwrap_paren_expr_id(checker, stmt.expr_a)).kind) != ord(EX_VAR_REF)) {
         startup_expr(self, stmt.expr_a, path);

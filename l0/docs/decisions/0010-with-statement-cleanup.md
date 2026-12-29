@@ -1,7 +1,7 @@
 # ADR-0010: `with` Statement and Deterministic Cleanup
 
 - Decision date: 2025-12-29
-- Last edited: 2026-06-24
+- Last edited: 2026-12-29
 - Status: Accepted
 
 ## Context
@@ -28,11 +28,12 @@ WithItem ::= SimpleStmt "=>" SimpleStmt   (* inline cleanup *)
 Semantics:
 
 - The inline form (`A => B`): each header item has its own cleanup statement. Cleanup runs in LIFO order at block exit.
-- The `cleanup` block form: a single cleanup block runs at block exit for all successfully initialized header items.
+- A single `cleanup` block runs on every exit, including failure of the first initializer. Nullable header slots start
+  at `null` for cleanup. Each initializer still sees the outer binding of its own name.
 - The two forms are mutually exclusive within a single `with` statement; mixing is a parse error.
 - Cleanup runs on every exit from the body: normal fall-through, `return`, `break`, and `continue`.
-- Cleanup also runs on early exit from `with` headers caused by `?` (null propagation), but only for items that
-  completed initialization before the short-circuit.
+- When `?` propagates from a header, only earlier completed items have registered inline cleanup. A cleanup may query
+  the type of an unavailable slot with `sizeof`. Reading, writing or dropping that slot would require storage.
 - Cleanup fallthrough resumes the pending exit. An abrupt cleanup (`return`, valid `break`, or valid `continue`)
   replaces that exit; inline cleanup statements execute in LIFO order until one transfers control.
 - ARC drop sequencing inside `with` bodies follows the same slot-replacement rules as ordinary assignment.
@@ -58,6 +59,7 @@ Semantics:
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md][header-cleanup]
 - `work/plans/bug-fixes/closed/2026-06-22-shared-for-header-and-statement-flow-safety-noref.md`: defines cleanup exit
   precedence when an abrupt cleanup replaces a pending `with` exit.
 - Pre-plan ARC cleanup history is summarized from
@@ -68,3 +70,5 @@ Semantics:
 - [l0/docs/reference/ownership.md](../reference/ownership.md): normative `with` cleanup semantics, ARC interaction, LIFO
   ordering rules
 - [l0/docs/reference/grammar.md](../reference/grammar.md): §5.6 (`with` statement grammar and constraints)
+
+[header-cleanup]: ../../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md

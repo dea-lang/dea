@@ -134,6 +134,9 @@ class Lowering:
             module_name: Name of current module.
         """
         for stmt in block.stmts:
+            if self.state._next_stmt_unreachable:
+                self.state.emitter.declarations.emit_unreachable_comment()
+                break
             self._emit_stmt(stmt, module_name)
 
         return None
@@ -150,9 +153,6 @@ class Lowering:
         """
 
         self.state._emit_line_directive(stmt)
-
-        if self.state._next_stmt_unreachable:
-            self.state.emitter.declarations.emit_unreachable_comment()
 
         # Handle different statement types:
         if isinstance(stmt, LetStmt):
@@ -459,6 +459,10 @@ class Lowering:
         # not to the loop being initialized.
         if stmt.init:
             self._emit_stmt(stmt.init, module_name)
+            if self.state._next_stmt_unreachable:
+                self.state._pop_scope()
+                self.state.emitter.statements.emit_for_loop_end()
+                return
 
         self.state.emitter.statements.emit_while_header(self.state.emitter.values.emit_bool_literal(True))
 
@@ -792,9 +796,10 @@ class Lowering:
         c_zero = self.state.emitter.types.emit_null_literal(var_ty, for_initializer=True)
         self.state.emitter.statements.emit_let_decl(c_type, c_var_name, c_zero)
 
-        if self.state._current_scope is not None:
-            self.state._current_scope.add_owned(c_var_name, var_ty)
-
+        scope = self.state._current_scope
+        assert scope is not None
+        scope.add_owned(c_var_name, var_ty)
+        scope.pending_headers.add(stmt.name)
         return var_ty
 
     def _emit_with_cleanup_header_let_assign(self, stmt: LetStmt, var_ty: Type) -> None:
@@ -804,9 +809,11 @@ class Lowering:
             stmt: The LetStmt AST node.
             var_ty: The resolved type of the let.
         """
-        c_var_name = self.state._local_name(stmt.name)
         c_value = self._emit_owned_expr_with_expected_type(stmt.value, var_ty)
-        self.state.emitter.statements.emit_assignment(c_var_name, c_value)
+        scope = self.state._current_scope
+        assert scope is not None
+        scope.pending_headers.remove(stmt.name)
+        self.state.emitter.statements.emit_assignment(self.state._local_name(stmt.name), c_value)
 
     def _emit_scrutinee(self, expr: Expr, ty: Type, scope: ScopeContext) -> str:
         """Evaluate the operand once and keep nested owners distinct during cleanup.
@@ -1208,7 +1215,8 @@ class Lowering:
         # cleanup code can still reference the with-header variables.
         if not body_unreachable:
             self._emit_with_cleanup_from_scope(with_scope, module_name)
-            self.lifetime._emit_cleanup_at_scope_exit(with_scope)
+            if not self.state._next_stmt_unreachable:
+                self.lifetime._emit_cleanup_at_scope_exit(with_scope)
 
         self.state._pop_scope()
         self.state.emitter.statements.emit_block_end()

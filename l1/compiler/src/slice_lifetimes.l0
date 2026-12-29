@@ -448,9 +448,14 @@ func sl_has_try(self: SliceChecker*, expr_id: ExprId) -> bool {
     if (ord(expr.kind) == ord(EX_CALL) &&
         analysis_is_unevaluated_call(self.result, self.env.module_name, expr_id)) return false;
     if (sl_has_try(self, expr.expr_a)) return true;
-    if (ord(expr.kind) == ord(EX_BINARY)) {
-        let left = sl_condition(self, expr.expr_a);
-        if ((expr.text_value == "&&" && left == 0) || (expr.text_value == "||" && left == 1)) return false;
+    if (ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
+        let gate = analysis_get_known_bool(self.result, self.env.module_name, expr.expr_a);
+        if (gate != null) {
+            if ((gate as bool) == (expr.text_value == "||")) return false;
+        } else {
+            let left = sl_condition(self, expr.expr_a);
+            if ((expr.text_value == "&&" && left == 0) || (expr.text_value == "||" && left == 1)) return false;
+        }
     }
     if (sl_has_try(self, expr.expr_b) || sl_has_try(self, expr.expr_c)) return true;
     if (expr.ids != null) {
@@ -489,12 +494,8 @@ func sl_loop(self: SliceChecker*, input: SliceState*, condition: ExprId, body: S
     let result = sl_flow(self);
     let known = sl_condition(self, condition);
     let head = sl_clone(input);
-    if (known == 0) {
-        sl_merge(self, result.next, head);
-        sl_free_state(head);
-        return result;
-    }
-    let changed = true;
+    // A false result still evaluates the condition's first reachable operands.
+    let changed = known != 0;
     while (changed) {
         let iteration = sl_stmt(self, head, body);
         sl_merge(self, result.returns, iteration.returns);
@@ -505,12 +506,15 @@ func sl_loop(self: SliceChecker*, input: SliceState*, condition: ExprId, body: S
         if (body_scope != null) self.temporary_region = sl_region(self, body_scope as Scope*);
         let update = sl_stmt(self, iteration.next, step);
         self.temporary_region = saved_temporary;
+        // Header jumps target the enclosing loop, outside this body's labels.
         sl_merge(self, result.returns, update.returns);
+        sl_merge(self, result.breaks, update.breaks);
+        sl_merge(self, result.continues, update.continues);
         changed = sl_merge(self, head, update.next);
         sl_free_flow(update);
         sl_free_flow(iteration);
     }
-    if (known < 0) sl_merge(self, result.next, head);
+    if (known != 1) sl_merge(self, result.next, head);
     if (sl_has_try(self, condition)) sl_merge(self, result.returns, head);
     sl_free_state(head);
     return result;
@@ -583,7 +587,11 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
     }
     let stmt = stmt_arena_get(self.env.stmt_arena, stmt_id);
     sl_merge(self, output.next, input);
-    if (sl_has_try(self, stmt.expr_a) || sl_has_try(self, stmt.expr_b)) sl_merge(self, output.returns, input);
+    // Loop conditions run from the converged head, after any initializer.
+    if (ord(stmt.kind) != ord(ST_FOR) && ord(stmt.kind) != ord(ST_WHILE) &&
+        (sl_has_try(self, stmt.expr_a) || sl_has_try(self, stmt.expr_b))) {
+        sl_merge(self, output.returns, input);
+    }
     match (stmt.kind) {
         ST_BLOCK => {
             if (stmt.ids != null) {

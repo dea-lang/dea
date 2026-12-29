@@ -378,6 +378,8 @@ Current compiler behavior:
 - `for` initialization and update execute in the surrounding loop context; header `break` / `continue` targets an
   enclosing loop, while body loop control targets the `for` itself
 - normal `for` condition-false and body-break exits clean initialization-scope ARC values exactly once
+- a `for` update needs a body fallthrough or `continue` that survives cleanup. An unreachable update is still type
+  checked. It contributes no dropped reads, startup dependencies or slice transfers
 - drop liveness is definite across loop fixed points; `if`, `match`, and `case` alternatives start from the same
   incoming state and meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives
   only the selected binding after a successful store. A qualified store cannot revive a same-named local. If either
@@ -403,11 +405,14 @@ Current compiler behavior:
   shadow leaves the module constant visible. Local and mutable module values remain dynamic
 - inline cleanup runs in LIFO order. Only fallthrough reaches the next cleanup in the sequence. A transfer replaces the
   pending exit, even if both exits are returns. Slice lifetime checks follow the same paths and still check stores on
-  the successful path through a propagating expression
+  the successful path through a propagating expression. A loop condition can propagate after initialization and after
+  each completed update. An update that breaks or continues an enclosing loop carries the current slice backing to that
+  loop's exit or next iteration
 - a `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
   never register. Inline cleanup cannot read, assign or drop a skipped header binding, even when it is nullable
-  (`TYP-0156`). In block cleanup a skipped nullable local starts as `null`. Neither form redirects the operation to a
-  shadowed outer binding
+  (`TYP-0156`). Intrinsic `sizeof` and fixed-array `len` need only the operand type. In block cleanup a skipped nullable
+  local starts as `null`. Reserving that slot leaves outer bindings visible to earlier header items and to the
+  initializer of the new local
 - a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active
 - a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop

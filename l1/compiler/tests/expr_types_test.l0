@@ -1321,6 +1321,30 @@ func test_slice_lifetime_cleanup_prefixes() {
 }
 
 /**
+ * Track slice origins and startup reads only along reachable header paths.
+ */
+func test_cleanup_loop_paths() {
+    with (let sp = make_paths() => sp_free(sp),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let slices = analysis_analyze_entry(sp, "slice_lifetime_cleanup_loop_err", cfg);
+        assert(has_diag_start(slices, "TYP-0818", 18, 28), "update break escapes to the enclosing loop");
+        assert(has_diag_start(slices, "TYP-0818", 33, 28), "update continue reaches the enclosing loop");
+        assert(has_diag_start(slices, "TYP-0818", 50, 28), "the first operand can still fail");
+        assert(has_diag_start(slices, "TYP-0818", 67, 28), "condition sees the next iteration");
+        assert(analysis_diag_count(slices) == 4, "expected four unsafe stores");
+        analysis_result_free(slices);
+        let startup = analysis_analyze_entry(sp, "typing_startup_update_err", cfg);
+        assert(has_diag_start(startup, "TYP-0055", 25, 32), "a surviving continue reaches the startup read");
+        assert(has_diag_start(startup, "TYP-0055", 38, 36), "cleanup replay retains live updates");
+        assert(analysis_diag_count(startup) == 2, "expected both startup reads");
+        analysis_result_free(startup);
+        let ok = analysis_analyze_entry(sp, "typing_startup_update_ok", cfg);
+        assert(!analysis_has_errors(ok), "unreachable updates introduce no startup dependencies");
+        analysis_result_free(ok);
+    }
+}
+
+/**
  * Check unavailable inline slots and distinguish evaluated calls from type queries.
  */
 func test_typing_with_operands() {
@@ -1346,6 +1370,31 @@ func test_typing_with_operands() {
         analysis_result_free(ok);
     }
     sp_free(sp);
+}
+
+/**
+ * Check header storage, dead code warnings and update reachability.
+ */
+func test_typing_with_paths() {
+    with (let sp = make_paths() => sp_free(sp),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let ok = analysis_analyze_entry(sp, "typing_with_paths_ok", cfg);
+        assert(!analysis_has_errors(ok), "valid cleanup paths");
+        assert(count_diag_code(ok, "TYP-0030") == 1, "preserve unreachable warning after break");
+        assert(count_diag_code(ok, "TYP-0031") == 1, "preserve unreachable warning after return");
+        analysis_result_free(ok);
+        let err = analysis_analyze_entry(sp, "typing_with_paths_err", cfg);
+        assert(has_diag_start(err, "TYP-0150", 16, 36), "a surviving continue reaches the update");
+        assert(has_diag_start(err, "TYP-0311", 19, 28), "an unreachable update must type check");
+        assert(has_diag_start(err, "TYP-0156", 31, 47), "guard resumes after sizeof");
+        assert(has_diag_start(err, "TYP-0156", 52, 35), "string length reads storage");
+        assert(has_diag_start(err, "TYP-0156", 53, 41), "slice length reads storage");
+        assert(has_diag_start(err, "TYP-0156", 54, 41), "only the inner length skips its operand");
+        assert(has_diag_start(err, "TYP-0156", 57, 35), "a local len is an ordinary call");
+        assert(has_diag_start(err, "TYP-0156", 58, 38), "a local sizeof is an ordinary call");
+        assert(count_diag_code(err, "TYP-0156") == 6, "only evaluated references require storage");
+        analysis_result_free(err);
+    }
 }
 
 /**
@@ -2244,7 +2293,9 @@ func main() {
     test_typing_assignment_storage();
     test_typing_with_exit_liveness();
     test_slice_lifetime_cleanup_prefixes();
+    test_cleanup_loop_paths();
     test_typing_with_operands();
+    test_typing_with_paths();
     test_typing_with_prefixes();
     test_typing_with_replay();
     test_typing_with_jumps();

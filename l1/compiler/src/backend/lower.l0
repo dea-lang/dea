@@ -34,12 +34,12 @@ import backend.state;
  *
  * @param self Backend state to update.
  * @param stmt Parsed `let` statement from a `with` header.
- * @param var_ty Resolved type of the predeclared variable.
+ * @param binding Reserved header slot, hidden from the initializer itself.
  */
-func be_emit_with_cleanup_header_let_assign(self: Backend*, stmt: StmtNode*, var_ty: Type*) {
-    let c_var_name = be_local_name(self, stmt.name);
-    let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_a, var_ty);
-    cem_emit_assignment(self.emitter, c_var_name, c_value);
+func be_emit_with_cleanup_header_let_assign(self: Backend*, stmt: StmtNode*, binding: ScopeVar*) {
+    let c_value = be_emit_owned_expr_with_expected_type(self, stmt.expr_a, binding.var_type);
+    cem_emit_assignment(self.emitter, binding.name, c_value);
+    binding.pending_header = false;
 }
 
 /**
@@ -1966,28 +1966,26 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 cem_emit_temp_decl(self.emitter, cem_emit_type(src_ty as Type*), tmp, be_emit_expr(self, expr.expr_a));
                 let ret_none = cem_emit_null_literal(self.current_func_result as Type*, false);
 
-                if (cem_is_niche_nullable(src_ty as Type*)) {
-                    if (be_scope_chain_has_cleanup(self)) {
-                        cem_emit_if_header(self.emitter, cem_emit_condition_pointer_null_check(tmp, "=="));
-                        cem_emit_block_start(self.emitter);
-                        be_emit_cleanup_for_return(self, null, null);
-                        cem_emit_return_stmt(self.emitter, ret_none);
-                        cem_emit_block_end(self.emitter);
-                    } else {
-                        cem_emit_try_check_niche(self.emitter, tmp, ret_none);
-                    }
-                    return tmp;
-                }
-
+                let niche = cem_is_niche_nullable(src_ty as Type*);
                 if (be_scope_chain_has_cleanup(self)) {
-                    cem_emit_if_header(self.emitter, cem_emit_null_check_eq(tmp));
+                    if (niche) {
+                        cem_emit_if_header(self.emitter, cem_emit_condition_pointer_null_check(tmp, "=="));
+                    } else {
+                        cem_emit_if_header(self.emitter, cem_emit_null_check_eq(tmp));
+                    }
                     cem_emit_block_start(self.emitter);
+                    // An overriding cleanup transfer belongs only to the failure branch.
+                    let saved_unreachable = self.next_stmt_unreachable;
                     be_emit_cleanup_for_return(self, null, null);
+                    self.next_stmt_unreachable = saved_unreachable;
                     cem_emit_return_stmt(self.emitter, ret_none);
                     cem_emit_block_end(self.emitter);
+                } else if (niche) {
+                    cem_emit_try_check_niche(self.emitter, tmp, ret_none);
                 } else {
                     cem_emit_try_check_value(self.emitter, tmp, ret_none);
                 }
+                if (niche) return tmp;
                 return cem_emit_try_extract_value(tmp);
             }
         }
@@ -2207,7 +2205,7 @@ func be_emit_pattern_bindings(self: Backend*, pattern_id: PatternId, enum_type: 
     let info2 = variant_info as EnumVariantInfo*;
     for (let i = 0; i < sv_size(pattern.vars as StringVector*); i = i + 1) {
         let field_ty = ptr_vec_get(info2.field_types, i) as Type*;
-        let c_name = be_bind_local(self, sv_get(pattern.vars as StringVector*, i), field_ty);
+        let c_name = be_bind_local(self, sv_get(pattern.vars as StringVector*, i), field_ty).name;
         cem_emit_let_decl(self.emitter, cem_emit_type(field_ty), c_name,
             cem_emit_pattern_binding_init(scrutinee, pattern.name,
                 sv_get(info2.field_names, i)));
@@ -2444,14 +2442,14 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
 
     let items = stmt.with_items as VectorBase*;
     if (stmt.stmt_b >= 0) {
-        with (let predecl_types = spm_create() => be_type_ptr_map_temp_free(predecl_types)) {
+        with (let slots = spm_create() => spm_free(slots)) {
             for (let i = 0; i < vec_size(items); i = i + 1) {
                 let item = ptr_vec_get(items, i) as WithItem*;
                 let init_stmt = stmt_arena_get(be_current_stmt_arena(self), item.init);
                 if (ord(init_stmt.kind) == ord(ST_LET)) {
-                    let predecl_ty = be_emit_with_cleanup_header_let_predecl(self, init_stmt);
-                    if (predecl_ty != null) {
-                        spm_put(predecl_types, int_to_string(i), predecl_ty as void*);
+                    let binding = be_emit_with_cleanup_header_let_predecl(self, init_stmt);
+                    if (binding != null) {
+                        spm_put(slots, int_to_string(i), binding as void*);
                     }
                 }
             }
@@ -2460,9 +2458,9 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
                 if (self.next_stmt_unreachable) break;
                 let item = ptr_vec_get(items, item_i) as WithItem*;
                 let init_stmt = stmt_arena_get(be_current_stmt_arena(self), item.init);
-                let predecl_ty = spm_get(predecl_types, int_to_string(item_i));
-                if (predecl_ty != null && ord(init_stmt.kind) == ord(ST_LET)) {
-                    be_emit_with_cleanup_header_let_assign(self, init_stmt, predecl_ty as Type*);
+                let slot = spm_get(slots, int_to_string(item_i));
+                if (slot != null) {
+                    be_emit_with_cleanup_header_let_assign(self, init_stmt, slot as ScopeVar*);
                 } else {
                     be_emit_stmt(self, item.init);
                 }
@@ -2493,11 +2491,23 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
 
     if (!body_unreachable) {
         be_emit_with_cleanup_from_scope(self, with_scope, null);
-        be_emit_cleanup_at_scope_exit(self, with_scope);
+        if (!self.next_stmt_unreachable) be_emit_cleanup_at_scope_exit(self, with_scope);
     }
-    self.next_stmt_unreachable = body_unreachable;
     be_pop_scope(self);
     cem_emit_block_end(self.emitter);
+}
+
+/**
+ * Check for a statement ruled out by flow analysis, including constant branches.
+ *
+ * @param self Backend for the current function.
+ * @param id Statement in the current module.
+ * @return Whether analysis excluded this statement from cleanup replay.
+ */
+func be_is_dead_stmt(self: Backend*, id: StmtId) -> bool {
+    if (self.result.locals_result == null || self.current_module == null) return false;
+    return sim_has((self.result.locals_result as LocalsResult*).dead_statements,
+        analysis_expr_key(self.current_module as string, id));
 }
 
 /**
@@ -2508,6 +2518,7 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
  */
 func be_emit_block_sequence(self: Backend*, block_id: StmtId) {
     self.next_stmt_unreachable = false;
+    if (be_is_dead_stmt(self, block_id)) return;
     let block = stmt_arena_get(be_current_stmt_arena(self), block_id);
     if (ord(block.kind) != ord(ST_BLOCK) || block.ids == null) {
         return;
@@ -2517,7 +2528,7 @@ func be_emit_block_sequence(self: Backend*, block_id: StmtId) {
     for (let i = 0; i < vec_size(ids); i = i + 1) {
         if (self.next_stmt_unreachable) {
             cem_emit_unreachable_comment(self.emitter);
-            self.next_stmt_unreachable = false;
+            break;
         }
         be_emit_stmt(self, id_vec_get(ids, i));
     }
@@ -2679,7 +2690,7 @@ func be_emit_if_branch(self: Backend*, stmt_id: StmtId) -> bool {
  * @param stmt_id Statement id to lower.
  */
 func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
-    if (stmt_id < 0) {
+    if (stmt_id < 0 || be_is_dead_stmt(self, stmt_id)) {
         return;
     }
 
@@ -2703,7 +2714,7 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             }
             let c_type = cem_emit_type(var_ty as Type*);
             let c_init = be_emit_owned_expr_with_expected_type(self, stmt.expr_a, var_ty as Type*);
-            let c_name = be_bind_local(self, stmt.name, var_ty as Type*);
+            let c_name = be_bind_local(self, stmt.name, var_ty as Type*).name;
             cem_emit_let_decl(self.emitter, c_type, c_name, c_init);
             self.next_stmt_unreachable = false;
             type_free(var_ty as Type*);
@@ -2827,6 +2838,11 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             cem_emit_for_loop_start(self.emitter);
             if (stmt.stmt_a >= 0) {
                 be_emit_stmt(self, stmt.stmt_a);
+                if (self.next_stmt_unreachable) {
+                    be_pop_scope(self);
+                    cem_emit_for_loop_end(self.emitter);
+                    return;
+                }
             }
 
             cem_emit_while_header(self.emitter, cem_emit_bool_literal(true));

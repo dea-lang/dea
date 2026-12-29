@@ -231,7 +231,7 @@ class BackendState:
         """
         scope = self._current_scope
         while scope is not None:
-            if name in scope.aliases:
+            if name in scope.aliases and (scope.with_cleanup_in_progress or name not in scope.pending_headers):
                 return scope.aliases[name]
             scope = scope.parent
         return self.emitter.names.mangle_identifier(name)
@@ -250,9 +250,10 @@ class BackendState:
         mangled_name = self._local_name(var_name)
         scope = self._current_scope
         while scope is not None:
-            for declared_name, declared_type in scope.declared_vars:
-                if declared_name == mangled_name:
-                    return declared_type
+            if scope.with_cleanup_in_progress or var_name not in scope.pending_headers:
+                for declared_name, declared_type in scope.declared_vars:
+                    if declared_name == mangled_name:
+                        return declared_type
             scope = scope.parent
         return None
 

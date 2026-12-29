@@ -18,6 +18,7 @@ struct ScopeVar {
     key: string; // Mangled source name for lexical lookup.
     name: string; // Distinct C slot used for references and cleanup.
     var_type: Type*;
+    pending_header: bool; // Visible only to block cleanup until the initializer completes.
 }
 
 /**
@@ -103,12 +104,15 @@ func sc_free(self: ScopeContext*) {
  * @param name Distinct emitted C identifier.
  * @param var_type Resolved type.
  * @param owned Whether the slot needs cleanup.
+ * @return Borrowed declaration owned by the scope.
  */
-func sc_add_binding(self: ScopeContext*, key: string, name: string, var_type: Type*, owned: bool) {
+func sc_add_binding(self: ScopeContext*, key: string, name: string, var_type: Type*, owned: bool) -> ScopeVar* {
     if (owned) {
-        ptr_vec_push(self.owned_vars, new ScopeVar(key, name, type_clone(var_type)) as void*);
+        ptr_vec_push(self.owned_vars, new ScopeVar(key, name, type_clone(var_type), false) as void*);
     }
-    ptr_vec_push(self.declared_vars, new ScopeVar(key, name, type_clone(var_type)) as void*);
+    let binding = new ScopeVar(key, name, type_clone(var_type), false);
+    ptr_vec_push(self.declared_vars, binding as void*);
+    return binding;
 }
 
 /**
@@ -166,7 +170,7 @@ func sc_lookup_binding(self: ScopeContext*?, name: string) -> ScopeVar*? {
         let scope = cur as ScopeContext*;
         for (let i = vec_size(scope.declared_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(scope.declared_vars, i) as ScopeVar*;
-            if (item.key == name) {
+            if (item.key == name && (!item.pending_header || scope.with_cleanup_in_progress)) {
                 return item;
             }
         }

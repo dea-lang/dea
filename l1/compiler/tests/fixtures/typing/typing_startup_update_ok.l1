@@ -1,0 +1,64 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_update_ok;
+
+let start: int = init();
+let early: int = early_return();
+let later: int = value();
+
+/**
+ * Supply a deferred module binding.
+ *
+ * @return One.
+ */
+func value() -> int { return 1; }
+
+/**
+ * The cleanup replaces continue before the pending binding can be read.
+ *
+ * @return Seven.
+ */
+func init() -> int {
+    for (let i = 0; i < 1; i = later) {
+        with (let guard = 0 => break) { continue; }
+    }
+    return 7;
+}
+
+/**
+ * A terminating initializer skips the condition, body and update.
+ *
+ * @return Eight.
+ */
+func early_return() -> int {
+    for (return 8; later > 0; later) { return later; }
+}
+
+/**
+ * A cleanup replay must retain a live update after continue.
+ *
+ * @return The pending result.
+ */
+func replay() -> int {
+    with (let guard = 0) { return 7; } cleanup {
+        for (let i = 0; i < 1; updates = updates + 1) {
+            i = 1;
+            continue;
+        }
+    }
+}
+
+let updates = 0;
+
+/**
+ * Check both startup calls and the live cleanup update.
+ *
+ * @return Zero for the expected results.
+ */
+func main() -> int {
+    if (replay() != 7 || updates != 1) return 1;
+    return start + early - 15;
+}

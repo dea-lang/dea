@@ -2705,6 +2705,18 @@ def test_evaluation_order_cleanup(artifact_dir: Path) -> None:
     run_case("evaluation_order", read_text(fixture), artifact_dir)
 
 
+def test_cleanup_paths_balance_header_strings(artifact_dir: Path) -> None:
+    """Release both successful and abandoned nested header strings.
+
+    Args:
+        artifact_dir: Test output directory for the program and trace report.
+    """
+    fixture = Path(__file__).parent / "fixtures/typing/typing_with_paths_ok.l1"
+    source = read_text(fixture).replace("module typing_with_paths_ok;", "module main;", 1)
+    _, stderr, _, _ = run_case("cleanup_paths", source, artifact_dir)
+    assert_true("op=alloc_string " in stderr, "nested headers must allocate", artifact_dir)
+
+
 def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
     """Comparison operands must preserve semantics and free every owned payload."""
     fixture = Path(__file__).parent / "fixtures/arc_comparisons/main.l1"
@@ -2724,6 +2736,7 @@ def main() -> int:
     checks = [
         test_assignment_ownership,
         test_evaluation_order_cleanup,
+        test_cleanup_paths_balance_header_strings,
         test_comparison_temporary_cleanup,
         test_static_string_noop,
         test_heap_string_lifecycle,

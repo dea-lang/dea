@@ -308,7 +308,8 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   and loop condition are evaluated after iteration-scope cleanup.
 - **`for` headers:** Initialization and update execute in the surrounding loop context. Header `break` / `continue`
   targets an enclosing loop, while body loop control targets the `for` itself. Condition-false and body-break exits
-  release initialization-scope ARC values exactly once.
+  release initialization-scope ARC values exactly once. A body fallthrough or `continue` reaches the update only if it
+  survives cleanup. The checker still checks the types in an unreachable update and ignores dropped reads there.
 - **Drop liveness:** A pointer binding is usable only when it is alive on every path reaching the use. Loop analysis
   converges liveness across backedges; `if`, `match`, and `case` alternatives start from the same incoming state and
   meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives only the selected
@@ -329,8 +330,9 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
 - A `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
   never register. Inline cleanup cannot read, assign or drop a skipped header binding, even when it is nullable
-  (`TYP-0156`). In block cleanup a skipped nullable local starts as `null`. Neither form redirects the operation to a
-  shadowed outer binding.
+  (`TYP-0156`). Intrinsic `sizeof` needs only the operand type. In block cleanup a skipped nullable local starts as
+  `null`. Reserving that slot leaves outer bindings visible to earlier header items and to the initializer of the new
+  local.
 - A loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active.
 - **`with` exit precedence:** Cleanup fallthrough resumes the pending exit. An abrupt cleanup replaces that exit, and

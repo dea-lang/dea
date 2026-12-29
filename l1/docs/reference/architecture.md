@@ -1,6 +1,6 @@
 # L1 Compiler Architecture
 
-Version: 2026-12-22
+Version: 2026-12-29
 
 This is the canonical architecture document for the current Dea/L1 bootstrap compiler.
 
@@ -337,9 +337,11 @@ occurs after the binding becomes available, including reads through helpers and 
    whose components are all direct. Dependencies have finished initialization and direct bindings are available when the
    module starts. `etc_check_startup` records `LetDecl.is_deferred` and puts every deferred binding in a pending set.
 2. **Check each deferred initializer in declaration order.** The current binding and all later deferred bindings are
-   pending. Follow evaluated arguments, local calls, loop steps and cleanup. Exclude statements proven dead,
-   short-circuited operands, `sizeof` operands and the array operand of fixed-size `len`. A plain assignment to a
-   binding neither reads it nor completes its initialization. Field and index operations evaluate their bases.
+   pending. Follow evaluated arguments, local calls, loop steps and cleanup. A terminating `for` initializer skips the
+   condition, body and update. The update runs only after a body fallthrough or `continue` that survives cleanup.
+   Exclude statements proven dead, short-circuited operands, `sizeof` operands and the array operand of fixed-size
+   `len`. A plain assignment to a binding neither reads it nor completes its initialization. Field and index operations
+   evaluate their bases.
 3. **Follow possible callbacks.** Taking a function as a value records a candidate without calling it. Retain those
    candidates across initializers because a dependency may have saved a callback. An indirect, imported or foreign call
    makes every candidate reachable for this check, including candidates discovered in their bodies. Drain the worklist

@@ -123,6 +123,7 @@ enum ConstBoolFlowKind {
 struct CleanupHeaderGuard {
     parent: CleanupHeaderGuard*?;
     guarded_decl_ids: IntSet*;
+    pending_len_refs: VectorBase*?; // Borrowed ExprNode* entries until the operand type is known.
 }
 
 /**

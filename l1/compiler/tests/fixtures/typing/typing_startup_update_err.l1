@@ -1,0 +1,40 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_update_err;
+
+let start: int = init();
+let replayed: int = replay();
+let later: int = value();
+
+/**
+ * Supply a deferred module binding.
+ *
+ * @return One.
+ */
+func value() -> int { return 1; }
+
+/**
+ * Fallthrough from cleanup preserves the continue.
+ *
+ * @return Seven.
+ */
+func init() -> int {
+    for (let i = 0; i < 1; i = later) {
+        with (let guard = 0 => null) { continue; }
+    }
+    return 7;
+}
+
+/**
+ * A continue in cleanup still reaches the update when the body returns.
+ *
+ * @return The pending result.
+ */
+func replay() -> int {
+    with (let guard = 0) { return 7; } cleanup {
+        for (let i = 0; i < 1; i = later) { continue; }
+    }
+}

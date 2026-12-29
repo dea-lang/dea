@@ -1,0 +1,60 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_paths_err;
+
+let seen = 0;
+
+/**
+ * A surviving continue reaches the dropped read. The dead update still needs a valid type.
+ */
+func updates() {
+    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 1; seen = *p) {
+        with (let guard = 0 => null) { continue; }
+    }
+    for (let j = 0; j < 1; seen = true) {
+        with (let guard = 0 => break) { continue; }
+    }
+}
+
+/**
+ * The guard must resume after checking the type-only operand.
+ *
+ * @param v Optional initializer.
+ * @return Zero or absence.
+ */
+func evaluated(v: int?) -> int? {
+    with (let a = 0 => seen = sizeof(later) + later, let later = v? => null) {}
+    return 0;
+}
+
+/**
+ * Return the argument of a shadowing callable.
+ *
+ * @param value Evaluated argument.
+ * @return Its value.
+ */
+func identity(value: int) -> int { return value; }
+
+/**
+ * Runtime lengths, nested calls and shadowing callables require storage.
+ *
+ * @param s Optional string.
+ * @param a Optional array.
+ * @param v Optional integer.
+ * @return Zero or absence.
+ */
+func lengths(s: string?, a: int[3]?, v: int?) -> int? {
+    with (let g = 0 => seen = len(later), let later = s? => null) {}
+    with (let g = 0 => seen = len(slice(later)), let later = a? => null) {}
+    with (let g = 0 => seen = len(slice(later, 0, len(later))), let later = a? => null) {}
+    let len = identity;
+    let sizeof = identity;
+    with (let g = 0 => seen = len(later), let later = v? => null) {}
+    with (let g = 0 => seen = sizeof(later), let later = v? => null) {}
+    return 0;
+}

@@ -582,7 +582,11 @@ registration prefix is checked with its own visible declarations and expression 
 declaration cannot shadow a binding used by an earlier cleanup. The first cleanup that transfers control ends the inline
 sequence and replaces the pending exit.
 
-An inline cleanup can use a header variable only if its declaration has completed on every path reaching that use.
+Header initializers use the bindings visible at their position. For example, in
+`with (let saved = n, let n: int? = n) {} cleanup {}` both initializers read the outer `n`. The body and cleanup see the
+new `n`.
+
+An inline cleanup can access a header variable's value only if its declaration has completed on every path reaching it.
 Reading, assigning or dropping a skipped header variable reports `TYP-0156`, even for nullable variables. The name still
 shadows any outer binding. For example, in `with (let x = 1 => use(y), let y = maybe()? => null) {}`, failure of
 `maybe()?` would reach `use(y)` before `y` has storage. Attach `use(y)` to the item that declares `y`.
@@ -590,6 +594,10 @@ shadows any outer binding. For example, in `with (let x = 1 => use(y), let y = m
 A `cleanup` block runs even if the first initializer fails. Nullable header variables start at `null` before evaluation.
 If `?`, `return`, `break` or `continue` can skip initialization of a non-nullable header variable, the block cannot
 read, assign or drop that variable (`TYP-0156`). Use a nullable header type or attach cleanup to that declaration.
+
+Both cleanup forms may use a skipped variable in intrinsic `sizeof` or `len` of a fixed array. The compiler checks the
+operand type without reading the variable. String and slice lengths and calls through a shadowing local still evaluate
+their arguments.
 
 ## 6. Expressions
 

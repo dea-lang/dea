@@ -647,22 +647,28 @@ Key rules:
   loop body enclosing the cleanup site and uses that scope's label, preserving owners outside that loop
 - scope exit cleanup runs in reverse declaration order
 - early exits run pending `with` cleanup before normal owned-value cleanup
-- block cleanup predeclares nullable `with` header variables as `null`. The guard for non-nullable bindings applies to
-  inferred and annotated types even in a short-circuited branch under the existing syntactic declaration rule
+- block cleanup reserves nullable header slots initialized to `null`. Only cleanup can see a reserved slot before its
+  initializer finishes. Earlier header items and the initializer itself still resolve outer bindings. The guard for
+  non-nullable bindings covers inferred and annotated types even in a short-circuited branch
 - `for` initialization and update execute in the surrounding loop context; body loop control alone targets the new
   `for`, and condition-false/body-break exits clean initialization-scope ARC values once
 - an abrupt `with` cleanup replaces the pending exit. Cleanup fallthrough resumes it
+- lowering restores fallthrough after emitting the failure branch of a tagged or pointer `?`. A cleanup transfer in that
+  branch leaves the success path's body and ARC cleanup intact. Lowering omits statements after unconditional transfers
+  and branches marked dead by flow analysis
 - inline cleanup emits the registered statements in reverse order through the first explicit transfer. The checker
-  rejects uses of skipped header slots before emission, including nullable slots. A cleanup-local declaration can still
-  shadow a skipped header name
+  rejects value accesses to skipped header slots, including nullable slots. A cleanup-local declaration can still shadow
+  a skipped header name
 - inline cleanup uses expression types, intrinsic targets and exact local bindings for its registered prefix. Slice
   lifetime analysis uses the same metadata. Header propagation precedes registration; terminal header statements omit
   later initializers and the body
 - flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand. An unreachable
   propagation branch cannot emit cleanup using another registration prefix's metadata
-- call typing records unevaluated intrinsic `sizeof` and fixed-array `len` operands in the exact cleanup context. Flow
-  captures propagation after typing and before a store, declaration or branch changes liveness. Startup and slice
-  analysis use the same call metadata and the stored bindings after lexical scopes have been popped
+- call typing records unevaluated intrinsic `sizeof` and fixed-array `len` operands in the exact cleanup context. Header
+  access checks for `len` wait for the operand type, so only runtime lengths need storage. Flow captures propagation
+  after typing and before a store, declaration or branch changes liveness. Startup and slice analysis use the same call
+  metadata and stored bindings. Slice analysis uses the recorded Boolean gates to skip unreachable propagation and
+  checks loop conditions against the state after initialization and reachable updates
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order

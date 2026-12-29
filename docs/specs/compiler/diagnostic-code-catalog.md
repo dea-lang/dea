@@ -533,7 +533,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0153` | All     | Unknown identifier from an unknown module                                                              |
 | `TYP-0154` | All     | Identifier refers to a non-imported module                                                             |
 | `TYP-0155` | All     | Ambiguous identifier                                                                                   |
-| `TYP-0156` | All     | Cleanup references a 'with' header variable that may be uninitialized on an early exit from the header |
+| `TYP-0156` | All     | Cleanup accesses a 'with' header variable whose initialization may be skipped by an early header exit. |
 | `TYP-0158` | All     | Nested symbol paths are not supported                                                                  |
 | `TYP-0159` | All     | Unknown identifier                                                                                     |
 | `TYP-0160` | All     | Unary `-` requires an integer operand                                                                  |

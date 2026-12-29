@@ -73,7 +73,7 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     """Run a source fixture with ARC and memory tracing and check its allocation balances.
 
     Args:
-        fixture: Source file declaring module main.
+        fixture: Source file whose name matches its module.
         analyze_single: Stage 1 analysis fixture.
         compile_and_run: Host C build and execution fixture.
         tmp_path: Working directory for the generated program and trace.
@@ -81,7 +81,7 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     Returns:
         The target program's standard output and error text.
     """
-    result = analyze_single("main", fixture.read_text(encoding="utf-8"))
+    result = analyze_single(fixture.stem, fixture.read_text(encoding="utf-8"))
     assert not result.has_errors(), result.diagnostics
     result.context.trace_arc = True
     result.context.trace_memory = True
@@ -151,6 +151,19 @@ def test_evaluation_order_pending_owners(analyze_single, compile_and_run, tmp_pa
     """Balance captured borrows, abandoned fields and with resources across propagation."""
     fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/evaluation_order/main.l0"
     _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+
+
+def test_cleanup_paths_balance_header_strings(analyze_single, compile_and_run, tmp_path):
+    """Release both successful and abandoned nested header strings.
+
+    Args:
+        analyze_single: Stage 1 analysis fixture.
+        compile_and_run: Host C build and execution fixture.
+        tmp_path: Working directory for the generated program and trace.
+    """
+    fixture = Path(__file__).resolve().parents[3] / "stage2_l0/tests/fixtures/typing/typing_with_paths_ok.l0"
+    _, stderr = _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+    assert "op=alloc_string " in stderr
 
 
 def test_c_field_name_copy_and_drop(analyze_single, compile_and_run, tmp_path):

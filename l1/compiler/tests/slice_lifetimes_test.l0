@@ -58,6 +58,8 @@ func main() {
     check_fixture("slice_lifetime_cleanup_err", "TYP-0818");
     check_fixture("slice_lifetime_cleanup_continue_err", "TYP-0818");
     check_fixture("slice_lifetime_cleanup_return_err", "TYP-0818");
+    check_fixture("slice_lifetime_cleanup_loop_err", "TYP-0818");
+    check_fixture("slice_lifetime_cleanup_loop_ok", "");
     check_fixture("slice_lifetime_cleanup_override_err", "TYP-0818");
     check_fixture("slice_lifetime_cleanup_override_ok", "");
     check_fixture("slice_lifetime_cleanup_try_err", "TYP-0818");

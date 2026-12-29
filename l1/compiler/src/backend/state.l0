@@ -447,24 +447,6 @@ func be_type_ptr_vec_temp_free(items: VectorBase*?) {
 }
 
 /**
- * Free a temporary map of owned `Type*` values.
- *
- * @param items Map to free.
- */
-func be_type_ptr_map_temp_free(items: StringPtrMap*?) {
-    if (items == null) {
-        return;
-    }
-    let map = items as StringPtrMap*;
-    for (let i = 0; i < spm_capacity(map); i = i + 1) {
-        if (spm_slot_occupied(map, i)) {
-            type_free(spm_slot_value(map, i) as Type*);
-        }
-    }
-    spm_free(map);
-}
-
-/**
  * Resolve the type of one local `let` declaration.
  *
  * @param self Backend state to inspect.
@@ -539,16 +521,15 @@ func be_lookup_local_var_type(self: Backend*, var_name: string) -> Type*? {
  * @param self Backend for the enclosing function.
  * @param name Source identifier.
  * @param ty Resolved binding type.
- * @return Distinct C identifier.
+ * @return Borrowed declaration with its distinct C identifier.
  */
-func be_bind_local(self: Backend*, name: string, ty: Type*) -> string {
+func be_bind_local(self: Backend*, name: string, ty: Type*) -> ScopeVar* {
     let key = cem_mangle_identifier(name);
     let slot = key;
     if (sc_lookup_binding(self.current_scope, key) != null) {
         slot = cem_fresh_tmp(self.emitter, "shadow");
     }
-    sc_add_binding(self.current_scope as ScopeContext*, key, slot, ty, analysis_has_arc_data(self.result, ty));
-    return slot;
+    return sc_add_binding(self.current_scope as ScopeContext*, key, slot, ty, analysis_has_arc_data(self.result, ty));
 }
 
 /**

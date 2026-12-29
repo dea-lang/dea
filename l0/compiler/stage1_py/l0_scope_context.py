@@ -22,6 +22,7 @@ class ScopeContext:
         owned_vars: Variables that must be cleaned up when the scope is exited.
         declared_vars: All variables visible in this scope, used for type lookups.
         aliases: Emitted C names for shadowing declarations in this scope.
+        pending_headers: Reserved names visible only to block cleanup during initialization.
         parent: The enclosing scope context, if any.
         loop_labels: Break and continue labels on a loop body scope.
         with_cleanup_inline: List of cleanup statements for inline 'with' items.
@@ -38,6 +39,7 @@ class ScopeContext:
     with_cleanup_in_progress: bool = False
     with_cleanup_owner: int = -1
     aliases: dict[str, str] = field(default_factory=dict)
+    pending_headers: set[str] = field(default_factory=set)
 
     def add_owned(self, var_name: str, var_type: Type) -> None:
         """Mark a variable as owned (requiring cleanup) and declared.

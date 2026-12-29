@@ -1,0 +1,72 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module slice_lifetime_cleanup_loop_err;
+
+let stable: int[1] = [9];
+
+/**
+ * An inner update breaks out of the outer loop with a local backing.
+ *
+ * @param shared Caller-owned descriptors.
+ */
+func breaking(shared: int[][]) {
+    let a: int[1] = [1];
+    let view: int[] = stable;
+    with (let guard = 0 => shared[0] = view) {
+        while (true) {
+            for (let i = 0; true; break) { view = a; }
+        }
+    }
+}
+
+/**
+ * An inner update continues the outer loop with a local backing.
+ *
+ * @param shared Caller-owned descriptors.
+ */
+func continuing(shared: int[][]) {
+    let a: int[1] = [1];
+    let view: int[] = stable;
+    with (let guard = 0 => shared[0] = view) {
+        for (let outer = 0; outer < 1; outer = outer + 1) {
+            for (let i = 0; true; continue) { view = a; }
+        }
+    }
+}
+
+/**
+ * A failing operand runs before the false result is known.
+ *
+ * @param shared Caller-owned descriptors.
+ * @param gate Optional condition.
+ * @return Absence or zero.
+ */
+func evaluated(shared: int[][], gate: bool?) -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let guard = 0 => shared[0] = view) {
+        for (let i = 0; gate? && false; ) {}
+        view = stable;
+    }
+    return 0;
+}
+
+/**
+ * A condition can fail on the second visit to the loop head.
+ *
+ * @param shared Caller-owned descriptors.
+ * @param gate Optional condition.
+ * @return Absence or zero.
+ */
+func backedge(shared: int[][], gate: bool?) -> int? {
+    let a: int[1] = [1];
+    let view: int[] = stable;
+    with (let guard = 0 => shared[0] = view) {
+        for (view = stable; gate?; ) { view = a; }
+        view = stable;
+    }
+    return 0;
+}

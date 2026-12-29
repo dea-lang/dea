@@ -1,0 +1,33 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_paths_err;
+
+let seen = 0;
+
+/**
+ * A surviving continue reaches the dropped read. The dead update still needs a valid type.
+ */
+func updates() {
+    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 1; seen = *p) {
+        with (let guard = 0 => null) { continue; }
+    }
+    for (let j = 0; j < 1; seen = true) {
+        with (let guard = 0 => break) { continue; }
+    }
+}
+
+/**
+ * The guard must resume after checking the type-only operand.
+ *
+ * @param v Optional initializer.
+ * @return Zero or absence.
+ */
+func evaluated(v: int?) -> int? {
+    with (let a = 0 => seen = sizeof(later) + later, let later = v? => null) {}
+    return 0;
+}

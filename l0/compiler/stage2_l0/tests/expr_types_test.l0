@@ -866,6 +866,26 @@ func test_typing_with_operands() {
 }
 
 /**
+ * Check header storage, dead code warnings and update reachability.
+ */
+func test_typing_with_paths() {
+    with (let sp = make_paths() => sp_free(sp),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let ok = analysis_analyze_entry(sp, "typing_with_paths_ok", cfg);
+        assert(!analysis_has_errors(ok), "valid cleanup paths");
+        assert(count_diag_code(ok, "TYP-0030") == 1, "preserve unreachable warning after break");
+        assert(count_diag_code(ok, "TYP-0031") == 1, "preserve unreachable warning after return");
+        analysis_result_free(ok);
+        let err = analysis_analyze_entry(sp, "typing_with_paths_err", cfg);
+        assert(has_diag_start(err, "TYP-0150", 16, 36), "a surviving continue reaches the update");
+        assert(has_diag_start(err, "TYP-0311", 19, 35), "an unreachable update must type check");
+        assert(has_diag_start(err, "TYP-0156", 31, 47), "guard resumes after sizeof");
+        assert(count_diag_code(err, "TYP-0156") == 1, "only evaluated references require storage");
+        analysis_result_free(err);
+    }
+}
+
+/**
  * Check binding, conversion and storage rules for every registered cleanup prefix.
  */
 func test_typing_with_prefixes() {
@@ -1164,6 +1184,7 @@ func main() {
     test_typing_assignment_storage();
     test_typing_with_exit_liveness();
     test_typing_with_operands();
+    test_typing_with_paths();
     test_typing_with_prefixes();
     test_typing_with_replay();
     test_typing_with_jumps();

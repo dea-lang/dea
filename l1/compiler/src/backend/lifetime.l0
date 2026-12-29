@@ -29,21 +29,22 @@ import backend.state;
  *
  * @param self Backend state to update.
  * @param stmt Parsed `let` statement from a `with` header.
- * @return Resolved nullable type when predeclared, otherwise `null`.
+ * @return Borrowed header binding when predeclared, otherwise `null`.
  */
-func be_emit_with_cleanup_header_let_predecl(self: Backend*, stmt: StmtNode*) -> Type*? {
+func be_emit_with_cleanup_header_let_predecl(self: Backend*, stmt: StmtNode*) -> ScopeVar*? {
     let var_ty = be_resolve_let_type(self, stmt);
     if (ord(var_ty.kind) != ord(TY_NULLABLE)) {
         type_free(var_ty);
         return null;
     }
 
-    let c_var_name = be_bind_local(self, stmt.name, var_ty);
+    let binding = be_bind_local(self, stmt.name, var_ty);
+    binding.pending_header = true;
     let c_type = cem_emit_type(var_ty);
     let c_zero = cem_emit_null_literal(var_ty, true);
-    cem_emit_let_decl(self.emitter, c_type, c_var_name, c_zero);
-
-    return var_ty;
+    cem_emit_let_decl(self.emitter, c_type, binding.name, c_zero);
+    type_free(var_ty);
+    return binding;
 }
 
 /**
