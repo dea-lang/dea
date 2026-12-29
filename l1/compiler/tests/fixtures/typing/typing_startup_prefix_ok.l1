@@ -1,0 +1,518 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_prefix_ok;
+
+type IntCall = func(int?) -> bool;
+type PointerCall = func(int*?) -> bool;
+
+struct Holder {
+    value: bool;
+}
+const NEVER: bool = false;
+const ALWAYS: bool = true;
+let observed: bool = false;
+let number: int = 0;
+let touches: int = 0;
+let ready_array: int[1] = [1];
+let ready: bool = compute();
+let dispatch: IntCall = known_int;
+let entry_guard_and: bool? = f_guard_and(null);
+let entry_guard_or: bool? = f_guard_or(null);
+let entry_guard_cast: bool? = f_guard_cast(null);
+let entry_guard_negation: bool? = f_guard_negation(null);
+let entry_guard_call: bool? = f_guard_call(null);
+let entry_guard_qualified: bool? = f_guard_qualified(null);
+let entry_normal_return: bool? = f_normal_return();
+let entry_normal_break: bool? = f_normal_break();
+let entry_normal_continue: bool? = f_normal_continue();
+let entry_cleanup_return: bool? = f_cleanup_return(null);
+let entry_cleanup_break: bool? = f_cleanup_break(null);
+let entry_cleanup_continue: bool? = f_cleanup_continue(null);
+let entry_header_return: bool? = f_header_return();
+let entry_header_return_try: bool? = f_header_return_try(null);
+let entry_header_break: bool? = f_header_break(null);
+let entry_header_continue: bool? = f_header_continue(null);
+let entry_store: bool? = f_store(null);
+let entry_length: bool? = f_length(null);
+let entry_length_shadow: bool? = f_length_shadow(null);
+let entry_callbacks: bool? = f_callbacks(null);
+let entry_block: bool? = f_block(null);
+let entry_nested: bool? = f_nested(null);
+let entry_constructor: bool? = f_constructor(null);
+let entry_dead_callee: bool? = f_dead_callee(null);
+let later: bool = compute();
+let array: int[1] = make_array();
+
+/**
+ * Supply a deferred Boolean value.
+ *
+ * @return Presence.
+ */
+func compute() -> bool { return true; }
+
+/**
+ * Supply a deferred array value.
+ *
+ * @return One element.
+ */
+func make_array() -> int[1] { return [1]; }
+
+/**
+ * Supply either header outcome.
+ *
+ * @param gate Header value.
+ * @return The supplied value.
+ */
+func maybe(gate: bool?) -> bool? { return gate; }
+
+/**
+ * Record a Boolean cleanup result.
+ *
+ * @param value Recorded value.
+ */
+func consume(value: bool) { observed = value; }
+
+/**
+ * Record an integer cleanup result.
+ *
+ * @param value Recorded value.
+ */
+func consume_int(value: int) { number = value; }
+
+/**
+ * Preserve an evaluated operand while reading only a ready binding.
+ *
+ * @return The initialized Boolean.
+ */
+func touch() -> bool { touches = touches + 1; return ready; }
+
+/**
+ * Read a binding that must remain unreachable during initialization.
+ *
+ * @return The deferred Boolean.
+ */
+func read_later() -> bool { return later; }
+
+/**
+ * Supply an integer callback.
+ *
+ * @param value Possibly absent value.
+ * @return Presence.
+ */
+func known_int(value: int?) -> bool { return true; }
+
+/**
+ * Supply a pointer callback.
+ *
+ * @param value Possibly absent pointer.
+ * @return Presence.
+ */
+func known_pointer(value: int*?) -> bool { return true; }
+
+/**
+ * Supply a runtime replacement for the array-length intrinsic.
+ *
+ * @param values Fixed array argument.
+ * @return The array length.
+ */
+func runtime_length(values: int[1]) -> int { return 1; }
+
+/**
+ * Exclude a pending read behind a conjunction in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_and(gate: bool?) -> bool? {
+    with (let first = 1 => consume(NEVER && later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let NEVER = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a pending read behind a disjunction in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_or(gate: bool?) -> bool? {
+    with (let first = 1 => consume(ALWAYS || later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let ALWAYS = false) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a pending read behind a cast gate in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_cast(gate: bool?) -> bool? {
+    with (let first = 1 => consume(((NEVER as bool) == true) && later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let NEVER = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a pending read behind a negation gate in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_negation(gate: bool?) -> bool? {
+    with (let first = 1 => consume(!(ALWAYS != true) || later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let ALWAYS = false) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a pending read behind a call gate in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_call(gate: bool?) -> bool? {
+    with (let first = 1 => consume((touch() && NEVER) && later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let NEVER = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a pending read behind a qualified gate in the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_guard_qualified(gate: bool?) -> bool? {
+    with (let first = 1 => consume(typing_startup_prefix_ok::NEVER && later),
+          gate? => let later = true, // TYP-0025
+          let last = 1 => let NEVER = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Use only complete-chain metadata when a body returns.
+ *
+ * @return Presence.
+ */
+func f_normal_return() -> bool? {
+    with (let first = 1 => consume(later),
+          let last = 1 => let later = true) { return true; } // TYP-0025
+}
+
+/**
+ * Use only complete-chain metadata when a body executes break.
+ *
+ * @return Presence.
+ */
+func f_normal_break() -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later),
+              let last = 1 => let later = true) { break; } // TYP-0025
+    }
+    return true;
+}
+
+/**
+ * Use only complete-chain metadata when a body executes continue.
+ *
+ * @return Presence.
+ */
+func f_normal_continue() -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later),
+              let last = 1 => let later = true) { continue; } // TYP-0025
+    }
+    return true;
+}
+
+/**
+ * Stop before a pending read when cleanup returns.
+ *
+ * @param gate Header outcome.
+ * @return Presence.
+ */
+func f_cleanup_return(gate: bool?) -> bool? {
+    with (let first = 1 => consume(later),
+          let second = 1 => return true,
+          gate? => let later = true) {} // TYP-0025
+}
+
+/**
+ * Stop before a pending read when cleanup executes break.
+ *
+ * @param gate Header outcome.
+ * @return Presence.
+ */
+func f_cleanup_break(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later),
+              let second = 1 => break,
+              gate? => let later = true) {} // TYP-0025
+    }
+    return true;
+}
+
+/**
+ * Stop before a pending read when cleanup executes continue.
+ *
+ * @param gate Header outcome.
+ * @return Presence.
+ */
+func f_cleanup_continue(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later),
+              let second = 1 => continue,
+              gate? => let later = true) {} // TYP-0025
+    }
+    return true;
+}
+
+/**
+ * Skip unregistered initializers and the body after header_return.
+ *
+ * @return Presence or absence.
+ */
+func f_header_return() -> bool? {
+    with (let first = 1 => consume(ready),
+          return true => null,
+          let dead = read_later() => let later = true) {
+        consume(later); // TYP-0030
+    }
+}
+
+/**
+ * Skip unregistered initializers and the body after header_return_try.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_header_return_try(gate: bool?) -> bool? {
+    with (let first = 1 => consume(ready),
+          return maybe(gate)? => null,
+          let dead = read_later() => let later = true) {
+        consume(later); // TYP-0030
+    }
+}
+
+/**
+ * Skip unregistered initializers and the body after header break.
+ *
+ * @param gate Unused header value.
+ * @return Presence.
+ */
+func f_header_break(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(ready),
+              break => null,
+              let dead = read_later() => let later = true) {
+            consume(later); // TYP-0030
+        }
+    }
+    return true;
+}
+
+/**
+ * Skip unregistered initializers and the body after header continue.
+ *
+ * @param gate Unused header value.
+ * @return Presence.
+ */
+func f_header_continue(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(ready),
+              continue => null,
+              let dead = read_later() => let later = true) {
+            consume(later); // TYP-0030
+        }
+    }
+    return true;
+}
+
+/**
+ * Keep a plain destination store distinct from a pending read.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_store(gate: bool?) -> bool? {
+    with (let first = 1 => later = true,
+          gate? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Use the prefix argument type to keep raw-array length unevaluated.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_length(gate: bool?) -> bool? {
+    with (let first = 1 => consume_int(len(array)),
+          gate? => let array = slice(ready_array)) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Distinguish an intrinsic from a local callable in each prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_length_shadow(gate: bool?) -> bool? {
+    with (let first = 1 => consume_int(len(array)),
+          gate? => let array: int[1] = [1], // TYP-0025
+          let last = 1 => let len = runtime_length) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Match indirect callbacks against each prefix's actual signature.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_callbacks(gate: bool?) -> bool? {
+    with (let first = 1 => consume(alias(null)),
+          let second = 1 => let alias = dispatch,
+          gate? => let dispatch = known_pointer) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Preserve ordinary metadata for nullable block-cleanup header locals.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_block(gate: bool?) -> bool? {
+    with (let first = maybe(gate)?, let later: bool? = true) { // TYP-0025
+    } cleanup {
+        if (later != null) consume(later as bool);
+    }
+    return true;
+}
+
+/**
+ * Restore the enclosing metadata around nested cleanup traversal.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_nested(gate: bool?) -> bool? {
+    with (let outer = 1) {
+        with (let first = 1 => consume(NEVER && later),
+              gate? => let later = true) {} // TYP-0025
+    } cleanup {
+        with (let first = 1 => consume(ready),
+              let last = 1 => let ready = false) {} // TYP-0025
+    }
+    return true;
+}
+
+/**
+ * Supply a callable replacement for the constructor.
+ *
+ * @param value Stored Boolean.
+ * @return The constructed value.
+ */
+func make_holder(value: bool) -> Holder { return Holder(value); }
+
+/**
+ * Distinguish a module constructor from a cleanup-local callable.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_constructor(gate: bool?) -> bool? {
+    with (let first = 1 => Holder(ready),
+          gate? => let Holder = make_holder) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Keep an unreachable module read out of a queued callee's dependencies.
+ *
+ * @return Presence.
+ */
+func safe_callee() -> bool {
+    return true;
+    consume(later); // TYP-0031
+}
+
+/**
+ * Reset the metadata context before visiting a directly reached function.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_dead_callee(gate: bool?) -> bool? {
+    with (let first = 1 => consume(safe_callee()),
+          gate? => let safe_callee = compute) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Verify accepted startup paths and their runtime cleanup behavior.
+ *
+ * @return Zero for correct initializers and selected cleanup values.
+ */
+func main() -> int {
+    if (entry_constructor != null || entry_dead_callee != null) return 60;
+    if (!(f_constructor(true) as bool) || !(f_dead_callee(true) as bool)) return 61;
+    if (entry_guard_and != null) return 1;
+    if (entry_guard_or != null) return 2;
+    if (entry_guard_cast != null) return 3;
+    if (entry_guard_negation != null) return 4;
+    if (entry_guard_call != null) return 5;
+    if (entry_guard_qualified != null) return 6;
+    if (!(entry_normal_return as bool)) return 7;
+    if (!(entry_normal_break as bool)) return 8;
+    if (!(entry_normal_continue as bool)) return 9;
+    if (!(entry_cleanup_return as bool)) return 10;
+    if (!(entry_cleanup_break as bool)) return 11;
+    if (!(entry_cleanup_continue as bool)) return 12;
+    if (!(entry_header_return as bool)) return 13;
+    if (entry_header_return_try != null) return 14;
+    if (!(entry_header_break as bool)) return 15;
+    if (!(entry_header_continue as bool)) return 16;
+    if (entry_store != null) return 17;
+    if (entry_length != null) return 18;
+    if (entry_length_shadow != null) return 19;
+    if (entry_callbacks != null) return 20;
+    if (entry_block != null) return 21;
+    if (entry_nested != null) return 22;
+    if (touches != 1) return 23;
+    if (f_guard_and(null) != null || observed != false) return 24;
+    if (!(f_guard_and(true) as bool) || observed != true) return 25;
+    if (f_guard_or(null) != null || observed != true) return 26;
+    if (!(f_guard_or(true) as bool) || observed != true) return 27;
+    if (f_guard_cast(null) != null || observed != false) return 28;
+    if (!(f_guard_cast(true) as bool) || observed != true) return 29;
+    if (f_guard_negation(null) != null || observed != true) return 30;
+    if (!(f_guard_negation(true) as bool) || observed != true) return 31;
+    if (f_guard_call(null) != null || observed != false) return 32;
+    if (!(f_guard_call(true) as bool) || observed != true) return 33;
+    if (f_guard_qualified(null) != null || observed != false) return 34;
+    if (!(f_guard_qualified(true) as bool) || observed != false) return 35;
+    if (f_length(null) != null) return 36;
+    if (!(f_length(true) as bool)) return 37;
+    if (f_length_shadow(null) != null) return 38;
+    if (!(f_length_shadow(true) as bool)) return 39;
+    if (f_callbacks(null) != null) return 40;
+    if (!(f_callbacks(true) as bool)) return 41;
+    if (f_block(null) != null) return 42;
+    if (!(f_block(true) as bool)) return 43;
+    if (f_nested(null) != null) return 44;
+    if (!(f_nested(true) as bool)) return 45;
+    if (number != 1 || touches != 3) return 46;
+    return 0;
+}

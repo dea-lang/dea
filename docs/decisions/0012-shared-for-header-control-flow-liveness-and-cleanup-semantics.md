@@ -1,7 +1,7 @@
 # ADR-0012: Shared For-Header Control Flow, Liveness, and Cleanup Semantics
 
 - Decision date: 2026-06-22
-- Last edited: 2026-12-28
+- Last edited: 2026-12-29
 - Status: Accepted
 
 ## Context
@@ -83,6 +83,7 @@ observable control-flow, liveness, and cleanup contract.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md][cleanup-reachability]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md][cleanup-targets]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
 - [work/plans/bug-fixes/closed/2026-06-22-shared-for-header-and-statement-flow-safety-noref.md](../../work/plans/bug-fixes/closed/2026-06-22-shared-for-header-and-statement-flow-safety-noref.md):
@@ -100,4 +101,5 @@ observable control-flow, liveness, and cleanup contract.
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md): L1 `for` header grammar
 
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[cleanup-reachability]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md
 [cleanup-targets]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md

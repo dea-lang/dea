@@ -45,7 +45,8 @@ func cet_empty_analysis_result() -> AnalysisResult* {
         null,
         spm_create(),
         sim_create(),
-        spm_create()
+        spm_create(),
+        ""
     );
 }
 

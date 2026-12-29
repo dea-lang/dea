@@ -31,44 +31,80 @@ func etc_whole_local_target(self: ExpressionTypeChecker*, expr_id: ExprId) -> st
 }
 
 /**
- * Check whether a logical operand can enable a short-circuited branch.
+ * Determine a Boolean gate without assuming a value for dynamic operands.
  *
- * @param arena Expression arena to inspect.
- * @param expr_id Boolean operand.
- * @param value Value needed to evaluate the next operand.
- * @return True if the value is possible or unknown.
+ * @param self Expression checker state.
+ * @param expr_id Operand controlling whether a later expression can run.
+ * @return The known result, or null if either result remains possible.
  */
-func etc_can_yield_bool(arena: ExprArena*, expr_id: ExprId, value: bool) -> bool {
-    if (expr_id < 0) return true;
+func etc_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    let known = etc_compute_known_bool(self, expr_id);
+    analysis_set_known_bool(self.result, self.current_module, expr_id, known);
+    return known;
+}
+
+/**
+ * Determine a Boolean gate while retaining proofs for its evaluated operands.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Operand controlling whether a later expression can run.
+ * @return Known result, or null when either result remains possible.
+ */
+func etc_compute_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    if (expr_id < 0) return null;
+    let arena = (self.current_unit as DriverUnit*).parse_result.expr_arena;
     let expr = expr_arena_get(arena, expr_id);
     match (expr.kind) {
-        EX_BOOL => { return expr.bool_value == value; }
-        EX_PAREN => { return etc_can_yield_bool(arena, expr.expr_a, value); }
+        EX_BOOL => { return expr.bool_value; }
+        EX_PAREN => { return etc_known_bool(self, expr.expr_a); }
+        EX_CAST => {
+            if (expr.type_ref != null) {
+                let target = expr.type_ref as TypeRef*;
+                if (target.name == "bool" && target.pointer_depth == 0 && !target.is_nullable) {
+                    return etc_known_bool(self, expr.expr_a);
+                }
+            }
+        }
         EX_UNARY => {
-            if (expr.text_value == "!") return etc_can_yield_bool(arena, expr.expr_a, !value);
+            if (expr.text_value == "!") {
+                let inner = etc_known_bool(self, expr.expr_a);
+                if (inner != null) return !(inner as bool);
+            }
         }
         EX_BINARY => {
-            if (expr.text_value != "&&" && expr.text_value != "||") return true;
-            // True AND and false OR require both operands to have that value.
-            if (value == (expr.text_value == "&&")) {
-                return etc_can_yield_bool(arena, expr.expr_a, value) && etc_can_yield_bool(arena, expr.expr_b, value);
+            let op = expr.text_value;
+            if (op != "&&" && op != "||" && op != "==" && op != "!=") return null;
+            let left = etc_known_bool(self, expr.expr_a);
+            if (op == "&&" || op == "||") {
+                // Either false operand forces AND, either true operand forces OR.
+                let decisive = op == "||";
+                if (left != null && (left as bool) == decisive) return decisive;
+                let right = etc_known_bool(self, expr.expr_b);
+                if (left != null || (right != null && (right as bool) == decisive)) return right;
+            } else if (left != null) {
+                let right = etc_known_bool(self, expr.expr_b);
+                if (right != null) {
+                    let equal = (left as bool) == (right as bool);
+                    if (op == "==") return equal;
+                    return !equal;
+                }
             }
-            return etc_can_yield_bool(arena, expr.expr_a, value) || etc_can_yield_bool(arena, expr.expr_b, value);
         }
         _ => {}
     }
-    return true;
+    return null;
 }
 
 /**
  * Return whether an expression contains postfix `?`.
  *
- * @param arena Expression arena to inspect.
+ * @param self Expression checker state.
  * @param expr_id Expression id to walk.
  * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
  * @return Whether a matching propagation operator exists.
  */
-func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId, reachable_only: bool) -> bool {
+func etc_expr_contains_try(self: ExpressionTypeChecker*, expr_id: ExprId, reachable_only: bool) -> bool {
+    let arena = (self.current_unit as DriverUnit*).parse_result.expr_arena;
     if (expr_id < 0) {
         return false;
     }
@@ -76,18 +112,19 @@ func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId, reachable_only: b
     if (ord(expr.kind) == ord(EX_TRY)) {
         return true;
     }
-    if (etc_expr_contains_try(arena, expr.expr_a, reachable_only)) return true;
-    if (etc_expr_contains_try(arena, expr.expr_b, reachable_only)) {
+    if (etc_expr_contains_try(self, expr.expr_a, reachable_only)) return true;
+    if (etc_expr_contains_try(self, expr.expr_b, reachable_only)) {
         if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
-            return etc_can_yield_bool(arena, expr.expr_a, expr.text_value == "&&");
+            let gate = etc_known_bool(self, expr.expr_a);
+            return gate == null || (gate as bool) == (expr.text_value == "&&");
         }
         return true;
     }
-    if (etc_expr_contains_try(arena, expr.expr_c, reachable_only)) return true;
+    if (etc_expr_contains_try(self, expr.expr_c, reachable_only)) return true;
     if (expr.ids != null) {
         let ids = expr.ids as VectorBase*;
         for (let i = 0; i < vec_size(ids); i = i + 1) {
-            if (etc_expr_contains_try(arena, id_vec_get(ids, i), reachable_only)) {
+            if (etc_expr_contains_try(self, id_vec_get(ids, i), reachable_only)) {
                 return true;
             }
         }
@@ -96,39 +133,16 @@ func etc_expr_contains_try(arena: ExprArena*, expr_id: ExprId, reachable_only: b
 }
 
 /**
- * Return whether a statement contains postfix `?`.
+ * Inspect the statement's own expressions, leaving child statements to their flow checks.
  *
- * @param unit Driver unit owning the statement.
- * @param stmt_id Statement id to inspect.
- * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
- * @return Whether a matching propagation operator exists.
+ * @param self Expression checker state.
+ * @param stmt Statement whose operands are evaluated together.
+ * @param reachable_only Exclude skipped logical operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether either operand contains a matching propagation operator.
  */
-func etc_stmt_contains_try(unit: DriverUnit*, stmt_id: StmtId, reachable_only: bool) -> bool {
-    if (stmt_id < 0) {
-        return false;
-    }
-    let stmt = stmt_arena_get(unit.parse_result.stmt_arena, stmt_id);
-    match (stmt.kind) {
-        ST_BLOCK => {
-            if (stmt.ids != null) {
-                let ids = stmt.ids as VectorBase*;
-                for (let i = 0; i < vec_size(ids); i = i + 1) {
-                    if (etc_stmt_contains_try(unit, id_vec_get(ids, i), reachable_only)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-        ST_LET => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
-        ST_ASSIGN => {
-            return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only) ||
-                etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_b, reachable_only);
-        }
-        ST_EXPR => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
-        ST_RETURN => { return etc_expr_contains_try(unit.parse_result.expr_arena, stmt.expr_a, reachable_only); }
-        _ => { return false; }
-    }
+func etc_stmt_contains_try(self: ExpressionTypeChecker*, stmt: StmtNode*, reachable_only: bool) -> bool {
+    return etc_expr_contains_try(self, stmt.expr_a, reachable_only) ||
+        etc_expr_contains_try(self, stmt.expr_b, reachable_only);
 }
 
 /** Replay local-variable use checks without repeating expression semantics. */

@@ -3,6 +3,9 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
+from collections import ChainMap
+from collections.abc import Iterator, MutableMapping
+from contextlib import contextmanager
 
 from l0_compilation import CompilationUnit
 from l0_context import CompilationContext
@@ -17,6 +20,17 @@ class VarRefResolution(Enum):
     """Enumeration of variable reference resolution targets."""
     LOCAL = "local"
     MODULE = "module"
+
+
+@dataclass
+class CleanupExpressionContext:
+    """Expression metadata for one partially registered inline cleanup."""
+
+    expr_types: dict[int, Type] = field(default_factory=dict)
+    var_ref_resolution: dict[int, VarRefResolution] = field(default_factory=dict)
+    intrinsic_targets: dict[int, Type] = field(default_factory=dict)
+    known_bools: dict[int, bool | None] = field(default_factory=dict)
+    checked: bool = False
 
 
 @dataclass
@@ -39,6 +53,8 @@ class AnalysisResult:
         expr_types: Resolved types of expressions keyed by id(expr_node).
         var_ref_resolution: Resolution targets for VarRef nodes keyed by id(expr_node).
         intrinsic_targets: Target types for intrinsic operations keyed by id(expr_node).
+        inline_cleanup_contexts: Expression metadata keyed by with identity and registered item count.
+        known_bools: Boolean gates proven by flow analysis, including unknown results.
         diagnostics: List of all diagnostics accumulated during analysis.
     """
     cu: CompilationUnit | None = None
@@ -60,15 +76,51 @@ class AnalysisResult:
     redundant_wildcards: set[int] = field(default_factory=set)
 
     # Expression types keyed by id(expr_node)
-    expr_types: dict[int, Type] = field(default_factory=dict)
+    expr_types: MutableMapping[int, Type] = field(default_factory=dict)
 
     # VarRef resolution keyed by id(expr_node): VarRefResolution.LOCAL or VarRefResolution.MODULE
-    var_ref_resolution: dict[int, VarRefResolution] = field(default_factory=dict)
+    var_ref_resolution: MutableMapping[int, VarRefResolution] = field(default_factory=dict)
 
     # Intrinsic function/type targets keyed by intrinsic id(expr_node)
-    intrinsic_targets: dict[int, Type] = field(default_factory=dict)
+    intrinsic_targets: MutableMapping[int, Type] = field(default_factory=dict)
+    known_bools: MutableMapping[int, bool | None] = field(default_factory=dict)
+
+    inline_cleanup_contexts: dict[tuple[int, int], CleanupExpressionContext] = field(default_factory=dict)
+    _expression_base: tuple[MutableMapping, MutableMapping, MutableMapping, MutableMapping] | None = field(
+        default=None, init=False, repr=False
+    )
 
     diagnostics: list[Diagnostic] = field(default_factory=list)
+
+    @contextmanager
+    def cleanup_expression_context(self, context: CleanupExpressionContext | None) -> Iterator[None]:
+        """Select cleanup expression metadata without changing the enclosing context.
+
+        Args:
+            context: Prefix metadata, or None for ordinary expression metadata.
+
+        Yields:
+            Control with the selected metadata active.
+        """
+        saved = self.expr_types, self.var_ref_resolution, self.intrinsic_targets, self.known_bools
+        outermost = self._expression_base is None
+        if outermost:
+            self._expression_base = saved
+        base = self._expression_base
+        assert base is not None
+        if context is None:
+            self.expr_types, self.var_ref_resolution, self.intrinsic_targets, self.known_bools = base
+        else:
+            self.expr_types = ChainMap(context.expr_types, base[0])
+            self.var_ref_resolution = ChainMap(context.var_ref_resolution, base[1])
+            self.intrinsic_targets = ChainMap(context.intrinsic_targets, base[2])
+            self.known_bools = ChainMap(context.known_bools, base[3])
+        try:
+            yield
+        finally:
+            self.expr_types, self.var_ref_resolution, self.intrinsic_targets, self.known_bools = saved
+            if outermost:
+                self._expression_base = None
 
     def has_errors(self) -> bool:
         """Check if any 'error' diagnostics were reported.

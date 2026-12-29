@@ -51,7 +51,7 @@ class ExpressionInference:
         if self.state._liveness_diagnostics_only:
             self.liveness._check_expr_liveness(expr)
             return existing
-        if existing is not None:
+        if existing is not None and not self.state._cleanup_semantic_replay:
             return existing
 
         result: Type | None
@@ -138,13 +138,7 @@ class ExpressionInference:
                     self.state._unavailable_uses += 1
                     return None
                 self.state._store_var_resolution(expr, VarRefResolution.LOCAL)
-                if self.state._is_guarded_cleanup_header_ref(expr.name, local_scope_idx):
-                    self.state._error(
-                        expr,
-                        f"[TYP-0156] 'cleanup' block references 'with' header variable '{expr.name}' "
-                        f"that may be uninitialized on '?' header-failure path; "
-                        f"use nullable type or inline '=>' cleanup"
-                    )
+                self.state._check_cleanup_header_ref(expr, expr.name, local_scope_idx)
                 alive = self.state._lookup_alive(expr.name)
                 if alive is False:
                     self.state._error(expr, f"[TYP-0150] use of dropped variable '{expr.name}'")

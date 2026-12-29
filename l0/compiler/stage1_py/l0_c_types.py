@@ -274,6 +274,11 @@ class CTypes:
             self._collect_opt_wrappers_from_type(t)
         for t in self.state.analysis.intrinsic_targets.values():
             self._collect_opt_wrappers_from_type(t)
+        for context in self.state.analysis.inline_cleanup_contexts.values():
+            for t in context.expr_types.values():
+                self._collect_opt_wrappers_from_type(t)
+            for t in context.intrinsic_targets.values():
+                self._collect_opt_wrappers_from_type(t)
 
     def emit_optional_wrappers(self, *, early: bool) -> None:
         """Emit C typedef declarations for collected optional wrapper types.

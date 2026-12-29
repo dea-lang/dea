@@ -602,8 +602,8 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
     let callee_sym: Symbol*? = null;
     if (named && !local) {
         callee_sym = etc_lookup_symbol(self, callee.text_value, callee.module_path, callee.name_qualifier);
+        if (callee_sym != null) etc_set_var_res(self, expr.expr_a, VAR_RES_MODULE);
         if (dea_is_conversion(callee_sym)) {
-            etc_set_var_res(self, expr.expr_a, VAR_RES_MODULE);
             return etc_infer_conversion(self, expr_id, expr, callee.text_value);
         }
         if (dea_is_intrinsic_symbol(callee_sym, "sizeof")) {
@@ -1324,15 +1324,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
-                if (etc_is_guarded_cleanup_header_local(self, expr.text_value)) {
-                    etc_diag_error(
-                        self,
-                        "TYP-0156",
-                        "'cleanup' block references 'with' header variable '" + expr.text_value + "' that may be uninitialized on '?' header-failure path; use nullable type or inline '=>'" + " cleanup",
-                        unit.path,
-                        expr.span
-                    );
-                }
+                etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
                 let alive = etc_alive_lookup(self, expr.text_value);
                 if (alive != null && (alive as int) == 0) {
                     etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",
@@ -1342,7 +1334,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 let binding = etc_lookup_visible_local_symbol(self, expr.text_value);
                 if (binding != null && self.result.locals_result != null) {
                     spm_put((self.result.locals_result as LocalsResult*).expr_bindings,
-                        etc_key(self.current_module, expr_id), binding as void*);
+                        analysis_context_expr_key(self.result, self.current_module, expr_id), binding as void*);
                 }
                 ty = local_ty;
             } else {

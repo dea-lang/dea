@@ -842,6 +842,162 @@ func test_typing_assignment_storage() {
 }
 
 /**
+ * Check binding, conversion and storage rules for every registered cleanup prefix.
+ */
+func test_typing_with_prefixes() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_with_prefix_err", cfg);
+        assert(has_diag_start(result, "TYP-0311", 38, 36), "expected prefix error at line 38");
+        assert(has_diag_start(result, "TYP-0311", 55, 40), "expected prefix error at line 55");
+        assert(has_diag_start(result, "TYP-0311", 74, 40), "expected prefix error at line 74");
+        assert(has_diag_start(result, "TYP-0311", 92, 36), "expected prefix error at line 92");
+        assert(has_diag_start(result, "TYP-0311", 109, 36), "expected prefix error at line 109");
+        assert(has_diag_start(result, "TYP-0311", 126, 36), "expected prefix error at line 126");
+        assert(has_diag_start(result, "TYP-0311", 143, 36), "expected prefix error at line 143");
+        assert(has_diag_start(result, "TYP-0311", 160, 36), "expected prefix error at line 160");
+        assert(has_diag_start(result, "TYP-0159", 173, 33), "expected prefix error at line 173");
+        assert(has_diag_start(result, "TYP-0159", 185, 33), "expected prefix error at line 185");
+        assert(has_diag_start(result, "TYP-0060", 199, 32), "expected prefix error at line 199");
+        assert(has_diag_start(result, "TYP-0159", 214, 32), "expected prefix error at line 214");
+        assert(has_diag_start(result, "TYP-0151", 235, 28), "expected prefix error at line 235");
+        assert(has_diag_start(result, "TYP-0311", 247, 32), "expected return-operand prefix error");
+        assert(count_diag_code(result, "TYP-0021") == 5, "expected five reachable cleanup shadows");
+        assert(analysis_diag_count(result) == 19, "unexpected prefix diagnostics");
+        analysis_result_free(result);
+        let ok = analysis_analyze_entry(sp, "typing_with_prefix_ok", cfg);
+        assert(count_diag_code(ok, "TYP-0021") == 18, "expected eighteen local shadows");
+        assert(count_diag_code(ok, "TYP-0025") == 1, "expected a module-value shadow");
+        assert(analysis_diag_count(ok) == 19, "valid prefixes should only warn about shadows");
+        analysis_result_free(ok);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check cleanup-local scopes and settled loop exits on every replay.
+ */
+func test_typing_with_replay() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_with_replay_err", cfg);
+        assert(has_diag_start(result, "TYP-0150", 30, 33), "expected cleanup error at line 30");
+        assert(has_diag_start(result, "TYP-0150", 46, 33), "expected cleanup error at line 46");
+        assert(has_diag_start(result, "TYP-0150", 61, 37), "expected cleanup error at line 61");
+        assert(has_diag_start(result, "TYP-0150", 77, 37), "expected cleanup error at line 77");
+        assert(has_diag_start(result, "TYP-0150", 94, 29), "expected cleanup error at line 94");
+        assert(has_diag_start(result, "TYP-0150", 108, 33), "expected cleanup error at line 108");
+        assert(has_diag_start(result, "TYP-0062", 124, 24), "expected cleanup error at line 124");
+        assert(has_diag_start(result, "TYP-0062", 148, 24), "expected cleanup error at line 148");
+        assert(has_diag_start(result, "TYP-0062", 172, 24), "expected cleanup error at line 172");
+        assert(has_diag_start(result, "TYP-0062", 196, 24), "expected cleanup error at line 196");
+        assert(count_diag_code(result, "TYP-0021") == 5, "expected five cleanup-local shadows");
+        assert(analysis_diag_count(result) == 15, "unexpected replay diagnostics");
+        analysis_result_free(result);
+        let ok = analysis_analyze_entry(sp, "typing_with_replay_ok", cfg);
+        assert(count_diag_code(ok, "TYP-0021") == 6, "expected six cleanup-local shadows");
+        assert(analysis_diag_count(ok) == 6, "valid replays must only warn about shadows");
+        analysis_result_free(ok);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check binding identity and cleanup effects on loop transfers.
+ */
+func test_typing_with_jumps() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_with_jump_err", cfg);
+        assert(has_diag_start(result, "TYP-0150", 31, 29), "outer read after assigning the nullable shadow");
+        assert(has_diag_start(result, "TYP-0062", 55, 9), "earlier dropped header local");
+        assert(has_diag_start(result, "TYP-0150", 70, 33), "break skips a later return cleanup");
+        assert(has_diag_start(result, "TYP-0150", 73, 32), "continue commits its own cleanup");
+        assert(has_diag_start(result, "TYP-0062", 76, 24), "break before a header return");
+        assert(has_diag_start(result, "TYP-0150", 80, 18), "block cleanup after header continue");
+        assert(has_diag_start(result, "TYP-0150", 96, 33), "conditional break before two returns");
+        assert(has_diag_start(result, "TYP-0062", 124, 13), "conditional continue through nested cleanup");
+        assert(has_diag_start(result, "TYP-0150", 140, 10), "break carries the cleanup drop out of the loop");
+        assert(has_diag_start(result, "TYP-0150", 142, 31), "continue carries the cleanup drop to the update");
+        assert(has_diag_start(result, "TYP-0150", 157, 33), "for initializer exiting the surrounding loop");
+        assert(has_diag_start(result, "TYP-0150", 162, 33), "for update continuing the surrounding loop");
+        assert(has_diag_start(result, "TYP-0150", 176, 31), "continue discards the shadow before the update");
+        assert(has_diag_start(result, "TYP-0150", 196, 10), "header jump preserves the dropped outer binding");
+        assert(has_diag_start(result, "TYP-0150", 210, 10), "while break discards a header shadow");
+        assert(has_diag_start(result, "TYP-0150", 218, 10), "for break discards a body shadow");
+        assert(has_diag_start(result, "TYP-0150", 231, 33), "skipped assignment cannot revive the outer pointer");
+        assert(has_diag_start(result, "TYP-0156", 233, 17), "assignment to a binding skipped by break");
+        assert(has_diag_start(result, "TYP-0156", 239, 13), "drop of a binding skipped by continue");
+        assert(has_diag_start(result, "TYP-0156", 243, 9), "drop of a binding skipped by propagation");
+        assert(has_diag_start(result, "TYP-0156", 246, 14), "read of a binding skipped by return");
+        assert(count_diag_code(result, "TYP-0021") == 6, "expected six shadow warnings");
+        assert(analysis_diag_count(result) == 27, "unexpected loop transfer diagnostics");
+        analysis_result_free(result);
+
+        let ok = analysis_analyze_entry(sp, "typing_with_jump_ok", cfg);
+        assert(count_diag_code(ok, "TYP-0021") == 5, "expected five shadow warnings");
+        assert(analysis_diag_count(ok) == 5, "safe cleanup paths should have only shadow warnings");
+        analysis_result_free(ok);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check cleanup liveness at each point where an expression can propagate absence.
+ */
+func test_typing_with_propagation() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_with_propagation", cfg);
+        assert(has_diag_start(result, "TYP-0150", 54, 14), "if condition reaches the cleanup read");
+        assert(has_diag_start(result, "TYP-0062", 55, 9), "if condition reaches the second drop");
+        assert(has_diag_start(result, "TYP-0150", 66, 29), "inferred initializer");
+        assert(has_diag_start(result, "TYP-0150", 71, 29), "typed initializer");
+        assert(has_diag_start(result, "TYP-0150", 76, 29), "standalone expression");
+        assert(has_diag_start(result, "TYP-0150", 81, 29), "case scrutinee");
+        assert(has_diag_start(result, "TYP-0150", 89, 29), "match scrutinee");
+        assert(has_diag_start(result, "TYP-0150", 108, 29), "first while condition");
+        assert(has_diag_start(result, "TYP-0150", 113, 29), "while condition after body");
+        assert(has_diag_start(result, "TYP-0150", 120, 29), "for initializer");
+        assert(has_diag_start(result, "TYP-0150", 125, 29), "for condition after initializer");
+        assert(has_diag_start(result, "TYP-0150", 129, 29), "for condition after update");
+        assert(has_diag_start(result, "TYP-0150", 135, 29), "for update after continue");
+        assert(has_diag_start(result, "TYP-0150", 155, 29), "header initializer before registration");
+        assert(has_diag_start(result, "TYP-0150", 166, 29), "header expression before registration");
+        assert(has_diag_start(result, "TYP-0150", 177, 29), "header return before registration");
+        assert(has_diag_start(result, "TYP-0150", 187, 33), "propagation from nested cleanup");
+        assert(has_diag_start(result, "TYP-0150", 232, 14), "block cleanup on header failure");
+        assert(has_diag_start(result, "TYP-0062", 253, 5), "cleanup break after propagation");
+        assert(has_diag_start(result, "TYP-0150", 264, 29), "ordinary return operand");
+        assert(has_diag_start(result, "TYP-0150", 294, 33), "propagation from inline cleanup");
+        assert(has_diag_start(result, "TYP-0150", 299, 22), "cleanup continue after propagation");
+        assert(analysis_diag_count(result) == 22, "unexpected diagnostics on skipped or repeated exits");
+        analysis_result_free(result);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check return liveness after cleanup overrides and declaration guards on emitted paths.
+ */
+func test_typing_with_exit_liveness() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let result = analysis_analyze_entry(sp, "typing_with_exit_liveness", cfg);
+        assert(count_diag_code(result, "TYP-0062") == 1, "only the unrevived break path leaves p dropped");
+        assert(has_diag_start(result, "TYP-0062", 28, 5), "expected second drop after the outer break");
+        assert(count_diag_code(result, "TYP-0150") == 1, "expected a dropped read in the for update");
+        assert(has_diag_start(result, "TYP-0150", 40, 33), "continue must reach the update with p dropped");
+        assert(count_diag_code(result, "TYP-0156") == 1, "expected the inferred header declaration guard");
+        assert(has_diag_start(result, "TYP-0156", 94, 17), "expected the header guard at the cleanup read");
+        assert(count_diag_code(result, "TYP-0030") == 1, "expected the body after the header return to be unreachable");
+        assert(analysis_diag_count(result) == 4, "unexpected cleanup diagnostics");
+        analysis_result_free(result);
+    }
+    sp_free(sp);
+}
+
+/**
  * Tests `drop` flow diagnostics for second drop and later use.
  */
 func test_typing_drop_flow_err() {
@@ -982,6 +1138,11 @@ func main() {
     test_default_initialization();
     test_typing_drop_err();
     test_typing_assignment_storage();
+    test_typing_with_exit_liveness();
+    test_typing_with_prefixes();
+    test_typing_with_replay();
+    test_typing_with_jumps();
+    test_typing_with_propagation();
     test_typing_drop_flow_err();
     test_typing_loop_liveness_err();
     test_typing_loop_liveness_ok();

@@ -1,0 +1,148 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module slice_lifetime_cleanup_prefix_err;
+
+let backing: int[1] = [1];
+
+/**
+ * Supply a failing header item.
+ *
+ * @return Absence.
+ */
+func maybe() -> int? { return null; }
+
+/**
+ * Keep a header-owned backing array out of the outer descriptor.
+ *
+ * @return Presence or absence.
+ */
+func prefix_try() -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, // TYP-0818
+          let n = maybe()? => null,
+          let late = 1 => let view: int[] = a) { // TYP-0021
+        return 0;
+    }
+}
+
+/**
+ * Keep a header-owned backing array out of the outer descriptor.
+ *
+ * @return Presence or absence.
+ */
+func prefix_return() -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, // TYP-0818
+          return 0 => null,
+          let late = 1 => let view: int[] = a) {
+    }
+}
+
+/**
+ * Keep a header-owned backing array out of the outer descriptor.
+ *
+ * @return Presence or absence.
+ */
+func prefix_return_try() -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, // TYP-0818
+          return maybe()? => null,
+          let late = 1 => let view: int[] = a) {
+    }
+}
+
+/**
+ * Keep a header-owned backing array out of the outer descriptor.
+ *
+ * @return Presence or absence.
+ */
+func prefix_break() -> int? {
+    for (let i = 0; i < 1; i = i + 1) {
+        let a: int[1] = [1];
+        let view: int[] = a;
+        with (let b: int[1] = [2] => view = b, // TYP-0818
+              break => null,
+              let late = 1 => let view: int[] = a) {
+        }
+    }
+    return 0;
+}
+
+/**
+ * Keep a header-owned backing array out of the outer descriptor.
+ *
+ * @return Presence or absence.
+ */
+func prefix_continue() -> int? {
+    for (let i = 0; i < 1; i = i + 1) {
+        let a: int[1] = [1];
+        let view: int[] = a;
+        with (let b: int[1] = [2] => view = b, // TYP-0818
+              continue => null,
+              let late = 1 => let view: int[] = a) {
+        }
+    }
+    return 0;
+}
+
+/**
+ * A shorter prefix selects the caller's descriptor storage.
+ *
+ * @param shared Caller-owned descriptors.
+ * @return Presence or absence.
+ */
+func caller_prefix(shared: int[][]) -> int? {
+    let a: int[1] = [1];
+    with (let first = 1 => shared[0] = a, // TYP-0818
+          let n = maybe()? => let shared: int[1][1] = [[1]]) { // TYP-0021
+        return 0;
+    }
+}
+
+/**
+ * Check the earlier prefix if a return operand fails before its cleanup registers.
+ *
+ * @return Presence or absence.
+ */
+func prefix_return_operand() -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, // TYP-0818
+          return maybe()? => let view: int[] = a) {} // TYP-0021
+}
+
+/**
+ * Keep the continue cleanup's own descriptor out of caller storage.
+ *
+ * @param shared Caller-owned descriptors.
+ * @return Presence.
+ */
+func own_continue(shared: int[][]) -> int? {
+    for (let i = 0; i < 1; i = i + 1) {
+        with (let b: int[1] = [2] => shared[0] = view, // TYP-0818
+              continue => let view: int[] = b,
+              let late = 1 => let view: string = "unused") {}
+    }
+    return 0;
+}
+
+/**
+ * Keep the break cleanup's own descriptor out of caller storage.
+ *
+ * @param shared Caller-owned descriptors.
+ * @return Presence.
+ */
+func own_break(shared: int[][]) -> int? {
+    while (true) {
+        with (let b: int[1] = [2] => shared[0] = view, // TYP-0818
+              break => let view: int[] = b,
+              let late = 1 => let view: string = "unused") {}
+    }
+    return 0;
+}

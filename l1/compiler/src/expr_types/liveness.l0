@@ -380,9 +380,10 @@ func etc_decl_outer_has(self: ExpressionTypeChecker*, name: string) -> bool {
  *
  * @param self Expression checker state.
  * @param name Local name being declared.
+ * @param decl_id Declaring statement identity.
  * @param span Source span to report for diagnostics.
  */
-func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span) {
+func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, decl_id: StmtId, span: Span) {
     let current = etc_decl_scope_current(self);
     if (current == null) {
         return;
@@ -418,7 +419,7 @@ func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, spa
             }
         }
     }
-    sim_put(current as StringIntMap*, name, 1);
+    sim_put(current as StringIntMap*, name, decl_id + 2);
 }
 
 /**

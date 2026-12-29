@@ -1020,6 +1020,12 @@ def test_assignment_cleanup_edges(analyze_single):
 
 @pytest.mark.parametrize(("expression", "propagates"), [
     ("false && maybe()?", False),
+    ("(false as bool) && maybe()?", False),
+    ("(true == false) && maybe()?", False),
+    ("(false != true) || maybe()?", False),
+    ("(true as bool) && maybe()?", True),
+    ("(true == gate) && maybe()?", True),
+    ("(maybe()? == false) && false", True),
     ("true || maybe()?", False),
     ("(gate && !true) && maybe()?", False),
     ("!(gate || true) && maybe()?", False),
@@ -1051,3 +1057,174 @@ def test_assignment_cleanup_short_circuit(analyze_single, expression, propagates
         assert has_error_code(result.diagnostics, "TYP-0062"), result.diagnostics
     else:
         assert not result.has_errors(), result.diagnostics
+
+
+@pytest.mark.parametrize(("exit_stmt", "read"), [
+    ("break", "drop p;"),
+    ("break", "let value = *p;"),
+    ("continue", "let value = *p;"),
+])
+def test_with_overridden_return_liveness(analyze_single, exit_stmt, read):
+    """The cleanup jump carries the state at the return through an inner loop."""
+    result = analyze_single("main", f"""
+        module main;
+        func f(run: bool) -> int {{
+            let p = new int(0);
+            for (let i = 0; i < 2; i = i + 1) {{
+                p = new int(1);
+                with (let guard = 1) {{
+                    while (run) {{
+                        drop p;
+                        return 1;
+                    }}
+                }} cleanup {{
+                    {exit_stmt};
+                }}
+            }}
+            {read}
+            return 2;
+        }}
+    """)
+    expected = "TYP-0062" if read == "drop p;" else "TYP-0150"
+    assert [d.line for d in result.diagnostics if expected in d.message] == [16]
+
+
+def test_with_return_replay_applies_inner_cleanup(analyze_single):
+    """Only return paths run the inner revival before the outer break."""
+    result = analyze_single("main", """
+        module main;
+        func f(run: bool) -> int {
+            let p = new int(0);
+            while (run) {
+                with (let guard = 1 => break) {
+                    while (run) {
+                        with (let nested = 2) {
+                            drop p;
+                            return 1;
+                        } cleanup {
+                            p = new int(2);
+                        }
+                    }
+                }
+            }
+            drop p;
+            return 2;
+        }
+    """)
+    assert not result.has_errors(), result.diagnostics
+
+
+@pytest.mark.parametrize("binding", ["let g = 0", "let g: int = 0"])
+def test_skipped_propagation_still_guards_header_declarations(analyze_single, binding):
+    """The C branch needs a visible header local even when it cannot execute."""
+    result = analyze_single("main", f"""
+        module main;
+        func maybe() -> bool? {{ return null; }}
+        func f() -> bool? {{
+            let p = new int(0);
+            let flag = false;
+            drop p;
+            with (flag = false && maybe()?, {binding}, let optional = maybe()) {{
+                p = new int(1);
+            }} cleanup {{
+                let x = g;
+                let y = optional;
+                drop p;
+            }}
+            return flag;
+        }}
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0156" in d.message] == [11]
+    assert not has_error_code(result.diagnostics, "TYP-0062")
+
+
+def test_unreachable_for_update_has_no_cleanup_exit(analyze_single):
+    """The return update cannot run after an unconditional break."""
+    result = analyze_single("main", """
+        module main;
+        func f(run: bool) -> int {
+            let p = new int(0);
+            while (run) {
+                with (let guard = 1 => break) {
+                    for (let i = 0; i < 1; return 1) {
+                        drop p;
+                        break;
+                    }
+                    p = new int(1);
+                }
+            }
+            drop p;
+            return 2;
+        }
+    """)
+    assert not result.has_errors(), result.diagnostics
+
+
+def test_with_only_return_paths_has_no_fallthrough_state(analyze_single):
+    """Both returns revive p, so cleanup never sees the state before the if."""
+    result = analyze_single("main", """
+        module main;
+        func f(run: bool, choose: bool) -> int {
+            let p = new int(0);
+            while (run) {
+                with (let guard = 1 => break) {
+                    drop p;
+                    if (choose) {
+                        p = new int(1);
+                        return 1;
+                    } else {
+                        p = new int(2);
+                        return 2;
+                    }
+                }
+            }
+            drop p;
+            return 3;
+        }
+    """)
+    assert not result.has_errors(), result.diagnostics
+
+
+def test_with_header_return_skips_body_exits(analyze_single):
+    """A return in the unreachable body cannot reach the outer cleanup."""
+    result = analyze_single("main", """
+        module main;
+        func f(run: bool) -> int {
+            let p = new int(0);
+            while (run) {
+                with (let guard = 1 => break) {
+                    while (run) {
+                        with (return 1 => null) {
+                            drop p;
+                            return 2;
+                        }
+                    }
+                }
+            }
+            drop p;
+            return 3;
+        }
+    """)
+    assert not result.has_errors(), result.diagnostics
+    assert sum("TYP-0030" in d.message for d in result.diagnostics) == 1
+
+
+@pytest.mark.parametrize(("module", "count"), [
+    ("typing_with_propagation", 22),
+    ("typing_with_jump_err", 27),
+    ("typing_with_jump_ok", 5),
+    ("typing_with_replay_err", 15),
+    ("typing_with_replay_ok", 6),
+    ("typing_with_prefix_err", 19),
+    ("typing_with_prefix_ok", 19),
+])
+def test_with_cleanup_paths(analyze_single, stage1_root, module, count):
+    """Only marked errors and shadow warnings should occur on cleanup paths."""
+    fixture = stage1_root.parent / "stage2_l0/tests/fixtures/typing" / f"{module}.l0"
+    source = fixture.read_text(encoding="utf-8")
+    expected = [(i, line.partition("// ")[2]) for i, line in enumerate(source.splitlines(), 1) if "// TYP-" in line]
+    result = analyze_single(module, source)
+    assert len(result.diagnostics) == len(expected) == count, result.diagnostics
+    for diagnostic, (line, code) in zip(sorted(result.diagnostics, key=lambda d: d.line), expected):
+        assert diagnostic.line == line and f"[{code}]" in diagnostic.message, diagnostic
+        assert diagnostic.kind == ("warning" if code in ("TYP-0021", "TYP-0025") else "error")

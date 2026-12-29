@@ -6,6 +6,7 @@
 module locals;
 
 import std.hashmap;
+import std.text;
 import std.vector;
 import util.diag;
 
@@ -106,7 +107,7 @@ func lc_scope_create(parent: Scope*?) -> Scope* {
 }
 
 /**
- * Define a local symbol in the current scope if absent.
+ * Define a local symbol, preserving declaration identity for alternative cleanup prefixes.
  *
  * @param self Scope to update.
  * @param name Local name to bind.
@@ -117,10 +118,28 @@ func lc_scope_create(parent: Scope*?) -> Scope* {
  */
 func lc_scope_define(self: Scope*, name: string, kind: LocalKind, decl_ptr: void*, decl_id: int,
                      binding_slot: int) {
+    let key = name;
     if (spm_has(self.symbols, name)) {
-        return;
+        if (ord(kind) != ord(LK_LOCAL)) return;
+        key = "@decl:" + int_to_string(decl_id);
     }
-    spm_put(self.symbols, name, new LocalSymbol(name, kind, decl_ptr, decl_id, binding_slot, false, false) as void*);
+    spm_put(self.symbols, key, new LocalSymbol(name, kind, decl_ptr, decl_id, binding_slot, false, false) as void*);
+}
+
+/**
+ * Find the exact declaration selected by a statement-position visibility map.
+ *
+ * @param self Scope containing the declaration.
+ * @param name Source binding name.
+ * @param decl_id Declaring statement identity.
+ * @return Borrowed local symbol, or null if absent.
+ */
+func lc_scope_local_decl(self: Scope*, name: string, decl_id: StmtId) -> LocalSymbol*? {
+    let first = spm_get(self.symbols, name);
+    if (first != null && (first as LocalSymbol*).decl_id == decl_id) return first as LocalSymbol*;
+    let exact = spm_get(self.symbols, "@decl:" + int_to_string(decl_id));
+    if (exact == null) return null;
+    return exact as LocalSymbol*;
 }
 
 /**
@@ -411,10 +430,10 @@ func lc_visit_with(env: FunctionEnv*, stmt_id: StmtId, stmt: StmtNode*, parent_s
         lc_scope_set_block(env, stmt.stmt_b, cleanup_scope);
         lc_visit_block(env, stmt.stmt_b, cleanup_scope);
     } else {
-        // Inline cleanup runs inside one generated child block as well.
+        // Inline cleanup statements share one child scope in execution order.
         let inline_scope = lc_scope_create(header_scope);
         lc_scope_track(env, inline_scope);
-        for (let cleanup_i = 0; cleanup_i < vec_size(items); cleanup_i = cleanup_i + 1) {
+        for (let cleanup_i = vec_size(items) - 1; cleanup_i >= 0; cleanup_i = cleanup_i - 1) {
             let cleanup_item = ptr_vec_get(items, cleanup_i) as WithItem*;
             if (cleanup_item.has_cleanup) {
                 lc_visit_scoped_stmt(env, cleanup_item.cleanup_stmt, inline_scope);

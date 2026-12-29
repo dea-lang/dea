@@ -1,0 +1,49 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_prefix_opaque_err;
+
+type BoolCall = func() -> bool;
+let entry: bool? = run(null);
+
+/**
+ * Supply an unknown callable from an external provider.
+ *
+ * @return An unknown callback.
+ */
+extern func supply() -> BoolCall;
+
+/**
+ * Supply a safe callback result.
+ *
+ * @return Presence.
+ */
+func safe() -> bool { return true; }
+
+/**
+ * Supply a locally materialized callback.
+ *
+ * @return A known safe callback.
+ */
+func safe_provider() -> BoolCall { return safe; }
+
+/**
+ * Observe a callback result.
+ *
+ * @param value Result value.
+ */
+func consume(value: bool) {}
+
+/**
+ * Preserve the external source reached only by the shorter prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func run(gate: bool?) -> bool? {
+    with (let first = 1 => consume(supply()()), // TYP-0055 x2
+          gate? => let supply = safe_provider) {} // TYP-0025
+    return true;
+}

@@ -220,7 +220,7 @@ func sl_merge_flow(self: SliceChecker*, destination: SliceFlow*, source: SliceFl
  * @return Borrowed type, or null for an absent expression.
  */
 func sl_type(self: SliceChecker*, expr_id: ExprId) -> Type*? {
-    let value = spm_get(self.result.expr_types, analysis_expr_key(self.env.module_name, expr_id));
+    let value = analysis_context_ptr(self.result, self.result.expr_types, self.env.module_name, expr_id);
     if (value == null) return null;
     return value as Type*;
 }
@@ -249,8 +249,10 @@ func sl_binding(self: SliceChecker*, symbol: LocalSymbol*) -> int {
  * @return Binding slot, or -1 for a module reference.
  */
 func sl_expr_binding(self: SliceChecker*, expr_id: ExprId) -> int {
-    let symbol = spm_get((self.result.locals_result as LocalsResult*).expr_bindings,
-        analysis_expr_key(self.env.module_name, expr_id));
+    let resolution = analysis_get_var_ref_resolution(self.result, self.env.module_name, expr_id);
+    if (resolution == null || (resolution as int) != ord(VAR_RES_LOCAL)) return -1;
+    let symbol = analysis_context_ptr(self.result, (self.result.locals_result as LocalsResult*).expr_bindings,
+        self.env.module_name, expr_id);
     if (symbol == null) return -1;
     return sl_binding(self, symbol as LocalSymbol*);
 }
@@ -519,11 +521,18 @@ func sl_loop(self: SliceChecker*, input: SliceState*, condition: ExprId, body: S
  * @param output Destination for cleanup outcomes.
  * @param state Incoming continuation.
  * @param kind Zero for next, one for return, two for break, three for continue.
+ * @param owner With statement identity.
  * @param stmt With statement containing cleanup operations.
  * @param initialized Header items with registered cleanup.
  */
 func sl_cleanup(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kind: int,
-                 stmt: StmtNode*, initialized: int) {
+                 owner: StmtId, stmt: StmtNode*, initialized: int) {
+    let context = self.result.expression_context;
+    self.result.expression_context = "";
+    if (stmt.stmt_b < 0) {
+        let key = analysis_cleanup_key(self.env.module_name, owner, initialized);
+        if (sim_has(self.result.var_ref_resolution, key)) self.result.expression_context = key;
+    }
     let flow = sl_flow(self);
     if (kind == 0) sl_merge(self, flow.next, state);
     if (kind == 1) sl_merge(self, flow.returns, state);
@@ -545,6 +554,7 @@ func sl_cleanup(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kin
     }
     sl_merge_flow(self, output, flow);
     sl_free_flow(flow);
+    self.result.expression_context = context;
 }
 
 /**
@@ -583,11 +593,13 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
             }
         }
         ST_LET => {
-            let symbol = spm_get(self.scope.symbols, stmt.name) as LocalSymbol*;
+            let symbol = lc_scope_local_decl(self.scope, stmt.name, stmt_id) as LocalSymbol*;
             let index = sl_binding(self, symbol);
             let binding = ptr_vec_get(self.bindings, index) as SliceBinding*;
-            if (binding.ty != null && type_contains_slice_storage(binding.ty as Type*)) {
-                let origin = sl_value(self, input, stmt.expr_a, binding.ty as Type*);
+            let ty = binding.ty;
+            if (stmt.type_ref == null) ty = sl_type(self, stmt.expr_a);
+            if (ty != null && type_contains_slice_storage(ty as Type*)) {
+                let origin = sl_value(self, input, stmt.expr_a, ty as Type*);
                 sl_check_store(self, stmt_id, origin, binding.region);
                 *(vec_get(output.next.origins, index) as int*) = origin;
             }
@@ -673,9 +685,13 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
                     if (ord(stmt_arena_get(self.env.stmt_arena, item.init).kind) == ord(ST_RETURN)) {
                         return_cleanups = initialized + 1;
                     }
-                    sl_cleanup(self, output, header.returns, 1, stmt, return_cleanups);
-                    sl_cleanup(self, output, header.breaks, 2, stmt, initialized);
-                    sl_cleanup(self, output, header.continues, 3, stmt, initialized);
+                    sl_cleanup(self, output, header.returns, 1, stmt_id, stmt, return_cleanups);
+                    let failure_key = analysis_cleanup_key(self.env.module_name, stmt_id, initialized);
+                    if (return_cleanups != initialized && sim_has(self.result.var_ref_resolution, failure_key)) {
+                        sl_cleanup(self, output, header.returns, 1, stmt_id, stmt, initialized);
+                    }
+                    sl_cleanup(self, output, header.breaks, 2, stmt_id, stmt, initialized + 1);
+                    sl_cleanup(self, output, header.continues, 3, stmt_id, stmt, initialized + 1);
                     output.next.reachable = false;
                     sl_merge(self, output.next, header.next);
                     initialized = initialized + 1;
@@ -684,10 +700,10 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
             }
             let body = sl_stmt(self, output.next, stmt.stmt_a);
             output.next.reachable = false;
-            sl_cleanup(self, output, body.next, 0, stmt, initialized);
-            sl_cleanup(self, output, body.returns, 1, stmt, initialized);
-            sl_cleanup(self, output, body.breaks, 2, stmt, initialized);
-            sl_cleanup(self, output, body.continues, 3, stmt, initialized);
+            sl_cleanup(self, output, body.next, 0, stmt_id, stmt, initialized);
+            sl_cleanup(self, output, body.returns, 1, stmt_id, stmt, initialized);
+            sl_cleanup(self, output, body.breaks, 2, stmt_id, stmt, initialized);
+            sl_cleanup(self, output, body.continues, 3, stmt_id, stmt, initialized);
             sl_free_flow(body);
         }
         ST_RETURN => {
@@ -757,7 +773,7 @@ func slice_lifetimes_check(result: AnalysisResult*) {
                 }
             }
         }
-        let has_slices = false;
+        let has_slices = sim_has(result.var_ref_resolution, env.key + "::cleanup_slices");
         for (let type_i = 0; type_i < vec_size(self.bindings); type_i = type_i + 1) {
             let binding_type = (ptr_vec_get(self.bindings, type_i) as SliceBinding*).ty;
             if (binding_type != null && type_contains_slice_storage(binding_type as Type*)) has_slices = true;

@@ -29,7 +29,7 @@ struct ExpressionTypeChecker {
     current_ret_type: Type*?;
     current_scope: Scope*?;
     alive_scopes: VectorBase*?; // StringIntMap*
-    decl_scopes: VectorBase*?; // StringIntMap*
+    decl_scopes: VectorBase*?; // StringIntMap*: 1 parameter/pattern, StmtId + 2 local
     decl_scope_defs: VectorBase*?; // Scope*
     loop_depth: int;
     next_stmt_unreachable: bool;
@@ -38,15 +38,17 @@ struct ExpressionTypeChecker {
     liveness_diagnostics_only: bool;
     loop_flow_capture_stack: LoopFlowCapture*?;
     cleanup_header_guard_stack: CleanupHeaderGuard*?;
-    assignment_exits: AssignmentExit*?;
+    cleanup_exits: CleanupExit*?;
     registered_items: int; // -1 outside a with statement.
+    cleanup_semantic_replay: bool;
 }
 
 /**
- * A propagating assignment owns the liveness snapshot from before its store.
+ * A pending return, break or continue owns its liveness snapshot.
  */
-struct AssignmentExit {
-    next: AssignmentExit*?;
+struct CleanupExit {
+    next: CleanupExit*?;
+    kind: StmtKind;
     registered: int;
     alive: VectorBase*;
 }
@@ -142,7 +144,7 @@ func etc_diag_error(self: ExpressionTypeChecker*, code: string, message: string,
     if (self.liveness_diagnostics_only && code != "TYP-0062" && code != "TYP-0150") {
         return;
     }
-    if (self.liveness_diagnostics_only) {
+    if (self.liveness_diagnostics_only || self.cleanup_semantic_replay) {
         for (let i = 0; i < diag_count(self.result.diags); i = i + 1) {
             let existing = diag_get(self.result.diags, i);
             if (existing.code == code && existing.message == message && existing.filename == filename &&
@@ -166,7 +168,7 @@ func etc_diag_error(self: ExpressionTypeChecker*, code: string, message: string,
  * @param span Source span to highlight.
  */
 func etc_diag_warn(self: ExpressionTypeChecker*, code: string, message: string, filename: string, span: Span) {
-    if (self.suppress_diagnostics || self.liveness_diagnostics_only) {
+    if (self.suppress_diagnostics || self.liveness_diagnostics_only || self.cleanup_semantic_replay) {
         return;
     }
     diag_warn(self.result.diags, "TypeChecker", code, message, filename, span.start_line, span.start_column,
@@ -195,7 +197,10 @@ func etc_set_expr_type(self: ExpressionTypeChecker*, expr_id: ExprId, ty: Type*)
     if (self.liveness_diagnostics_only) {
         return;
     }
-    let key = etc_key(self.current_module, expr_id);
+    if (self.result.expression_context != "" && self.current_func != null && type_contains_slice_storage(ty)) {
+        sim_put(self.result.var_ref_resolution, (self.current_func as FunctionEnv*).key + "::cleanup_slices", 1);
+    }
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id);
     analysis_owned_type_map_put(self.result.expr_types, key, ty);
 }
 
@@ -258,7 +263,7 @@ func etc_set_var_res(self: ExpressionTypeChecker*, expr_id: ExprId, res: VarRefR
     if (self.liveness_diagnostics_only) {
         return;
     }
-    let key = etc_key(self.current_module, expr_id);
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id);
     sim_put(self.result.var_ref_resolution, key, ord(res));
 }
 
@@ -273,7 +278,7 @@ func etc_set_intrinsic_target(self: ExpressionTypeChecker*, expr_id: ExprId, ty:
     if (self.liveness_diagnostics_only) {
         return;
     }
-    let key = etc_key(self.current_module, expr_id);
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id);
     analysis_owned_type_map_put(self.result.intrinsic_targets, key, ty);
 }
 

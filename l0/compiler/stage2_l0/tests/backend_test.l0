@@ -44,7 +44,7 @@ func bt_empty_driver_state() -> DriverState* {
  * @return New empty analysis result.
  */
 func bt_empty_analysis_result() -> AnalysisResult* {
-    return new AnalysisResult(bt_empty_driver_state(), diag_create(), null, null, null, spm_create(), sim_create(), spm_create());
+    return new AnalysisResult(bt_empty_driver_state(), diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
 }
 
 /**
@@ -83,7 +83,7 @@ func bt_analyze_sources(entry_module: string, filenames: StringVector*, sources:
         bt_push_source_unit(state, sv_get(sources, i), sv_get(filenames, i));
     }
 
-    let result = new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create());
+    let result = new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
     result.names = nr_resolve(state, result.diags);
     result.signatures = sig_resolve(state, result.names as NameResolution*, result.diags);
     result.locals_result = locals_resolve(state, result.diags);

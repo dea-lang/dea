@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -533,7 +533,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0153` | All     | Unknown identifier from an unknown module                                                              |
 | `TYP-0154` | All     | Identifier refers to a non-imported module                                                             |
 | `TYP-0155` | All     | Ambiguous identifier                                                                                   |
-| `TYP-0156` | All     | 'cleanup' block references 'with' header variable that may be uninitialized on '?' header-failure path |
+| `TYP-0156` | All     | 'cleanup' uses a non-nullable 'with' header variable that may be uninitialized on an early header exit |
 | `TYP-0158` | All     | Nested symbol paths are not supported                                                                  |
 | `TYP-0159` | All     | Unknown identifier                                                                                     |
 | `TYP-0160` | All     | Unary `-` requires an integer operand                                                                  |

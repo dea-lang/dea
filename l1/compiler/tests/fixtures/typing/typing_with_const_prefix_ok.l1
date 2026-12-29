@@ -1,0 +1,429 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_const_prefix_ok;
+
+const NEVER: bool = false;
+const ALWAYS: bool = true;
+let observed: int = 0;
+let evaluations: int = 0;
+
+/**
+ * Record an evaluated Boolean operand.
+ *
+ * @return Presence.
+ */
+func touch() -> bool {
+    evaluations = evaluations + 1;
+    return true;
+}
+
+/**
+ * Observe a nested Boolean argument.
+ *
+ * @param value Evaluated argument.
+ */
+func consume(value: bool) {}
+
+/**
+ * Select a borrowed assignment destination.
+ *
+ * @param value Evaluated argument.
+ * @param target Caller-owned pointer.
+ * @return The supplied pointer.
+ */
+func choose(value: bool, target: int*) -> int* { return target; }
+
+/**
+ * Skip propagation in a standalone conjunction.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func expression_and(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => NEVER && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skip propagation in a standalone disjunction.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func expression_or(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => ALWAYS || gate?,
+              gate? => let ALWAYS = false) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skip propagation in an inferred initializer.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func initializer(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => let selected = NEVER && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skip propagation in an assignment value.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func assignment_value(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => value = ALWAYS || gate?,
+              gate? => let ALWAYS = false) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skip propagation in an assignment destination.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func assignment_target(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => *(choose(NEVER && gate?, q)) = 2,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skip propagation inside a call argument.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func call_argument(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => consume(ALWAYS || gate?),
+              gate? => let ALWAYS = false) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Resolve a constant inside a cast and comparison.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func cast_equality(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => ((NEVER as bool) == true) && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Resolve a constant inside negation and inequality.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func negation(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => !(ALWAYS != true) || gate?,
+              gate? => let ALWAYS = false) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Preserve evaluated calls in a gate with a known result.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func compound(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => (touch() && NEVER) && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Preserve a qualified constant through a local shadow.
+ *
+ * @param gate Header outcome.
+ * @return Absence on header failure, otherwise presence.
+ */
+func qualified(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    let value = false;
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => typing_with_const_prefix_ok::NEVER && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p;
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Resolve prefix constants before cleanup replaces propagation with break.
+ *
+ * @param gate Header outcome.
+ * @return Presence after the loop.
+ */
+func cleanup_break(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p = new int(1);
+        let q = new int(2);
+        drop p;
+        with (let guard = 1) {
+            with (let jump = 1 => break,
+                  let first = 1 => p = q,
+                  let second = 1 => NEVER && gate?,
+                  gate? => let NEVER = true) { // TYP-0025
+                p = q;
+            }
+        } cleanup {
+            observed = *p;
+            drop q;
+        }
+    }
+    return true;
+}
+
+/**
+ * Resolve prefix constants before cleanup replaces propagation with continue.
+ *
+ * @param gate Header outcome.
+ * @return Presence after the loop.
+ */
+func cleanup_continue(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p = new int(1);
+        let q = new int(2);
+        drop p;
+        with (let guard = 1) {
+            with (let jump = 1 => continue,
+                  let first = 1 => p = q,
+                  let second = 1 => ALWAYS || gate?,
+                  gate? => let ALWAYS = false) { // TYP-0025
+                p = q;
+            }
+        } cleanup {
+            observed = *p;
+            drop q;
+        }
+    }
+    return true;
+}
+
+/**
+ * Resolve a constant when header break prevents its later shadow.
+ *
+ * @param gate Possibly absent operand that must remain skipped.
+ * @return Presence after the loop.
+ */
+func header_break(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p = new int(1);
+        let q = new int(2);
+        drop p;
+        with (let guard = 1) {
+            with (let first = 1 => p = q,
+                  let second = 1 => NEVER && gate?,
+                  break => null,
+                  let late = 1 => let NEVER = true) {}
+        } cleanup {
+            observed = *p;
+            drop q;
+        }
+    }
+    return true;
+}
+
+/**
+ * Resolve a constant when header continue prevents its later shadow.
+ *
+ * @param gate Possibly absent operand that must remain skipped.
+ * @return Presence after the loop.
+ */
+func header_continue(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p = new int(1);
+        let q = new int(2);
+        drop p;
+        with (let guard = 1) {
+            with (let first = 1 => p = q,
+                  let second = 1 => ALWAYS || gate?,
+                  continue => null,
+                  let late = 1 => let ALWAYS = false) {}
+        } cleanup {
+            observed = *p;
+            drop q;
+        }
+    }
+    return true;
+}
+
+/**
+ * Execute every reachable registration prefix and Boolean result.
+ *
+ * @return Zero for correct cleanup selection and evaluation counts.
+ */
+func main() -> int {
+    if (expression_and(null) != null || observed != 2) return 1;
+    if (!(expression_and(true) as bool) || observed != 2) return 2;
+    if (!(expression_and(false) as bool) || observed != 2) return 3;
+    if (expression_or(null) != null || observed != 2) return 4;
+    if (!(expression_or(true) as bool) || observed != 2) return 5;
+    if (!(expression_or(false) as bool) || observed != 2) return 6;
+    if (initializer(null) != null || observed != 2) return 7;
+    if (!(initializer(true) as bool) || observed != 2) return 8;
+    if (!(initializer(false) as bool) || observed != 2) return 9;
+    if (assignment_value(null) != null || observed != 2) return 10;
+    if (!(assignment_value(true) as bool) || observed != 2) return 11;
+    if (!(assignment_value(false) as bool) || observed != 2) return 12;
+    if (assignment_target(null) != null || observed != 2) return 13;
+    if (!(assignment_target(true) as bool) || observed != 2) return 14;
+    if (!(assignment_target(false) as bool) || observed != 2) return 15;
+    if (call_argument(null) != null || observed != 2) return 16;
+    if (!(call_argument(true) as bool) || observed != 2) return 17;
+    if (!(call_argument(false) as bool) || observed != 2) return 18;
+    if (cast_equality(null) != null || observed != 2) return 19;
+    if (!(cast_equality(true) as bool) || observed != 2) return 20;
+    if (!(cast_equality(false) as bool) || observed != 2) return 21;
+    if (negation(null) != null || observed != 2) return 22;
+    if (!(negation(true) as bool) || observed != 2) return 23;
+    if (!(negation(false) as bool) || observed != 2) return 24;
+    if (compound(null) != null || observed != 2) return 25;
+    if (!(compound(true) as bool) || observed != 2) return 26;
+    if (!(compound(false) as bool) || observed != 2) return 27;
+    if (qualified(null) != null || observed != 2) return 28;
+    if (!(qualified(true) as bool) || observed != 2) return 29;
+    if (!(qualified(false) as bool) || observed != 2) return 30;
+    if (!(cleanup_break(null) as bool) || observed != 2) return 31;
+    if (!(cleanup_break(true) as bool) || observed != 2) return 32;
+    if (!(cleanup_break(false) as bool) || observed != 2) return 33;
+    if (!(cleanup_continue(null) as bool) || observed != 2) return 34;
+    if (!(cleanup_continue(true) as bool) || observed != 2) return 35;
+    if (!(cleanup_continue(false) as bool) || observed != 2) return 36;
+    if (!(header_break(null) as bool) || observed != 2) return 37;
+    if (!(header_break(true) as bool) || observed != 2) return 38;
+    if (!(header_break(false) as bool) || observed != 2) return 39;
+    if (!(header_continue(null) as bool) || observed != 2) return 40;
+    if (!(header_continue(true) as bool) || observed != 2) return 41;
+    if (!(header_continue(false) as bool) || observed != 2) return 42;
+    if (evaluations != 3) return 43;
+    return 0;
+}

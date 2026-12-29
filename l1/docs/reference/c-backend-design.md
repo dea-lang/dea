@@ -647,9 +647,18 @@ Key rules:
   loop body enclosing the cleanup site and uses that scope's label, preserving owners outside that loop
 - scope exit cleanup runs in reverse declaration order
 - early exits run pending `with` cleanup before normal owned-value cleanup
+- the `with` header guard for non-nullable bindings applies to inferred and annotated types even in a short-circuited
+  branch under the existing syntactic declaration rule
 - `for` initialization and update execute in the surrounding loop context; body loop control alone targets the new
   `for`, and condition-false/body-break exits clean initialization-scope ARC values once
 - abrupt `with` cleanup replaces the pending exit, while cleanup fallthrough resumes it; inline cleanup remains LIFO
+- inline cleanup uses expression types, intrinsic targets and exact local bindings for its registered prefix. Slice
+  lifetime analysis uses the same metadata. Header propagation precedes registration; terminal header statements omit
+  later initializers and the body
+- flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand. An unreachable
+  propagation branch cannot emit cleanup using another registration prefix's metadata
+- active cleanup reachability resolves names in the current lexical scope before capturing propagation. Startup analysis
+  uses the stored local/module resolution after lexical scopes have been popped
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order
@@ -711,6 +720,12 @@ precision. This also applies when the payload type already matches the expressio
 Analysis rejects premature reads before C emission. Accepted functions use ordinary reads and calls in every runtime
 mode, including when a helper runs both during initialization and after entry. No runtime progress flag, guard, wrapper
 or extra parameter is needed.
+
+Startup analysis visits every reachable inline cleanup registration prefix with its own resolved bindings and expression
+types. It follows cleanup in LIFO order, stops at an overriding transfer, and skips initializers and bodies after a
+terminal header statement. Repeated prefixes report each dependency once. Module callees, constructors and intrinsics
+retain their module identity when a later cleanup would shadow them; `len` of a raw array remains unevaluated. Queued
+indirect calls retain their prefix's callable signature, while direct function bodies use their own lexical metadata.
 
 A module with a resolved, zero-parameter, non-extern source `main` definition also emits external `int I5entry(void)`,
 even when source `main` is non-exported and therefore `static`. The bridge calls the source definition inside the same

@@ -27,6 +27,7 @@ class ScopeContext:
         with_cleanup_inline: List of cleanup statements for inline 'with' items.
         with_cleanup_block: Optional block for 'with ... cleanup { ... }'.
         with_cleanup_in_progress: Reentrancy guard for with-cleanup emission.
+        with_cleanup_owner: With statement identity for registration-specific expression metadata.
     """
     owned_vars: list[tuple[str, Type]] = field(default_factory=list)
     declared_vars: list[tuple[str, Type]] = field(default_factory=list)
@@ -35,6 +36,7 @@ class ScopeContext:
     with_cleanup_inline: list[Stmt] | None = None
     with_cleanup_block: Block | None = None
     with_cleanup_in_progress: bool = False
+    with_cleanup_owner: int = -1
     aliases: dict[str, str] = field(default_factory=dict)
 
     def add_owned(self, var_name: str, var_type: Type) -> None:

@@ -1,0 +1,297 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_prefix_ok;
+
+let observed: int = 0;
+let observed_text: string = "";
+let module_value: int = 11;
+let observed_evaluations: int = 0;
+
+
+/**
+ * Supply either header outcome.
+ *
+ * @param value Possibly absent value.
+ * @return The supplied value.
+ */
+func maybe(value: bool?) -> bool? { return value; }
+
+/**
+ * Store using a plain integer on failure and an optional integer on success.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func scalar_store(gate: bool?) -> bool? {
+    let value = 3;
+    with (let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              let later = maybe(gate)? => let value: int? = null) {} // TYP-0021
+    }
+    return true;
+}
+
+/**
+ * Select the cast representation for the executed prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func scalar_read(gate: bool?) -> bool? {
+    let value = 9;
+    with (let first = 1 => observed = value as int,
+          let later = maybe(gate)? => let value: int? = 4) {} // TYP-0021
+    return true;
+}
+
+/**
+ * Resolve a module value when the cleanup-local declaration is skipped.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func module_read(gate: bool?) -> bool? {
+    with (let first = 1 => observed = module_value,
+          let later = maybe(gate)? => let module_value = 22) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Select the intrinsic target type for the executed prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func size_read(gate: bool?) -> bool? {
+    let value: byte = 1 as byte;
+    with (let first = 1 => observed = sizeof(value),
+          let later = maybe(gate)? => let value: int = 2) {} // TYP-0021
+    return true;
+}
+
+/**
+ * Retain the selected string through cleanup.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func string_read(gate: bool?) -> bool? {
+    let text = "outer" + " value";
+    with (let first = 1 => observed_text = text as string,
+          let later = maybe(gate)? => let text: string? = "inner" + " value") {} // TYP-0021
+    return true;
+}
+
+/**
+ * Free the pointer belonging to the selected cleanup prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func pointer_read(gate: bool?) -> bool? {
+    let p = new int(1);
+    with (let first = 1 => drop p,
+          let record = 2 => observed = *(p as int*),
+          let later = maybe(gate)? => let p: int*? = new int(2)) {} // TYP-0021
+    drop p;
+    return true;
+}
+
+/**
+ * Use different cleanup types before and after a header return operand.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func scalar_return(gate: bool?) -> bool? {
+    let value = 3;
+    with (let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              return maybe(gate)? => let value: int? = null) {} // TYP-0021
+    }
+}
+
+/**
+ * Include each loop transfer's own cleanup before skipping later items.
+ *
+ * @return The sum recorded by the registered cleanup statements.
+ */
+func own_jumps() -> int {
+    let value = 5;
+    let sum = 0;
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => sum = sum + (value as int),
+              continue => let value: int? = 7, // TYP-0021
+              let later = 2 => let value: string = "unused") {}
+    }
+    while (true) {
+        with (let first = 1 => sum = sum + (value as int),
+              break => let value: int? = 11, // TYP-0021
+              let later = 2 => let value: string = "unused") {}
+    }
+    return sum;
+}
+
+/**
+ * Count an evaluated Boolean operand.
+ *
+ * @return Presence.
+ */
+func touch() -> bool {
+    observed_evaluations = observed_evaluations + 1;
+    return true;
+}
+
+/**
+ * Omit skipped propagation while preserving evaluated operands.
+ *
+ * @return False after the registered return cleanup.
+ */
+func skipped_prefixes() -> bool? {
+    let value = 3;
+    with (let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              let later = false && maybe(null)? => let value: int? = null) {} // TYP-0021
+        with (let first = 1 => value = 7,
+              let later = true || maybe(null)? => let value: int? = null) {} // TYP-0021
+        with (let first = 1 => value = 7,
+              let later = ((false as bool) == true) && maybe(null)? => let value: int? = null) {} // TYP-0021
+        with (let first = 1 => value = 7,
+              let later = !(true != true) || maybe(null)? => let value: int? = null) {} // TYP-0021
+        with (let first = 1 => value = 7,
+              let later = (touch() && false) && maybe(null)? => let value: int? = null) {} // TYP-0021
+        with (let first = 1 => value = 7,
+              let later = (touch() || true) || maybe(null)? => let value: int? = null) {} // TYP-0021
+
+        with (let first = 1 => value = 7,
+              return false && maybe(null)? => let value: int? = null) {} // TYP-0021
+    }
+}
+
+/**
+ * Select a borrowed assignment target for either header outcome.
+ *
+ * @param p Caller-owned destination.
+ * @param gate Header outcome.
+ * @return The supplied pointer on success, or absence.
+ */
+func choose(p: int*, gate: bool?) -> int*? {
+    if (gate == null) return null;
+    return p;
+}
+
+/**
+ * Select metadata when a standalone header expression propagates.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func expression_prefix(gate: bool?) -> bool? {
+    let value = 3;
+    with (let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              maybe(gate)? => let value: int? = null) {} // TYP-0021
+    }
+    return true;
+}
+
+/**
+ * Select metadata before and after a header assignment value completes.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func assignment_prefix(gate: bool?) -> bool? {
+    let value = 3;
+    let flag = false;
+    with (let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              flag = maybe(gate)? => let value: int? = null) {} // TYP-0021
+    }
+    return true;
+}
+
+/**
+ * Select metadata while evaluating a header assignment destination.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func target_prefix(gate: bool?) -> bool? {
+    let value = 3;
+    with (let p = new int(0) => drop p,
+          let record = 1 => observed = value) {
+        with (let first = 1 => value = 7,
+              *(choose(p, gate)?) = 1 => let value: int? = null) {} // TYP-0021
+    }
+    return true;
+}
+
+/**
+ * Return from an early header without typing a never-registered shadow.
+ *
+ * @return Presence.
+ */
+func early_return() -> bool? {
+    let value = 5;
+    with (let first = 1 => observed = value,
+          return true => null,
+          let later = 2 => let value: string = "unused") {}
+}
+
+/**
+ * Preserve the prefix for both header loop transfers.
+ *
+ * @return The sum recorded by the executed cleanup statements.
+ */
+func early_jumps() -> int {
+    let value = 5;
+    let sum = 0;
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => sum = sum + value,
+              continue => null,
+              let later = 2 => let value: string = "unused") {}
+    }
+    while (true) {
+        with (let first = 1 => sum = sum + value,
+              break => null,
+              let later = 2 => let value: string = "unused") {}
+    }
+    return sum;
+}
+
+/**
+ * Exercise both metadata contexts for each valid cleanup.
+ *
+ * @return Zero for the expected values and cleanup order.
+ */
+func main() -> int {
+    if (scalar_store(null) != null || observed != 7) return 1;
+    if (!(scalar_store(true) as bool) || observed != 3) return 2;
+    if (scalar_read(null) != null || observed != 9) return 3;
+    if (!(scalar_read(true) as bool) || observed != 4) return 4;
+    if (module_read(null) != null || observed != 11) return 5;
+    if (!(module_read(true) as bool) || observed != 22) return 6;
+    if (size_read(null) != null || observed != sizeof(byte)) return 7;
+    if (!(size_read(true) as bool) || observed != sizeof(int)) return 8;
+    if (string_read(null) != null || observed_text != "outer value") return 9;
+    if (!(string_read(true) as bool) || observed_text != "inner value") return 10;
+    if (pointer_read(null) != null || observed != 1) return 11;
+    if (!(pointer_read(true) as bool) || observed != 2) return 12;
+    if (!(early_return() as bool) || observed != 5) return 13;
+    if (early_jumps() != 15) return 14;
+    if (scalar_return(null) != null || observed != 7) return 15;
+    if (!(scalar_return(true) as bool) || observed != 3) return 16;
+    if (own_jumps() != 25) return 17;
+    if ((skipped_prefixes() as bool) || observed != 3 || observed_evaluations != 2) return 18;
+    if (expression_prefix(null) != null || observed != 7) return 19;
+    if (!(expression_prefix(true) as bool) || observed != 3) return 20;
+    if (assignment_prefix(null) != null || observed != 7) return 21;
+    if (!(assignment_prefix(true) as bool) || observed != 3) return 22;
+    if (target_prefix(null) != null || observed != 7) return 23;
+    if (!(target_prefix(true) as bool) || observed != 3) return 24;
+    return 0;
+}

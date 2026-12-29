@@ -415,8 +415,15 @@ Key points:
   therefore targets an enclosing loop, while body loop control targets the `for` itself. Condition-false and body-break
   exits share one cleanup point for initialization-scope ARC values.
 - For `with` cleanup-block form, nullable header lets are predeclared to `null` before initializer evaluation so
-  header-failure cleanup can safely reference them.
+  header-failure cleanup can safely reference them. The declaration guard for non-nullable bindings remains syntactic
+  and applies to inferred and annotated types even in a short-circuited branch.
+- A jump in the failure branch of `?` ends only that branch. Successful or skipped operands retain normal cleanup.
 - An abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it. Inline cleanup remains LIFO.
+- Inline cleanup uses expression types, intrinsic targets and name resolution for its registered prefix. Header
+  propagation uses the metadata from before registration; terminal header statements omit later initializers and the
+  body.
+- Flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand, so an
+  unreachable propagation branch cannot emit cleanup using another registration prefix's metadata.
 - Enum/struct-by-value cleanup recursively cleans owned fields of active values.
 
 ## Entry Point Behavior

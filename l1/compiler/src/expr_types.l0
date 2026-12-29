@@ -29,7 +29,7 @@ import expr_types.stmt;
 func expr_types_check(result: AnalysisResult*) {
     let check_function_bodies = !analysis_has_errors(result);
     let checker = new ExpressionTypeChecker(result, "", null, null, null, null, null, ptr_vec_create(4),
-        ptr_vec_create(4), ptr_vec_create(4), 0, false, false, false, false, null, null, null, -1);
+        ptr_vec_create(4), ptr_vec_create(4), 0, false, false, false, false, null, null, null, -1, false);
 
     for (let i = 0; i < driver_unit_count(result.driver_state); i = i + 1) {
         let unit = driver_unit_get(result.driver_state, i);

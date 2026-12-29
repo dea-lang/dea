@@ -1,0 +1,248 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_jump_err;
+
+/**
+ * Supply a failing initializer.
+ *
+ * @return Absence.
+ */
+func maybe() -> bool? { return null; }
+
+/**
+ * Observe a pointer read in cleanup.
+ *
+ * @param value Value read.
+ */
+func use(value: int) {}
+
+/**
+ * The nullable shadow is available even when the previous item fails.
+ * Assigning it must leave the outer pointer dropped.
+ *
+ * @param gate Whether to enter the nested header.
+ * @return The selected result or absence.
+ */
+func shadow(gate: bool) -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        if (gate) {
+            with (let b = maybe()?, let p: int*? = null) {} cleanup { // TYP-0021
+                p = null;
+            }
+            p = new int(1);
+            return true;
+        } else {
+            p = new int(2);
+            return false;
+        }
+    }
+}
+
+/**
+ * An earlier drop of a nullable header local survives a later failure.
+ *
+ * @return Presence after successful initialization.
+ */
+func prior_drop() -> bool? {
+    with (let p: int*? = null, drop p, let b = maybe()?) {
+        p = null;
+    } cleanup {
+        drop p; // TYP-0062
+    }
+    return true;
+}
+
+/**
+ * A jump commits its own cleanup and skips later items, even a return.
+ *
+ * @param run Whether to execute the loops.
+ * @return The result after both loops.
+ */
+func headers(run: bool) -> bool? {
+    let p = new int(0);
+    drop p;
+    while (run) {
+        with (let g = 1 => use(*p), break => null, let b = maybe()? => return false) {} // TYP-0150
+    }
+    while (run) {
+        with (continue => use(*p), let g = 1 => return false) {} // TYP-0150
+    }
+    while (run) {
+        with (break => drop p, return true => null) {} // TYP-0062
+    }
+    while (run) {
+        with (continue, return true) {} cleanup {
+            use(*p); // TYP-0150
+        }
+    }
+    return true;
+}
+
+/**
+ * The break bypasses both returning branches and their revivals.
+ *
+ * @param jump Whether to break from the body.
+ * @param side Which return to take.
+ * @return The selected result.
+ */
+func body_break(jump: bool, side: bool) -> int {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(0);
+        with (let g = 1 => use(*p)) { // TYP-0150
+            drop p;
+            if (jump) break;
+            if (side) { p = new int(1); return 1; }
+            else { p = new int(2); return 2; }
+        }
+    }
+    return 0;
+}
+
+/**
+ * A continue crosses two cleanups before reaching the update.
+ *
+ * @param jump Whether to continue from the nested body.
+ * @param side Which return to take.
+ * @return The selected result.
+ */
+func body_continue(jump: bool, side: bool) -> int {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(0);
+        with (let outer = 1) {
+            with (let inner = 2 => null) {
+                drop p;
+                if (jump) continue;
+                if (side) { p = new int(1); return 1; }
+                else { p = new int(2); return 2; }
+            }
+        } cleanup {
+            drop p; // TYP-0062
+        }
+    }
+    return 0;
+}
+
+/**
+ * The target loop sees cleanup effects on both kinds of transfer.
+ *
+ * @param run Whether to take the jump.
+ */
+func loop_states(run: bool) {
+    let p = new int(0);
+    while (run) {
+        with (let g = 1 => drop p) { break; }
+    }
+    use(*p); // TYP-0150
+    p = new int(0);
+    for (let i = 0; run; i = *p) { // TYP-0150
+        p = new int(1);
+        with (continue => drop p) {}
+    }
+}
+
+/**
+ * Loop control in a for header targets the surrounding loop.
+ *
+ * @param run Whether to enter the inner loop.
+ */
+func for_headers(run: bool) {
+    let p = new int(0);
+    drop p;
+    while (run) {
+        with (let g = 1 => use(*p)) { // TYP-0150
+            for (break; run; ) {}
+        }
+    }
+    while (run) {
+        with (let g = 1 => use(*p)) { // TYP-0150
+            for (; run; continue) { null; }
+            p = new int(1);
+        }
+    }
+}
+
+/**
+ * A continue leaves the header's shadow behind before evaluating the update.
+ *
+ * @param run Whether to take the jump.
+ */
+func update_shadow(run: bool) {
+    let p = new int(0);
+    for (let i = 0; run; i = *p) { // TYP-0150
+        p = new int(1);
+        drop p;
+        with (let p: int*? = null => null) { continue; } // TYP-0021
+    }
+}
+
+/**
+ * Initializing a predeclared shadow cannot revive the enclosing binding.
+ *
+ * @param run Whether to enter the header.
+ */
+func header_shadow(run: bool) {
+    let p = new int(0);
+    drop p;
+    while (run) {
+        with (break, let p: int*? = null) {} cleanup { // TYP-0021
+            p = null;
+        }
+    }
+    use(*p); // TYP-0150
+}
+
+/**
+ * A mandatory first iteration must leave both header and body shadows behind.
+ */
+func break_shadow() {
+    let p = new int(0);
+    drop p;
+    while (true) {
+        with (break, let p: int*? = null) {} cleanup { // TYP-0021
+            p = null;
+        }
+    }
+    use(*p); // TYP-0150
+
+    let q = new int(0);
+    drop q;
+    for (; true; ) {
+        let q = new int(1); // TYP-0021
+        with (let g = 1 => null) { break; }
+    }
+    use(*q); // TYP-0150
+}
+
+/**
+ * A skipped non-nullable local cannot be accessed, even by a direct drop.
+ *
+ * @param run Whether to take the loop jumps.
+ * @return Presence after the last header succeeds.
+ */
+func guarded_headers(run: bool) -> bool? {
+    let p = new int(0);
+    drop p;
+    while (run) {
+        with (let g = 1 => use(*p)) { // TYP-0150
+            with (break, let p = new int(1)) {} cleanup { // TYP-0021
+                p = new int(2); // TYP-0156
+            }
+        }
+    }
+    while (run) {
+        with (continue, let q = new int(1)) {} cleanup {
+            drop q; // TYP-0156
+        }
+    }
+    with (let b = maybe()?, let r = new int(1)) {} cleanup {
+        drop r; // TYP-0156
+    }
+    with (return true, let s = new int(1)) {} cleanup {
+        use(*s); // TYP-0156
+    }
+}

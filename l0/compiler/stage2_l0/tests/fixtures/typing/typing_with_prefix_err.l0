@@ -1,0 +1,249 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_prefix_err;
+
+/**
+ * Supply a propagation path.
+ *
+ * @return Absence.
+ */
+func maybe() -> bool? { return null; }
+
+/**
+ * Supply an absent assignment target.
+ *
+ * @return Absence.
+ */
+func pointer() -> int*? { return null; }
+
+/**
+ * Observe the selected pointer.
+ *
+ * @param value Read value.
+ */
+func use(value: int) {}
+
+/**
+ * Validate the earlier assignment after return.
+ *
+ * @return Presence or absence.
+ */
+func null_return() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              return true => null,
+              let late = 2 => let p: int*? = null) {
+        }
+    }
+}
+
+/**
+ * Validate the earlier assignment after break.
+ *
+ * @return Presence or absence.
+ */
+func null_break() -> bool? {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(1);
+        let flag = false;
+        with (let outer = 1 => use(*p)) {
+            with (let first = 1 => p = null, // TYP-0311
+                  break => null,
+                  let late = 2 => let p: int*? = null) {
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * Validate the earlier assignment after continue.
+ *
+ * @return Presence or absence.
+ */
+func null_continue() -> bool? {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(1);
+        let flag = false;
+        with (let outer = 1 => use(*p)) {
+            with (let first = 1 => p = null, // TYP-0311
+                  continue => null,
+                  let late = 2 => let p: int*? = null) {
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * Validate the earlier assignment after expression.
+ *
+ * @return Presence or absence.
+ */
+func null_expression() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              maybe()? => null,
+              let late = 2 => let p: int*? = null) { // TYP-0021
+            return true;
+        }
+    }
+}
+
+/**
+ * Validate the earlier assignment after initializer.
+ *
+ * @return Presence or absence.
+ */
+func null_initializer() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              let carried = maybe()? => null,
+              let late = 2 => let p: int*? = null) { // TYP-0021
+            return true;
+        }
+    }
+}
+
+/**
+ * Validate the earlier assignment after assignment.
+ *
+ * @return Presence or absence.
+ */
+func null_assignment() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              flag = maybe()? => null,
+              let late = 2 => let p: int*? = null) { // TYP-0021
+            return true;
+        }
+    }
+}
+
+/**
+ * Validate the earlier assignment after target.
+ *
+ * @return Presence or absence.
+ */
+func null_target() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              *(pointer()?) = 1 => null,
+              let late = 2 => let p: int*? = null) { // TYP-0021
+            return true;
+        }
+    }
+}
+
+/**
+ * Validate the earlier assignment after return try.
+ *
+ * @return Presence or absence.
+ */
+func null_return_try() -> bool? {
+    let p = new int(1);
+    let flag = false;
+    with (let outer = 1 => use(*p)) {
+        with (let first = 1 => p = null, // TYP-0311
+              return maybe()? => null,
+              let late = 2 => let p: int*? = null) {
+        }
+    }
+}
+
+/**
+ * Require a declared binding on the executed cleanup prefix.
+ *
+ * @return Presence or absence.
+ */
+func missing_read() -> bool? {
+    with (let first = 1 => use(*p), // TYP-0159
+          return true => null,
+          let late = 2 => let p = new int(2)) {
+    }
+}
+
+/**
+ * Require a declared binding on the executed cleanup prefix.
+ *
+ * @return Presence or absence.
+ */
+func missing_read_try() -> bool? {
+    with (let first = 1 => use(*p), // TYP-0159
+          maybe()? => null,
+          let late = 2 => let p = new int(2)) {
+        return true;
+    }
+}
+
+/**
+ * Require a declared binding on the executed cleanup prefix.
+ *
+ * @return Presence or absence.
+ */
+func missing_drop() -> bool? {
+    for (let i = 0; i < 1; i = i + 1) {
+        with (let first = 1 => drop p, // TYP-0060
+              continue => null,
+              let late = 2 => let p = new int(2)) {
+        }
+    }
+    return true;
+}
+
+/**
+ * Require a declared binding on the executed cleanup prefix.
+ *
+ * @return Presence or absence.
+ */
+func missing_assign() -> bool? {
+    for (let i = 0; i < 1; i = i + 1) {
+        with (let first = 1 => p = new int(1), // TYP-0159
+              break => null,
+              let late = 2 => let p = new int(2)) {
+        }
+    }
+    return true;
+}
+
+/**
+ * Provide a module function whose name must remain unwritable.
+ *
+ * @return One.
+ */
+func target() -> int { return 1; }
+
+/**
+ * A skipped local cannot make a module function writable.
+ *
+ * @return Presence or absence.
+ */
+func function_target() -> bool? {
+    with (let first = 1 => target = null, // TYP-0151
+          return true => null,
+          let late = 2 => let target: int*? = null) {}
+}
+
+/**
+ * Register the return cleanup only after its operand succeeds.
+ *
+ * @return Presence or absence.
+ */
+func return_operand() -> bool? {
+    let p = new int(1);
+    with (let first = 1 => p = null, // TYP-0311
+          return maybe()? => let p: int*? = null) {} // TYP-0021
+}

@@ -73,6 +73,8 @@ slice_lifetime_descriptor_store_err = "TYP-0818"
 slice_lifetime_effectful_subobject_err = "TYP-0818"
 slice_lifetime_field_err = "TYP-0818"
 slice_lifetime_header_return_err = "TYP-0818"
+slice_lifetime_cleanup_prefix_err = "TYP-0818"
+slice_lifetime_cleanup_prefix_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
 slice_lifetime_header_try_err = "TYP-0818"
 slice_lifetime_inner_err = "TYP-0818"
 slice_lifetime_iteration_err = "TYP-0818"
@@ -116,6 +118,11 @@ typing_const_array_bounds_err = "TYP-0815"
 typing_const_assign_err = "TYP-0360"
 typing_const_bool_flow_err = "TYP-0150"
 typing_const_bool_flow_ok = "accept"
+typing_const_scope_startup_err = "TYP-0055"
+typing_startup_prefix_err = "TYP-0055"
+typing_startup_prefix_indirect_err = "TYP-0055"
+typing_startup_prefix_opaque_err = "TYP-0055"
+typing_startup_prefix_ok = { expect = "accept", warnings = ["TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0030", "TYP-0030", "TYP-0030", "TYP-0030", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0031", "TYP-0025"], compile = true, exit = 0 }
 typing_const_case_values_err = "TYP-0112"
 typing_const_casts_err = "TYP-0700"
 typing_const_casts_ok = "accept"
@@ -213,5 +220,15 @@ typing_variadic_identity_err = "TYP-0310"
 typing_variadic_ok = "accept"
 typing_with_cleanup_guard_err = "TYP-0156"
 typing_with_cleanup_guard_ok = "accept"
+typing_with_exit_liveness = "TYP-0062"
+typing_with_jump_err = "TYP-0150"
+typing_with_jump_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
+typing_with_propagation = "TYP-0150"
+typing_with_prefix_err = "TYP-0311"
+typing_with_const_prefix_err = "TYP-0150"
+typing_with_const_prefix_ok = { expect = "accept", warnings = ["TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025", "TYP-0025"], compile = true, exit = 0 }
+typing_with_prefix_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0025", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
+typing_with_replay_err = "TYP-0150"
+typing_with_replay_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
 typing_with_return_flow_ok = "accept"
 typing_with_return_flow_override = { expect = "accept", warnings = ["TYP-0030", "TYP-0030"] }

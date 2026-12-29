@@ -169,6 +169,9 @@ func skipped_operands(gate: bool) -> bool? {
     with (let g = 0) {
         drop p;
         flag = false && maybe_bool()?;
+        flag = (false as bool) && maybe_bool()?;
+        flag = (true == false) && maybe_bool()?;
+        flag = (false != true) || maybe_bool()?;
         flag = true || maybe_bool()?;
         flag = (gate && !true) && maybe_bool()?;
         flag = !(gate || true) && maybe_bool()?;

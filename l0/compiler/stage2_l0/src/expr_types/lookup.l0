@@ -121,10 +121,11 @@ func etc_warn_local_shadowing(self: ExpressionTypeChecker*, name: string, span: 
  *
  * @param self Expression checker state.
  * @param name Local name being declared.
+ * @param decl_id Declaring statement identity.
  * @param span Source span to report for diagnostics.
  * @param rejected Whether a diagnosed dependency prevented typing the initializer.
  */
-func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, span: Span, rejected: bool) {
+func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, decl_id: StmtId, span: Span, rejected: bool) {
     let current = etc_decl_scope_current(self);
     if (current == null) {
         return;
@@ -139,7 +140,7 @@ func etc_check_local_declaration(self: ExpressionTypeChecker*, name: string, spa
     if (rejected) {
         sim_put(current as StringIntMap*, name, 0);
     } else {
-        sim_put(current as StringIntMap*, name, 1);
+        sim_put(current as StringIntMap*, name, decl_id + 2);
     }
 }
 
@@ -161,33 +162,35 @@ func etc_is_rejected_local(self: ExpressionTypeChecker*, name: string) -> bool {
 }
 
 /**
- * Return whether the current cleanup-block guard stack marks the visible local as maybe uninitialized.
+ * Diagnose references to non-nullable header bindings skipped by an early exit.
  *
  * @param self Expression checker state.
  * @param name Variable name to inspect.
- * @return `true` when the visible local binding matches a guarded header declaration.
+ * @param span Variable reference or drop statement to highlight.
  */
-func etc_is_guarded_cleanup_header_local(self: ExpressionTypeChecker*, name: string) -> bool {
+func etc_check_cleanup_header_ref(self: ExpressionTypeChecker*, name: string, span: Span) {
     if (self.cleanup_header_guard_stack == null || self.current_scope == null) {
-        return false;
+        return;
     }
     let local = etc_lookup_visible_local_symbol(self, name);
     if (local == null) {
-        return false;
+        return;
     }
     let symbol = local as LocalSymbol*;
     if (ord(symbol.kind) != ord(LK_LOCAL)) {
-        return false;
+        return;
     }
     let guards = self.cleanup_header_guard_stack;
     while (guards != null) {
         let guard_node = guards as CleanupHeaderGuard*;
         if (iset_has(guard_node.guarded_decl_ids, symbol.decl_id)) {
-            return true;
+            etc_diag_error(self, "TYP-0156", "'cleanup' block references 'with' header variable '" + name +
+                "' that may be uninitialized on an early header exit. Use a nullable type or inline '=>' cleanup",
+                (self.current_unit as DriverUnit*).path, span);
+            return;
         }
         guards = guard_node.parent;
     }
-    return false;
 }
 
 /**
@@ -207,6 +210,8 @@ func etc_lookup_visible_local_symbol(self: ExpressionTypeChecker*, name: string)
         let current = ptr_vec_get(defs, scope_index) as Scope*;
         let visible = ptr_vec_get(maps, scope_index) as StringIntMap*;
         if (sim_has(visible, name)) {
+            let declaration = sim_get(visible, name) as int;
+            if (declaration >= 2) return lc_scope_local_decl(current, name, declaration - 2);
             let local = spm_get(current.symbols, name);
             if (local != null) {
                 return local as LocalSymbol*;
@@ -247,17 +252,12 @@ func etc_local_symbol_type(self: ExpressionTypeChecker*, l: LocalSymbol*) -> Typ
             if (s.type_ref != null) {
                 return etc_resolve_expr_type_ref(self, s.type_ref as TypeRef*);
             }
-            let key = etc_key(self.current_module, s.expr_a);
-            let val_ty = spm_get(self.result.expr_types, key);
-            if (val_ty != null) {
-                return type_clone(val_ty as Type*);
-            }
+            return analysis_get_expr_type(self.result, self.current_module, s.expr_a);
         }
         LK_PATTERN_VAR => {
             return etc_get_pattern_var_type(self, l.decl_id, l.binding_slot);
         }
     }
-    return null;
 }
 
 /**

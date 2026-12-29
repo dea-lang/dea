@@ -1,0 +1,207 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_replay_err;
+
+/**
+ * Observe the selected pointer.
+ *
+ * @param value Read value.
+ */
+func use(value: int) {}
+
+/**
+ * Supply a propagation path.
+ *
+ * @return Absence.
+ */
+func maybe() -> bool? { return null; }
+
+/**
+ * Keep a cleanup-local shadow separate on return.
+
+ * @return The pending result.
+ */
+func inline_return() -> int {
+    let p = new int(0);
+    let q = new int(1);
+    with (let outer = 1 => use(*p)) { // TYP-0150
+        drop p;
+        with (let x = 1 => p = null, let y = 2 => let p: int*? = null) { // TYP-0021
+            return 0;
+        }
+    }
+}
+
+/**
+ * Keep a cleanup-local shadow separate on propagation.
+
+ * @return The pending result.
+ */
+func inline_try() -> int? {
+    let p = new int(0);
+    let q = new int(1);
+    with (let outer = 1 => use(*p)) { // TYP-0150
+        drop p;
+        with (let x = 1 => p = q, let y = 2 => let p = q) { // TYP-0021
+            maybe()?; return 0;
+        }
+    }
+}
+
+/**
+ * Keep a cleanup-local shadow separate on break.
+ */
+func inline_break() {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(0);
+        let q = new int(1);
+        with (let outer = 1 => use(*p)) { // TYP-0150
+            drop p;
+            with (let x = 1 => p = null, let y = 2 => let p: int*? = null) { // TYP-0021
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * Keep a cleanup-local shadow separate on continue.
+ */
+func inline_continue() {
+    for (let i = 0; i < 1; i = i + 1) {
+        let p = new int(0);
+        let q = new int(1);
+        with (let outer = 1 => use(*p)) { // TYP-0150
+            drop p;
+            with (let x = 1 => p = q, let y = 2 => let p = q) { // TYP-0021
+                continue;
+            }
+        }
+    }
+}
+
+/**
+ * A later cleanup declaration is absent when its initializer propagates.
+ *
+ * @return Presence after successful initialization.
+ */
+func prefix_try() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let x = 1 => use(*p), // TYP-0150
+          let y = maybe()? => let p = new int(1)) {} // TYP-0021
+    return true;
+}
+
+/**
+ * An unregistered cleanup declaration cannot shadow a pointer on a header jump.
+ *
+ * @param run Whether to execute the loop.
+ */
+func prefix_break(run: bool) {
+    let p = new int(0);
+    drop p;
+    while (run) {
+        with (let x = 1 => use(*p), break => null, // TYP-0150
+              let y = 2 => let p = new int(1)) {}
+    }
+}
+
+/**
+ * Preserve an actual dropped backedge after convergence.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to take the backedge.
+ * @param stop Whether to return early.
+ * @return Presence after a normal exit, or absence.
+ */
+func while_return(run: bool, gate: bool, stop: bool) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    with (let g = 1 => drop p) { // TYP-0062
+        while (run) {
+            if (stop) return true;
+            p = null;
+            if (gate) { q = null; drop q; drop p; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Preserve an actual dropped backedge after convergence.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to take the backedge.
+ * @param stop Whether to return early.
+ * @return Presence after a normal exit, or absence.
+ */
+func while_try(run: bool, gate: bool, stop: bool) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    with (let g = 1 => drop p) { // TYP-0062
+        while (run) {
+            maybe()?;
+            p = null;
+            if (gate) { q = null; drop q; drop p; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Preserve an actual dropped backedge after convergence.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to take the backedge.
+ * @param stop Whether to return early.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_return(run: bool, gate: bool, stop: bool) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    with (let g = 1 => drop p) { // TYP-0062
+        for (; run; ) {
+            if (stop) return true;
+            p = null;
+            if (gate) { q = null; drop q; drop p; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Preserve an actual dropped backedge after convergence.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to take the backedge.
+ * @param stop Whether to return early.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_try(run: bool, gate: bool, stop: bool) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    with (let g = 1 => drop p) { // TYP-0062
+        for (; run; ) {
+            maybe()?;
+            p = null;
+            if (gate) { q = null; drop q; drop p; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}

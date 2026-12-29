@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from l0_ast import Stmt, Block, LetStmt, AssignStmt, ExprStmt, IfStmt, WhileStmt, ReturnStmt, MatchArm, MatchStmt, CaseStmt, Expr, VarRef, VariantPattern, DropStmt, WildcardPattern, BreakStmt, ContinueStmt, ForStmt, WithStmt
 from l0_ast import FieldAccessExpr, ParenExpr, UnaryOp
-from l0_analysis import VarRefResolution
+from l0_analysis import CleanupExpressionContext, VarRefResolution
 from l0_locals import FunctionEnv
 from l0_resolve import resolve_symbol
 from l0_symbols import SymbolKind
@@ -14,8 +14,7 @@ from l0_check_expr import ExpressionInference
 from l0_check_liveness import ExpressionLiveness
 from l0_check_lookup import SemanticLookup
 from l0_check_patterns import PatternAnalysis
-from l0_check_state import CheckerState
-from l0_check_state import StmtFlow, LoopFlowCapture
+from l0_check_state import CheckerState, CleanupExit, ExitKind, LoopFlowCapture, StmtFlow
 
 
 @dataclass
@@ -29,42 +28,109 @@ class StatementFlow:
     patterns: PatternAnalysis
     state: CheckerState
 
-    def _capture_assignment_exit(self) -> None:
-        """Save liveness before a potentially skipped assignment commits."""
-        if (self.state._assignment_exits is not None and not self.state._suppress_liveness_diagnostics
-                and not self.state._next_stmt_unreachable):
-            self.state._assignment_exits.append((self.state._registered_items, self.state._clone_alive_scopes()))
+    def _capture_exit(self, kind: ExitKind = ExitKind.RETURN) -> None:
+        """Route an exit to the first loop or cleanup it reaches.
 
-    def _replay_assignment_exits(
-        self, stmt: WithStmt, exits: list[tuple[int, list[dict[str, bool]]]]
-    ) -> None:
-        """Check registered cleanups separately on propagating assignment paths.
+        Args:
+            kind: Pending control transfer. Propagation also returns.
+        """
+        if self.state._next_stmt_unreachable or self.state._suppress_liveness_diagnostics:
+            return
+        # Only loops inside the innermost active with are visible here.
+        if kind is not ExitKind.RETURN and self.state._loop_flow_capture_stack:
+            loop = self.state._loop_flow_capture_stack[-1]
+            states = loop.break_states if kind is ExitKind.BREAK else loop.continue_states
+            states.append(self.state._clone_alive_scopes())
+        elif self.state._cleanup_exits is not None:
+            self.state._cleanup_exits.append(
+                CleanupExit(kind, self.state._registered_items, self.state._clone_alive_scopes())
+            )
+
+    def _check_inline_cleanup(
+        self, stmt: WithStmt, registered: int, *, check_return_paths: bool = False
+    ) -> StmtFlow:
+        """Check registered inline cleanups in a fresh shared lexical scope.
+
+        Args:
+            stmt: With statement whose cleanup runs in reverse item order.
+            registered: Number of completed header items on this path.
+            check_return_paths: Whether to check the function's return paths.
+
+        Returns:
+            The first transfer from a registered cleanup, or fallthrough.
+        """
+        replay = self.state._liveness_diagnostics_only
+        semantic_replay = self.state._cleanup_semantic_replay
+        context = None
+        if registered < len(stmt.items):
+            context = self.state.analysis.inline_cleanup_contexts.setdefault(
+                (id(stmt), registered), CleanupExpressionContext()
+            )
+        recheck = context is not None and not context.checked
+        with self.state.analysis.cleanup_expression_context(context):
+            saved_types = self.state.expr_types
+            self.state.expr_types = self.state.analysis.expr_types
+            self.state._liveness_diagnostics_only = replay and not recheck
+            self.state._cleanup_semantic_replay = semantic_replay or (recheck and replay)
+            suppress = self.state._suppress_liveness_diagnostics
+            capture = self.state._loop_flow_capture_stack
+            self.state._push_scope()
+            try:
+                flow = StmtFlow.FALLTHROUGH
+                limit = registered
+                for index in reversed(range(limit)):
+                    item = stmt.items[index]
+                    if item.cleanup is None:
+                        continue
+                    dead = index >= registered or flow is not StmtFlow.FALLTHROUGH
+                    self.state._suppress_liveness_diagnostics = suppress or dead
+                    self.state._loop_flow_capture_stack = [] if dead else capture
+                    self.state._next_stmt_unreachable = False
+                    item_flow = self._check_stmt(item.cleanup, check_return_paths=check_return_paths)
+                    if not dead:
+                        flow = item_flow
+                    if flow is not StmtFlow.FALLTHROUGH and self.state._liveness_diagnostics_only:
+                        break
+                if recheck:
+                    context.checked = True
+                return flow
+            finally:
+                self.state._pop_scope()
+                self.state._suppress_liveness_diagnostics = suppress
+                self.state._loop_flow_capture_stack = capture
+                self.state._liveness_diagnostics_only = replay
+                self.state._cleanup_semantic_replay = semantic_replay
+                self.state.expr_types = saved_types
+
+    def _replay_cleanup_exits(self, stmt: WithStmt, exits: list[CleanupExit]) -> None:
+        """Check registered cleanups separately on each pending exit.
 
         Args:
             stmt: Enclosing with whose normal cleanup path has been checked.
-            exits: Registered item count and pre-store liveness for each exit.
+            exits: Control transfers and their saved binding states.
         """
         normal = self.state._alive_scopes
         unreachable = self.state._next_stmt_unreachable
         replay = self.state._liveness_diagnostics_only
         self.state._liveness_diagnostics_only = True
         try:
-            for registered, scopes in exits:
-                self.state._alive_scopes = scopes[:len(normal)]
+            for edge in exits:
+                self.state._alive_scopes = edge.scopes[:len(normal)]
                 self.state._next_stmt_unreachable = False
                 override = StmtFlow.FALLTHROUGH
                 if stmt.cleanup_body is not None:
+                    # Skipped nullable locals start at null. TYP-0156 guards
+                    # non-nullable ones. Both still shadow outer bindings.
+                    for item in stmt.items[edge.registered:]:
+                        if isinstance(item.init, LetStmt):
+                            self.state._alive_scopes[-1][item.init.name] = True
                     override = self._check_block(stmt.cleanup_body, check_return_paths=False)
                 else:
-                    for item in reversed(stmt.items[:registered]):
-                        if item.cleanup is not None:
-                            self.state._next_stmt_unreachable = False
-                            override = self._check_stmt(item.cleanup, check_return_paths=False)
-                            if override is not StmtFlow.FALLTHROUGH:
-                                break
-                if override is not StmtFlow.STOPS:
+                    override = self._check_inline_cleanup(stmt, edge.registered)
+                # Overrides have already recorded their own exit in the enclosing context.
+                if override is StmtFlow.FALLTHROUGH:
                     self.state._next_stmt_unreachable = False
-                    self._capture_assignment_exit()
+                    self._capture_exit(edge.kind)
         finally:
             self.state._alive_scopes = normal
             self.state._next_stmt_unreachable = unreachable
@@ -163,16 +229,25 @@ class StatementFlow:
             if update is not None:
                 saved_alive = self.state._clone_alive_scopes()
                 saved_unreachable = self.state._next_stmt_unreachable
+                saved_exits = self.state._cleanup_exits
+                saved_capture = self.state._loop_flow_capture_stack
+                self.state._cleanup_exits = None
+                self.state._loop_flow_capture_stack = []
                 self.state._next_stmt_unreachable = False
                 self._check_stmt(update)
+                self.state._cleanup_exits = saved_exits
+                self.state._loop_flow_capture_stack = saved_capture
                 self.state._alive_scopes = saved_alive
                 self.state._next_stmt_unreachable = saved_unreachable
             return []
         if update is None:
             return [[dict(scope) for scope in state] for state in states]
 
-        self.state._alive_scopes = self.state._meet_alive_state(*states)
+        # A continue can carry body-local shadows that are out of scope here.
+        self.state._alive_scopes = self.state._meet_alive_state(*states)[:len(self.state._alive_scopes)]
+        saved_unreachable = self.state._next_stmt_unreachable
         update_flow = self._check_stmt(update)
+        self.state._next_stmt_unreachable = saved_unreachable
         if update_flow is StmtFlow.FALLTHROUGH:
             return [self.state._clone_alive_scopes()]
         return []
@@ -209,34 +284,48 @@ class StatementFlow:
         update: Stmt | None = None,
     ) -> tuple[list[dict[str, bool]], LoopFlowCapture, list[list[dict[str, bool]]]]:
         """Converge loop-head liveness and diagnose later-iteration uses."""
-        head = self.state._clone_alive_scopes()
+        head = [dict(scope) for scope in pre_loop]
         saved_unreachable = self.state._next_stmt_unreachable
-        while True:
-            self.state._alive_scopes = [dict(scope) for scope in head]
-            old_suppress = self.state._suppress_diagnostics
-            old_liveness_only = self.state._liveness_diagnostics_only
-            self.state._suppress_diagnostics = True
-            self.state._liveness_diagnostics_only = True
-            try:
-                _, backedge_states, _ = self._check_loop_iteration(
-                    body,
-                    update=update,
-                )
-            finally:
-                self.state._liveness_diagnostics_only = old_liveness_only
-                self.state._suppress_diagnostics = old_suppress
-                self.state._next_stmt_unreachable = saved_unreachable
-            next_head = self.state._meet_alive_state(pre_loop, *backedge_states)
-            if next_head == head:
+        exits = self.state._cleanup_exits
+        capture_stack = self.state._loop_flow_capture_stack
+        # Intermediate states must not escape to enclosing cleanups or loops.
+        # Jumps inside the iteration still run their cleanups and form backedges.
+        self.state._cleanup_exits = []
+        self.state._loop_flow_capture_stack = []
+        try:
+            while True:
+                self.state._alive_scopes = [dict(scope) for scope in head]
+                old_suppress = self.state._suppress_diagnostics
+                old_liveness_only = self.state._liveness_diagnostics_only
+                self.state._suppress_diagnostics = True
+                self.state._liveness_diagnostics_only = True
+                try:
+                    _, backedge_states, _ = self._check_loop_iteration(
+                        body,
+                        update=update,
+                    )
+                finally:
+                    self.state._liveness_diagnostics_only = old_liveness_only
+                    self.state._suppress_diagnostics = old_suppress
+                    self.state._next_stmt_unreachable = saved_unreachable
+                next_head = self.state._meet_alive_state(pre_loop, *backedge_states)
+                self.state._cleanup_exits.clear()
+                if next_head == head:
+                    head = next_head
+                    break
                 head = next_head
-                break
-            head = next_head
+        finally:
+            self.state._cleanup_exits = exits
+            self.state._loop_flow_capture_stack = capture_stack
 
         self.state._alive_scopes = [dict(scope) for scope in head]
         old_liveness_only = self.state._liveness_diagnostics_only
         self.state._liveness_diagnostics_only = True
         try:
             if cond is not None:
+                # A later condition can propagate after the body or update dropped a binding.
+                if self.state._cleanup_exits is not None and self.liveness._expr_contains_try(cond, reachable_only=True):
+                    self._capture_exit()
                 self.expr._infer_expr(cond)
             capture, backedge_states, _ = self._check_loop_iteration(
                 body,
@@ -282,9 +371,15 @@ class StatementFlow:
                 if self.state._next_stmt_unreachable and not unreachable_warning_issued:
                     self.state._warn(stmt, "[TYP-0030] unreachable code")
                     unreachable_warning_issued = True
-                # Check the statement
+                # Nested statements can reset reachability. Keep exits from
+                # this dead subtree out of the enclosing cleanup.
+                saved_exits = self.state._cleanup_exits
+                if unreachable_before_stmt:
+                    self.state._cleanup_exits = None
                 stmt_flow = self._check_stmt(stmt, check_return_paths=check_or_not)
                 if unreachable_before_stmt:
+                    self.state._cleanup_exits = saved_exits
+                    self.state._next_stmt_unreachable = True
                     self.state._alive_scopes = pre_unreachable_alive
                     if active_capture is not None:
                         del active_capture.break_states[pre_break_count:]
@@ -323,9 +418,18 @@ class StatementFlow:
 
         if isinstance(stmt, ReturnStmt):
             self._check_return(stmt)
+            # Propagation and an explicit return share the same state here.
+            # A header return also has a distinct pre-registration exit.
+            self._capture_exit()
             if check_return_paths:
                 self.state._return_paths = True
             return StmtFlow.RETURNS
+
+        # Expressions cannot change local liveness. One snapshot covers every
+        # reachable `?` in these operands. A for-condition follows its initializer.
+        if (self.state._cleanup_exits is not None and not isinstance(stmt, ForStmt)
+                and self.liveness._stmt_contains_try(stmt, reachable_only=True)):
+            self._capture_exit()
 
         if isinstance(stmt, ExprStmt):
             self.expr._infer_expr(stmt.expr)
@@ -385,8 +489,6 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, AssignStmt):
-            if self.state._assignment_exits is not None and self.liveness._stmt_contains_try(stmt, reachable_only=True):
-                self._capture_assignment_exit()
             # A whole local names its slot without reading the old value.
             target = stmt.target
             while isinstance(target, ParenExpr):
@@ -432,7 +534,8 @@ class StatementFlow:
             return StmtFlow.FALLTHROUGH
 
         if isinstance(stmt, DropStmt):
-            var_ty = self.lookup._lookup_local(stmt.name)
+            scope_index = self.lookup._lookup_local_scope_index(stmt.name)
+            var_ty = self.state._local_scopes[scope_index][stmt.name] if scope_index is not None else None
             if var_ty is None:
                 if self.lookup._is_rejected_local(stmt.name):
                     return StmtFlow.FALLTHROUGH
@@ -448,6 +551,8 @@ class StatementFlow:
                 self.state._error(stmt, f"[TYP-0060] unknown variable '{stmt.name}'")
                 return StmtFlow.FALLTHROUGH
 
+            assert scope_index is not None
+            self.state._check_cleanup_header_ref(stmt, stmt.name, scope_index)
             is_ptr = isinstance(var_ty, PointerType)
             is_opt_ptr = isinstance(var_ty, NullableType) and isinstance(var_ty.inner, PointerType)
             if not (is_ptr or is_opt_ptr):
@@ -556,6 +661,9 @@ class StatementFlow:
                     init_returns = self.state._return_paths if check_return_paths else False
 
                 if stmt.cond:
+                    if (init_flow is StmtFlow.FALLTHROUGH and self.state._cleanup_exits is not None
+                            and self.liveness._stmt_contains_try(stmt, reachable_only=True)):
+                        self._capture_exit()
                     cond_ty = self.expr._infer_expr(stmt.cond)
                     if cond_ty is not None and not self.compat._is_bool(cond_ty):
                         self.state._error(stmt, "[TYP-0090] for loop condition must have type 'bool'")
@@ -566,7 +674,9 @@ class StatementFlow:
                     pre_break_count = len(active_capture.break_states) if active_capture is not None else 0
                     pre_continue_count = len(active_capture.continue_states) if active_capture is not None else 0
                     saved_unreachable = self.state._next_stmt_unreachable
+                    saved_exits = self.state._cleanup_exits
                     try:
+                        self.state._cleanup_exits = None
                         self.state._next_stmt_unreachable = False
                         self._check_loop_iteration(
                             stmt.body,
@@ -574,6 +684,7 @@ class StatementFlow:
                             check_return_paths=False,
                         )
                     finally:
+                        self.state._cleanup_exits = saved_exits
                         self.state._alive_scopes = [dict(scope) for scope in pre_loop_alive]
                         self.state._next_stmt_unreachable = saved_unreachable
                         if active_capture is not None:
@@ -790,102 +901,90 @@ class StatementFlow:
         if isinstance(stmt, WithStmt):
             # Type-check items sequentially in a new scope
             self.state._push_scope()
-            outer_exits = self.state._assignment_exits
+            outer_exits = self.state._cleanup_exits
             outer_registered = self.state._registered_items
-            exits: list[tuple[int, list[dict[str, bool]]]] = []
-            self.state._assignment_exits = exits
+            outer_capture = self.state._loop_flow_capture_stack
+            outer_suppress = self.state._suppress_liveness_diagnostics
+            exits: list[CleanupExit] = []
+            self.state._cleanup_exits = exits
             self.state._registered_items = 0
+            # A jump out of this with must run its cleanup before it reaches
+            # the enclosing loop. Nested loops still collect their own jumps.
+            self.state._loop_flow_capture_stack = []
             try:
-                seen_header_try = False
+                header_can_exit = False
                 maybe_uninit_nonnullable: set[str] = set()
-                header_returns = False
+                header_flow = StmtFlow.FALLTHROUGH
+                registered = len(stmt.items)
 
                 for item_index, item in enumerate(stmt.items):
                     init_has_try = self.liveness._stmt_contains_try(item.init, reachable_only=False)
-                    self._check_stmt(item.init, check_return_paths=check_return_paths)
+                    # Propagation precedes registration. Only a completed return
+                    # operand commits this item's inline cleanup.
+                    if isinstance(item.init, (ReturnStmt, BreakStmt, ContinueStmt)):
+                        if (isinstance(item.init, ReturnStmt) and item.cleanup is not None and init_has_try
+                                and self.liveness._stmt_contains_try(item.init, reachable_only=True)):
+                            self._capture_exit()
+                        self.state._registered_items = item_index + 1
+                    init_flow = self._check_stmt(item.init, check_return_paths=check_return_paths)
                     self.state._registered_items = item_index + 1
 
-                    if check_return_paths and isinstance(item.init, ReturnStmt):
-                        override = None
-                        if stmt.cleanup_body is None:
-                            for registered in reversed(stmt.items[:item_index + 1]):
-                                cleanup = registered.cleanup
-                                if isinstance(cleanup, ReturnStmt):
-                                    override = "return"
-                                    break
-                                if isinstance(cleanup, (BreakStmt, ContinueStmt)):
-                                    override = "loop"
-                                    break
-                        header_returns = override != "loop"
+                    if header_flow is StmtFlow.FALLTHROUGH and init_flow is not StmtFlow.FALLTHROUGH:
+                        header_flow = init_flow
+                        registered = item_index + 1
+                        self.state._next_stmt_unreachable = True
 
-                    if init_has_try:
-                        seen_header_try = True
-
-                    if isinstance(item.init, LetStmt):
-                        # If any prior (or current) header init can short-circuit via `?`,
-                        # this let may be uninitialized along that failure path.
-                        if seen_header_try:
-                            let_ty = self.state._local_scopes[-1].get(item.init.name)
-                            if let_ty is not None and not isinstance(let_ty, NullableType):
-                                maybe_uninit_nonnullable.add(item.init.name)
+                    if init_has_try or init_flow is not StmtFlow.FALLTHROUGH:
+                        header_can_exit = True
+                    if header_can_exit and isinstance(item.init, LetStmt):
+                        let_ty = self.state._local_scopes[-1].get(item.init.name)
+                        if let_ty is not None and not isinstance(let_ty, NullableType):
+                            maybe_uninit_nonnullable.add(item.init.name)
 
                 # Body in a nested scope
                 body_flow = self._check_block(stmt.body, check_return_paths=check_return_paths)
-                body_returns = self.state._return_paths if check_return_paths else False
+                pending = body_flow if header_flow is StmtFlow.FALLTHROUGH else header_flow
 
-                # Inline cleanups (=>) in reverse order (LIFO), only if reachable.
-                inline_override = None
-                for item in reversed(stmt.items):
-                    self.state._registered_items -= 1
-                    if item.cleanup is not None:
-                        cleanup_flow = self._check_stmt(item.cleanup, check_return_paths=check_return_paths)
-                        if inline_override is None:
-                            if cleanup_flow is StmtFlow.RETURNS:
-                                inline_override = "return"
-                            elif cleanup_flow is StmtFlow.STOPS:
-                                inline_override = "loop"
-
-                self.state._assignment_exits = outer_exits
+                # An exit from either form of cleanup targets the enclosing context.
+                self.state._cleanup_exits = outer_exits
                 self.state._registered_items = outer_registered
+                self.state._loop_flow_capture_stack = outer_capture
+                # Without fallthrough only the captured exits carry liveness.
+                if pending is not StmtFlow.FALLTHROUGH:
+                    self.state._suppress_liveness_diagnostics = True
+                    self.state._loop_flow_capture_stack = []
+
+                cleanup_flow = StmtFlow.FALLTHROUGH
+                if stmt.cleanup_body is None:
+                    cleanup_flow = self._check_inline_cleanup(
+                        stmt, registered, check_return_paths=check_return_paths
+                    )
+
                 # Cleanup body in the item scope (not body scope)
-                cleanup_body_returns = False
-                cleanup_body_flow = StmtFlow.FALLTHROUGH
                 if stmt.cleanup_body is not None:
                     header_scope_index = len(self.state._local_scopes) - 1
                     self.state._cleanup_header_ref_guard_stack.append((header_scope_index, maybe_uninit_nonnullable))
                     try:
-                        cleanup_body_flow = self._check_block(
+                        cleanup_flow = self._check_block(
                             stmt.cleanup_body,
                             check_return_paths=check_return_paths,
                         )
-                        cleanup_body_returns = self.state._return_paths if check_return_paths else False
                     finally:
                         self.state._cleanup_header_ref_guard_stack.pop()
 
+                self.state._suppress_liveness_diagnostics = outer_suppress
+                self.state._loop_flow_capture_stack = outer_capture
                 if exits:
-                    self._replay_assignment_exits(stmt, exits)
-                with_returns = False
+                    self._replay_cleanup_exits(stmt, exits)
+                if cleanup_flow is StmtFlow.FALLTHROUGH:
+                    cleanup_flow = pending
                 if check_return_paths:
-                    if cleanup_body_returns or inline_override == "return":
-                        self.state._return_paths = True
-                        with_returns = True
-                    elif inline_override == "loop":
-                        self.state._return_paths = False
-                    else:
-                        self.state._return_paths = header_returns or body_returns
-                        with_returns = self.state._return_paths
-                elif cleanup_body_flow is StmtFlow.RETURNS or inline_override == "return":
-                    with_returns = True
-                elif inline_override is None and body_flow is StmtFlow.RETURNS:
-                    with_returns = True
-
-                if with_returns:
-                    return StmtFlow.RETURNS
-                if inline_override == "loop" or cleanup_body_flow is StmtFlow.STOPS:
-                    return StmtFlow.STOPS
-                return StmtFlow.FALLTHROUGH
+                    self.state._return_paths = cleanup_flow is StmtFlow.RETURNS
+                return cleanup_flow
             finally:
-                self.state._assignment_exits = outer_exits
+                self.state._suppress_liveness_diagnostics = outer_suppress
+                self.state._loop_flow_capture_stack = outer_capture
+                self.state._cleanup_exits = outer_exits
                 self.state._registered_items = outer_registered
                 self.state._pop_scope()
 
@@ -898,8 +997,7 @@ class StatementFlow:
                 self.state._error(stmt, "[TYP-0110] 'break' statement not within a loop")
                 return StmtFlow.FALLTHROUGH
             else:
-                if self.state._loop_flow_capture_stack:
-                    self.state._loop_flow_capture_stack[-1].break_states.append(self.state._clone_alive_scopes())
+                self._capture_exit(ExitKind.BREAK)
                 self.state._next_stmt_unreachable = True
             return StmtFlow.STOPS
 
@@ -908,8 +1006,7 @@ class StatementFlow:
                 self.state._error(stmt, "[TYP-0120] 'continue' statement not within a loop")
                 return StmtFlow.FALLTHROUGH
             else:
-                if self.state._loop_flow_capture_stack:
-                    self.state._loop_flow_capture_stack[-1].continue_states.append(self.state._clone_alive_scopes())
+                self._capture_exit(ExitKind.CONTINUE)
                 self.state._next_stmt_unreachable = True
             return StmtFlow.STOPS
 

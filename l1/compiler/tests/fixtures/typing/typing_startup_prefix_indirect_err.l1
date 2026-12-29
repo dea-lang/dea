@@ -1,0 +1,48 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_prefix_indirect_err;
+
+type IntCall = func(int?) -> bool;
+type PointerCall = func(int*?) -> bool;
+let dispatch: IntCall = fetch();
+let entry: bool? = run(null);
+let callback: IntCall = known_int;
+
+/**
+ * Read a callable whose initializer is pending.
+ *
+ * @return The pending callable.
+ */
+func fetch() -> IntCall { return callback; } // TYP-0055
+
+/**
+ * Supply a compatible integer callback after initialization.
+ *
+ * @param value Possibly absent value.
+ * @return Presence.
+ */
+func known_int(value: int?) -> bool { return true; }
+
+/**
+ * Supply the different callable selected by a full cleanup.
+ *
+ * @param value Possibly absent pointer.
+ * @return Presence.
+ */
+func known_pointer(value: int*?) -> bool { return true; }
+
+/**
+ * Keep the indirect call's signature from its executed registration prefix.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func run(gate: bool?) -> bool? {
+    with (let first = 1 => alias(null), // TYP-0055
+          let second = 1 => let alias = dispatch,
+          gate? => let dispatch = known_pointer) {} // TYP-0025
+    return true;
+}

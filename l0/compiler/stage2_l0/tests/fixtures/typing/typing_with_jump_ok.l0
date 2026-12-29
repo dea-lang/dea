@@ -1,0 +1,188 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_jump_ok;
+
+/**
+ * Supply an inferred nullable local.
+ *
+ * @return A null pointer.
+ */
+func optional() -> int*? { return null; }
+
+/**
+ * Cleanup can drop a predeclared nullable shadow before its initializer.
+ *
+ * @param v Possibly absent first item.
+ * @return The first value, or absence.
+ */
+func shadow(v: bool?) -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let b = v?, let p = optional()) { // TYP-0021
+        return b;
+    } cleanup {
+        drop p;
+    }
+}
+
+/**
+ * A later registration cannot run on an earlier header jump.
+ *
+ * @return Number of completed cleanup actions.
+ */
+func prefix() -> int {
+    let count = 0;
+    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let g = 1 => count = count + 1, continue => count = count + 2, let b = 2 => drop p) {}
+    }
+    for (let i = 0; i < 2; i = i + 1) {
+        with (break => count = count + 1, let b = 2 => return 99) {}
+    }
+    return count;
+}
+
+/**
+ * The nested cleanup revives the pointer before outer cleanup and loop exit.
+ *
+ * @return Value read by each outer cleanup.
+ */
+func revived() -> int {
+    let p = new int(0);
+    let sum = 0;
+    for (let i = 0; i < 2; i = *p) {
+        with (let outer = 1 => sum = sum + *p) {
+            with (let inner = 2 => p = new int(i + 1)) {
+                drop p;
+                if (i == 0) continue;
+                break;
+            }
+        }
+    }
+    drop p;
+    return sum;
+}
+
+/**
+ * Inner loop control must stay inside the with. A cleanup can also
+ * replace a break with a continue before it reaches the loop.
+ *
+ * @return The number of completed iterations.
+ */
+func local_loop() -> int {
+    let p = new int(0);
+    let count = 0;
+    with (let g = 1 => drop p) {
+        drop p;
+        for (let i = 0; i < 2; i = i + 1) {
+            if (i == 0) continue;
+            with (let h = 2 => null) { break; }
+        }
+        p = new int(1);
+    }
+    for (let j = 0; j < 2; j = j + 1) {
+        count = count + 1;
+        with (break => continue) {}
+    }
+    return count;
+}
+
+/**
+ * Supply a failing pointer initializer.
+ *
+ * @return Absence.
+ */
+func missing() -> int*? { return null; }
+
+/**
+ * The failed initializer's own nullable binding is already visible.
+ *
+ * @return Presence after successful initialization.
+ */
+func current_shadow() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let p: int*? = missing()?) {} cleanup { // TYP-0021
+        drop p;
+    }
+    return true;
+}
+
+/**
+ * A jump from a header still runs the block cleanup on the nullable shadow.
+ */
+func jump_shadow() {
+    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 1; i = i + 1) {
+        with (break, let p: int*? = null) {} cleanup { // TYP-0021
+            drop p;
+        }
+    }
+}
+
+/**
+ * Cleanup on a nested jump can replace the jump with a return.
+ *
+ * @return The value chosen by the inner cleanup.
+ */
+func override_jump() -> int {
+    let p = new int(0);
+    for (let i = 0; i < 1; i = i + 1) {
+        with (let outer = 1 => drop p) {
+            with (let inner = 2 => return 7) { continue; }
+        }
+    }
+    drop p;
+    return 0;
+}
+
+/**
+ * Dropping a shadow on break must leave the outer pointer live.
+ *
+ * @return The sum of both outer values.
+ */
+func break_shadow() -> int {
+    let p = new int(3);
+    while (true) {
+        with (let p = new int(1) => drop p) { break; } // TYP-0021
+    }
+    let sum = *p;
+    drop p;
+
+    let q = new int(4);
+    for (; true; ) {
+        let q = new int(2); // TYP-0021
+        with (let g = 1 => drop q) { break; }
+    }
+    sum = sum + *q;
+    drop q;
+    while (true) {
+        with (let r = new int(5), break) {} cleanup {
+            drop r;
+        }
+    }
+    return sum;
+}
+
+/**
+ * Exercise the accepted paths under the runtime pointer checks.
+ *
+ * @return Zero for the expected cleanup order.
+ */
+func main() -> int {
+    if (shadow(null) != null) return 1;
+    if (!(shadow(true) as bool)) return 2;
+    if (prefix() != 7) return 3;
+    if (revived() != 3) return 4;
+    if (local_loop() != 2) return 5;
+    if (current_shadow() != null) return 6;
+    jump_shadow();
+    if (override_jump() != 7) return 7;
+    if (break_shadow() != 7) return 8;
+    return 0;
+}

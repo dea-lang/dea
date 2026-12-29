@@ -43,7 +43,8 @@ func analysis_analyze_driver_state(driver_state: DriverState*, cfg: LogConfig*) 
             null,
             spm_create(),
             sim_create(),
-            spm_create()
+            spm_create(),
+            ""
         );
         for (let i = 0; i < driver_diag_count(driver_state); i = i + 1) {
             diag_copy(result.diags, driver_diag_get(driver_state, i));

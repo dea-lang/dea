@@ -72,7 +72,8 @@ func analysis_analyze_entry(search_paths: SourceSearchPaths*, entry_module: stri
         null,
         spm_create(),
         sim_create(),
-        spm_create()
+        spm_create(),
+        ""
     );
     analysis_copy_driver_diags(result.diags, driver_state);
 

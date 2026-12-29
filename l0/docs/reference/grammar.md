@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -446,13 +446,18 @@ Cleanup is guaranteed to run at block end and before any early exit (`return`, `
 Cleanup statements are also guaranteed to run before any early exit from header initializers, including short-circuits
 via `?` if the header expressions use that operator.
 
-For the inline form, header statements are evaluated in declaration order, and if a header statement short-circuits via
-`?` only the cleanup statements corresponding to successfully completed header statements are run.
+The inline form registers each cleanup after its header statement completes. A header `return`, `break` or `continue`
+registers its own cleanup before control transfers. If `?` propagates during evaluation, including in a return operand,
+only earlier statements have registered cleanups.
 
-Additional `cleanup`-block safety rule, enforced by the type checker:
+Inline cleanup statements share a child scope below the header. A local declaration becomes visible to subsequent
+cleanup statements in execution order and goes out of scope before any enclosing cleanup runs. Each reachable
+registration prefix is checked with its own visible declarations and expression types. An unregistered cleanup
+declaration cannot shadow a binding used by an earlier cleanup.
 
-- If header initializers may short-circuit via `?`, cleanup must not reference non-nullable header variables that may be
-  uninitialized on those failure paths. Use nullable header types for variables that cleanup needs to inspect.
+A `cleanup` block runs even if the first initializer fails. Nullable header variables start at `null` before evaluation.
+If `?`, `return`, `break` or `continue` can skip initialization of a non-nullable header variable, the block cannot
+read, assign or drop that variable (`TYP-0156`). Use a nullable header type or an inline cleanup in that case.
 
 ## 6. Expressions
 

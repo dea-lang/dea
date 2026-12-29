@@ -1,0 +1,126 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_const_prefix_err;
+
+const NEVER: bool = false;
+const ALWAYS: bool = true;
+let DYNAMIC: bool = false;
+let observed: int = 0;
+
+/**
+ * A true constant keeps conjunction propagation reachable.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func reachable_and(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => ALWAYS && gate?,
+              gate? => let ALWAYS = false) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p; // TYP-0150
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * A false constant keeps disjunction propagation reachable.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func reachable_or(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => NEVER || gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p; // TYP-0150
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * A visible parameter keeps its Boolean value dynamic.
+ *
+ * @param gate Header outcome.
+ * @param NEVER Dynamic local shadow.
+ * @return Presence or absence.
+ */
+func dynamic_local(gate: bool?, NEVER: bool) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => NEVER && gate?,
+              gate? => let another = true) {
+            p = q;
+        }
+    } cleanup {
+        observed = *p; // TYP-0150
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * A mutable module binding keeps its Boolean value dynamic.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func mutable_module(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => DYNAMIC && gate?,
+              gate? => let DYNAMIC = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p; // TYP-0150
+        drop q;
+    }
+    return true;
+}
+
+/**
+ * Skipping propagation must preserve an explicit cleanup return.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func explicit_return(gate: bool?) -> bool? {
+    let p = new int(1);
+    let q = new int(2);
+    drop p;
+    with (let guard = 1) {
+        with (let first = 1 => p = q,
+              let second = 1 => return NEVER && gate?,
+              gate? => let NEVER = true) { // TYP-0025
+            p = q;
+        }
+    } cleanup {
+        observed = *p; // TYP-0150
+        drop q;
+    }
+}

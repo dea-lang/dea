@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -381,11 +381,33 @@ Current compiler behavior:
 - drop liveness is definite across loop fixed points; `if`, `match`, and `case` alternatives start from the same
   incoming state and meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives
   only the selected binding after a successful store. A qualified store cannot revive a same-named local. If either
-  operand propagates absence, the registered `with` cleanups observe the state before replacement. A `?` in a skipped
-  operand of `&&` or `||` creates no cleanup path. When the operand might run, its propagation path still counts
+  operand propagates absence, the registered `with` cleanups observe the state before replacement
+- declarations in inline cleanup share a child scope in LIFO execution order. Each exit checks that scope independently.
+  Bindings and expression types reflect only the registered prefix; an unregistered declaration cannot shadow a binding.
+  A shadow declared there cannot revive or drop the outer binding. Only settled loop states contribute exits to
+  enclosing cleanups and loops
+- module startup checks reads and calls in every reachable cleanup prefix with those same bindings and expression types.
+  A declaration in a later cleanup cannot hide a premature module read or change the signature of an earlier indirect
+  call. Cleanup after an overriding transfer and header items after an early exit contribute no startup dependencies
+- propagation runs cleanup with the binding state at the `?`. If a condition propagates, cleanup runs before either
+  branch can revive a dropped pointer. The same rule applies in initializers, standalone expressions, `case` and `match`
+  scrutinees, updates, return operands and nested cleanups. A loop condition sees the state after initialization and
+  again after each iteration. If a `with` header item propagates, only earlier inline cleanups have been registered,
+  even when the item is a `return`. A block cleanup runs even if the first item fails
+- a `?` in a skipped operand of `&&` or `||` creates no cleanup path. The checker recognizes Boolean literals and named
+  constants, identity casts, negation, Boolean equality and inequality, and nested logical operators. When the operand
+  might run, its propagation path still counts
+- a named Boolean gate in inline cleanup uses the declarations visible in the registered prefix. An unregistered cleanup
+  shadow leaves the module constant visible. Local and mutable module values remain dynamic
 - abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it, and inline cleanup is LIFO
+- a `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
+  never register. In block cleanup, a nullable header local whose initializer did not finish starts as `null`. Assigning
+  or dropping that local leaves a shadowed outer binding unchanged
+- a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
+  cleanup. A jump to a loop wholly inside the body leaves that `with` active
 - a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop
-  inside the `with` body
+  inside the `with` body. The jump carries the binding state at that return, including any changes made by cleanup. A
+  dropped pointer stays dropped until revived
 
 ## 9. Validation and Bug Reporting
 

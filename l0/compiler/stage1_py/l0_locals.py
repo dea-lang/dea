@@ -240,9 +240,6 @@ class LocalScopeResolver:
         for item in stmt.items:
             # Visit init statement in the header scope
             self._visit_stmt(item.init, header_scope)
-            # Cleanup expressions are visited in header scope too (they see
-            # all items declared so far including the current one)
-            # No new bindings from cleanup
 
         # Body gets a nested scope under the header scope
         body_scope = Scope(parent=header_scope)
@@ -254,6 +251,11 @@ class LocalScopeResolver:
             cleanup_scope = Scope(parent=header_scope)
             self._block_scopes[id(stmt.cleanup_body)] = cleanup_scope
             self._visit_block(stmt.cleanup_body, cleanup_scope)
+        else:
+            inline_scope = Scope(parent=header_scope)
+            for item in reversed(stmt.items):
+                if item.cleanup is not None:
+                    self._visit_stmt(item.cleanup, inline_scope)
 
     def _visit_match_arm(self, arm: MatchArm, parent_scope: Scope) -> None:
         """Visit a match arm and create its child scope."""

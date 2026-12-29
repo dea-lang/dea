@@ -37,6 +37,7 @@ struct AnalysisResult {
     expr_types: StringPtrMap*;         // key (module::expr_id) -> Type*
     var_ref_resolution: StringIntMap*; // key (module::expr_id) -> VarRefResolution
     intrinsic_targets: StringPtrMap*;  // key (module::expr_id) -> Type*
+    expression_context: string;      // Empty for ordinary expression metadata.
 }
 
 /**
@@ -189,6 +190,81 @@ func analysis_expr_key(module_name: string, expr_id: ExprId) -> string {
 }
 
 /**
+ * Build the metadata key for one partially registered inline cleanup.
+ *
+ * @param module_name Owning module.
+ * @param stmt_id With statement identity.
+ * @param registered Number of completed header items.
+ * @return Stable cleanup context key.
+ */
+func analysis_cleanup_key(module_name: string, stmt_id: StmtId, registered: int) -> string {
+    return module_name + "::cleanup::" + int_to_string(stmt_id) + "::" + int_to_string(registered);
+}
+
+/**
+ * Build an expression key in the active cleanup context.
+ *
+ * @param self Analysis result selecting the context.
+ * @param module_name Owning module.
+ * @param expr_id Expression identity.
+ * @return Context-specific key, or the ordinary expression key.
+ */
+func analysis_context_expr_key(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> string {
+    let key = analysis_expr_key(module_name, expr_id);
+    if (self.expression_context != "") return key + "@" + self.expression_context;
+    return key;
+}
+
+/**
+ * Read borrowed expression metadata with fallback for declarations outside cleanup.
+ *
+ * @param self Analysis result selecting the context.
+ * @param map Metadata map to inspect.
+ * @param module_name Owning module.
+ * @param expr_id Expression identity.
+ * @return Borrowed metadata value, or null when absent.
+ */
+func analysis_context_ptr(self: AnalysisResult*, map: StringPtrMap*, module_name: string, expr_id: ExprId) -> void*? {
+    if (self.expression_context != "") {
+        let local = spm_get(map, analysis_context_expr_key(self, module_name, expr_id));
+        if (local != null) return local;
+    }
+    return spm_get(map, analysis_expr_key(module_name, expr_id));
+}
+
+/**
+ * Retain a flow-proven Boolean gate for lowering, including an unknown override.
+ *
+ * @param self Analysis result selecting the expression context.
+ * @param module_name Owning module.
+ * @param expr_id Boolean operand.
+ * @param known Known result, or null when either result remains possible.
+ */
+func analysis_set_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId, known: bool?) {
+    let code = 2;
+    if (known != null) {
+        code = 0;
+        if (known as bool) code = 1;
+    }
+    sim_put(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool", code);
+}
+
+/**
+ * Read a Boolean gate proved by flow analysis in the selected expression context.
+ *
+ * @param self Analysis result selecting the expression context.
+ * @param module_name Owning module.
+ * @param expr_id Boolean operand.
+ * @return Known result, or null when no proof is available.
+ */
+func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
+    let value = sim_get(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool");
+    if (value == null) value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id) + "::bool");
+    if (value == null || (value as int) == 2) return null;
+    return (value as int) == 1;
+}
+
+/**
  * Return a cloned resolved expression type when present.
  *
  * @param self Analysis result to inspect.
@@ -197,7 +273,7 @@ func analysis_expr_key(module_name: string, expr_id: ExprId) -> string {
  * @return Cloned expression type, or `null` when absent.
  */
 func analysis_get_expr_type(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> Type*? {
-    let value = spm_get(self.expr_types, analysis_expr_key(module_name, expr_id));
+    let value = analysis_context_ptr(self, self.expr_types, module_name, expr_id);
     if (value == null) {
         return null;
     }
@@ -213,7 +289,7 @@ func analysis_get_expr_type(self: AnalysisResult*, module_name: string, expr_id:
  * @return Cloned target type, or `null` when absent.
  */
 func analysis_get_intrinsic_target(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> Type*? {
-    let value = spm_get(self.intrinsic_targets, analysis_expr_key(module_name, expr_id));
+    let value = analysis_context_ptr(self, self.intrinsic_targets, module_name, expr_id);
     if (value == null) {
         return null;
     }
@@ -229,7 +305,10 @@ func analysis_get_intrinsic_target(self: AnalysisResult*, module_name: string, e
  * @return Stored resolution kind as an `int`, or `null` when absent.
  */
 func analysis_get_var_ref_resolution(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> int? {
-    let value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id));
+    let value = sim_get(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id));
+    if (value == null && self.expression_context != "") {
+        value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id));
+    }
     if (value == null) {
         return null;
     }
@@ -329,7 +408,7 @@ func analysis_storage_root(self: AnalysisResult*, module_name: string, arena: Ex
     if (kind == ord(EX_VAR_REF) || (kind == ord(EX_UNARY) && expr.text_value == "*")) return expr_id;
     if (kind == ord(EX_PAREN)) return analysis_storage_root(self, module_name, arena, expr.expr_a);
     if (kind == ord(EX_FIELD)) {
-        let base = spm_get(self.expr_types, analysis_expr_key(module_name, expr.expr_a));
+        let base = analysis_context_ptr(self, self.expr_types, module_name, expr.expr_a);
         if (base == null) return -1;
         let ty = base as Type*;
         if (ord(ty.kind) == ord(TY_POINTER)) return expr_id;

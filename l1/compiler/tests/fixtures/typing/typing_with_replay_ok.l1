@@ -1,0 +1,338 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_replay_ok;
+
+/**
+ * Return a possibly absent value.
+ *
+ * @param value Supplied value.
+ * @return The supplied value.
+ */
+func maybe(value: bool?) -> bool? { return value; }
+
+/**
+ * Drop the cleanup-local shadow once and keep the enclosing binding live.
+ * @return The pending result or absence.
+ */
+func inline_return() -> bool? {
+    let p: int*? = null;
+    with (let outer = 1 => drop p) {
+        with (let x = 1 => drop p, let y = 2 => let p: int*? = null) { // TYP-0021
+            return true;
+        }
+    }
+}
+
+/**
+ * Drop the cleanup-local shadow once and keep the enclosing binding live.
+
+ * @param value Possibly absent value.
+ * @return The pending result or absence.
+ */
+func inline_try(value: bool?) -> bool? {
+    let p: int*? = null;
+    with (let outer = 1 => drop p) {
+        with (let x = 1 => drop p, let y = 2 => let p: int*? = null) { // TYP-0021
+            maybe(value)?; return true;
+        }
+    }
+}
+
+/**
+ * Drop the cleanup-local shadow once and keep the enclosing binding live.
+ */
+func inline_break() {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p: int*? = null;
+        with (let outer = 1 => drop p) {
+            with (let x = 1 => drop p, let y = 2 => let p: int*? = null) { // TYP-0021
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * Drop the cleanup-local shadow once and keep the enclosing binding live.
+ */
+func inline_continue() {
+    for (let i = 0; i < 2; i = i + 1) {
+        let p: int*? = null;
+        with (let outer = 1 => drop p) {
+            with (let x = 1 => drop p, let y = 2 => let p: int*? = null) { // TYP-0021
+                continue;
+            }
+        }
+    }
+}
+
+/**
+ * A cleanup-local declaration remains visible to a later cleanup return.
+ *
+ * @return The replacing result.
+ */
+func replacing_return() -> int {
+    let p: int*? = null;
+    with (let outer = 1 => drop p) {
+        with (let x = 1 => return 7, let y = 2 => drop p, let z = 3 => let p: int*? = null) { // TYP-0021
+            return 0;
+        }
+    }
+}
+
+/**
+ * Read the outer binding before a later cleanup introduces its shadow.
+ *
+ * @return The replacing result.
+ */
+func declaration_order() -> int {
+    let p = new int(3);
+    with (let outer = 1 => drop p) {
+        with (let x = 1 => let p: int*? = null, let y = 2 => use(*p)) { // TYP-0021
+            return 0;
+        }
+    }
+}
+
+/**
+ * Observe the selected pointer.
+ *
+ * @param value Read value.
+ */
+func use(value: int) {}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func while_return(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        while (run && i < 2) {
+            i = i + 1;
+            if (stop) return true;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func while_try(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        while (run && i < 2) {
+            i = i + 1;
+            maybe(value)?;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func while_condition(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        while (run && i < 2 && maybe(value)?) {
+            i = i + 1;
+            null;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_return(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        for (; run && i < 2; null) {
+            i = i + 1;
+            if (stop) return true;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_try(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        for (; run && i < 2; null) {
+            i = i + 1;
+            maybe(value)?;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_condition(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        for (; run && i < 2 && maybe(value)?; null) {
+            i = i + 1;
+            null;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Export only the settled loop state to the enclosing cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param gate Whether to continue.
+ * @param stop Whether to return early.
+ * @param value Possibly absent value.
+ * @return Presence after a normal exit, or absence.
+ */
+func for_update(run: bool, gate: bool, stop: bool, value: bool?) -> bool? {
+    let p: int*? = null;
+    let q: int*? = null;
+    let i = 0;
+    let flag = false;
+    with (let g = 1 => drop p) {
+        for (; run && i < 2; flag = maybe(value)?) {
+            i = i + 1;
+            null;
+            if (gate) { q = null; drop q; p = null; continue; }
+            drop p;
+            break;
+        }
+        p = null;
+    }
+    return true;
+}
+
+/**
+ * Execute the accepted paths with runtime pointer checks.
+ *
+ * @return Zero for the expected cleanup and propagation behavior.
+ */
+func main() -> int {
+    if (!(inline_return() as bool)) return 1;
+    if (inline_try(null) != null) return 2;
+    if (!(inline_try(true) as bool)) return 3;
+    inline_break();
+    inline_continue();
+    if (replacing_return() != 7) return 4;
+    if (declaration_order() != 0) return 5;
+    if (!(while_return(false, false, false, null) as bool)) return 6;
+    if (!(while_return(true, true, false, true) as bool)) return 7;
+    if (!(while_return(true, false, false, true) as bool)) return 8;
+    if (!(while_return(true, false, true, null) as bool)) return 9;
+    if (!(while_try(false, false, false, null) as bool)) return 6;
+    if (!(while_try(true, true, false, true) as bool)) return 7;
+    if (!(while_try(true, false, false, true) as bool)) return 8;
+    if (while_try(true, true, false, null) != null) return 9;
+    if (!(while_condition(false, false, false, null) as bool)) return 6;
+    if (!(while_condition(true, true, false, true) as bool)) return 7;
+    if (!(while_condition(true, false, false, true) as bool)) return 8;
+    if (while_condition(true, true, false, null) != null) return 9;
+    if (!(for_return(false, false, false, null) as bool)) return 6;
+    if (!(for_return(true, true, false, true) as bool)) return 7;
+    if (!(for_return(true, false, false, true) as bool)) return 8;
+    if (!(for_return(true, false, true, null) as bool)) return 9;
+    if (!(for_try(false, false, false, null) as bool)) return 6;
+    if (!(for_try(true, true, false, true) as bool)) return 7;
+    if (!(for_try(true, false, false, true) as bool)) return 8;
+    if (for_try(true, true, false, null) != null) return 9;
+    if (!(for_condition(false, false, false, null) as bool)) return 6;
+    if (!(for_condition(true, true, false, true) as bool)) return 7;
+    if (!(for_condition(true, false, false, true) as bool)) return 8;
+    if (for_condition(true, true, false, null) != null) return 9;
+    if (!(for_update(false, false, false, null) as bool)) return 6;
+    if (!(for_update(true, true, false, true) as bool)) return 7;
+    if (!(for_update(true, false, false, true) as bool)) return 8;
+    if (for_update(true, true, false, null) != null) return 9;
+    return 0;
+}

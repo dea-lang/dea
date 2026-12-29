@@ -105,6 +105,7 @@ struct StartupCheck {
     boundary: string?;
     opaque_source: string?; // A provider can supply a callable without taking its address here.
     indirect: VectorBase*; // Owned StartupCall records for indirect calls.
+    reported: StringSet*; // Diagnostic identity within one initializer.
 }
 
 /**
@@ -114,6 +115,21 @@ struct StartupCall {
     body: StmtId;
     path: string;
     site: ExprId;
+    context: string;
+}
+
+/**
+ * Diagnose a startup dependency once across its cleanup registration prefixes.
+ *
+ * @param self Current startup traversal.
+ * @param id Expression that caused the diagnostic.
+ * @param message Diagnostic text including the initializer call path.
+ */
+func startup_error(self: StartupCheck*, id: ExprId, message: string) {
+    let checker = self.checker;
+    if (!ss_add(self.reported, etc_key(checker.current_module, id) + "::" + message)) return;
+    let expr = expr_arena_get(self.arena, id);
+    etc_diag_error(checker, "TYP-0055", message, (checker.current_unit as DriverUnit*).path, expr.span);
 }
 
 /**
@@ -167,7 +183,7 @@ func startup_call(self: StartupCheck*, sym: Symbol*, path: string) {
     }
     if (!ss_add(self.visited, sym.name)) return;
     let decl = sym.decl_ptr as FuncDecl*;
-    ptr_vec_push(self.work, new StartupCall(decl.body, path + " -> " + sym.name, -1) as void*);
+    ptr_vec_push(self.work, new StartupCall(decl.body, path + " -> " + sym.name, -1, "") as void*);
 }
 
 /**
@@ -187,8 +203,8 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
         let sym = target as Symbol*;
         if (ord(sym.kind) == ord(SYM_LET) && sym.module_name == checker.current_module &&
             ss_has(self.pending, sym.name)) {
-            etc_diag_error(checker, "TYP-0055", "premature module binding read during initialization: " +
-                path + " -> " + sym.name, (checker.current_unit as DriverUnit*).path, expr.span);
+            startup_error(self, id, "premature module binding read during initialization: " +
+                path + " -> " + sym.name);
         }
         if (ord(sym.kind) == ord(SYM_LET) && sym.module_name != checker.current_module &&
             startup_may_carry_callback(sym.resolved_type)) {
@@ -208,21 +224,21 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
         if (dea_is_intrinsic_symbol(target, "sizeof")) return;
         if (dea_is_intrinsic_symbol(target, "len")) {
             let arg = id_vec_get(expr.ids as VectorBase*, 0);
-            let ty = spm_get(checker.result.expr_types, etc_key(checker.current_module, arg));
+            let ty = analysis_context_ptr(checker.result, checker.result.expr_types, checker.current_module, arg);
             if (ty != null && ord((ty as Type*).kind) == ord(TY_ARRAY)) return;
         }
         if (target == null || ord((target as Symbol*).kind) == ord(SYM_LET)) {
             startup_expr(self, expr.expr_a, path);
-            ptr_vec_push(self.indirect, new StartupCall(-1, path + " -> indirect call", id) as void*);
+            ptr_vec_push(self.indirect, new StartupCall(-1, path + " -> indirect call", id,
+                checker.result.expression_context) as void*);
         } else if (!dea_is_symbol(target) && ord((target as Symbol*).kind) == ord(SYM_FUNC)) {
             startup_call(self, target as Symbol*, path);
         }
     } else {
         startup_expr(self, expr.expr_a, path);
         if (ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
-            let left = etc_const_bool_flow(checker, expr.expr_a);
-            if ((expr.text_value == "&&" && ord(left) == ord(CONST_BOOL_FALSE)) ||
-                (expr.text_value == "||" && ord(left) == ord(CONST_BOOL_TRUE))) return;
+            let left = etc_known_bool(checker, expr.expr_a);
+            if (left != null && (left as bool) == (expr.text_value == "||")) return;
         }
         startup_expr(self, expr.expr_b, path);
         startup_expr(self, expr.expr_c, path);
@@ -233,6 +249,72 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
             startup_expr(self, id_vec_get(args, i), path);
         }
     }
+}
+
+/**
+ * Visit one registered inline cleanup sequence in its expression context.
+ *
+ * @param self Current startup traversal.
+ * @param owner With statement identity.
+ * @param items Header items in source order.
+ * @param registered Number of committed header items on this path.
+ * @param path Call chain from the initializer.
+ */
+func startup_inline_cleanup(self: StartupCheck*, owner: StmtId, items: VectorBase*, registered: int, path: string) {
+    let result = self.checker.result;
+    let saved = result.expression_context;
+    result.expression_context = "";
+    let key = analysis_cleanup_key(self.checker.current_module, owner, registered);
+    if (sim_has(result.var_ref_resolution, key)) result.expression_context = key;
+    for (let i = registered - 1; i >= 0; i = i - 1) {
+        let item = ptr_vec_get(items, i) as WithItem*;
+        if (!item.has_cleanup) continue;
+        startup_stmt(self, item.cleanup_stmt, path);
+        let cleanup_node = stmt_arena_get((self.checker.current_unit as DriverUnit*).parse_result.stmt_arena,
+            item.cleanup_stmt);
+        if (ord(cleanup_node.kind) == ord(ST_RETURN) || ord(cleanup_node.kind) == ord(ST_BREAK) ||
+            ord(cleanup_node.kind) == ord(ST_CONTINUE)) break;
+    }
+    result.expression_context = saved;
+}
+
+/**
+ * Visit reachable header statements, the body and every typed cleanup prefix.
+ *
+ * @param self Current startup traversal.
+ * @param owner With statement identity.
+ * @param stmt With statement containing header and cleanup operations.
+ * @param path Call chain from the initializer.
+ */
+func startup_with(self: StartupCheck*, owner: StmtId, stmt: StmtNode*, path: string) {
+    let result = self.checker.result;
+    let saved = result.expression_context;
+    result.expression_context = "";
+    let items = stmt.with_items as VectorBase*;
+    let registered = 0;
+    let stopped = false;
+    for (let i = 0; i < vec_size(items); i = i + 1) {
+        let item = ptr_vec_get(items, i) as WithItem*;
+        startup_stmt(self, item.init, path);
+        registered = i + 1;
+        let init = stmt_arena_get((self.checker.current_unit as DriverUnit*).parse_result.stmt_arena, item.init);
+        if (ord(init.kind) == ord(ST_RETURN) || ord(init.kind) == ord(ST_BREAK) ||
+            ord(init.kind) == ord(ST_CONTINUE)) {
+            stopped = true;
+            break;
+        }
+    }
+    if (!stopped) startup_stmt(self, stmt.stmt_a, path);
+    if (stmt.stmt_b >= 0) {
+        startup_stmt(self, stmt.stmt_b, path);
+    } else {
+        for (let prefix = 0; prefix < registered; prefix = prefix + 1) {
+            let key = analysis_cleanup_key(self.checker.current_module, owner, prefix);
+            if (sim_has(result.var_ref_resolution, key)) startup_inline_cleanup(self, owner, items, prefix, path);
+        }
+        startup_inline_cleanup(self, owner, items, registered, path);
+    }
+    result.expression_context = saved;
 }
 
 /**
@@ -250,6 +332,10 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
     let locals = checker.result.locals_result as LocalsResult*;
     if (sim_has(locals.dead_statements, etc_key(checker.current_module, id))) return;
     let stmt = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, id);
+    if (ord(stmt.kind) == ord(ST_WITH)) {
+        startup_with(self, id, stmt, path);
+        return;
+    }
     if (ord(stmt.kind) != ord(ST_ASSIGN) ||
         ord(expr_arena_get(self.arena, etc_unwrap_paren_expr_id(checker, stmt.expr_a)).kind) != ord(EX_VAR_REF)) {
         startup_expr(self, stmt.expr_a, path);
@@ -258,7 +344,11 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
     if (stmt.ids != null) {
         let ids = stmt.ids as VectorBase*;
         for (let i = 0; i < vec_size(ids); i = i + 1) {
-            startup_stmt(self, id_vec_get(ids, i), path);
+            let child_id = id_vec_get(ids, i);
+            startup_stmt(self, child_id, path);
+            let child = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, child_id);
+            if (ord(child.kind) == ord(ST_RETURN) || ord(child.kind) == ord(ST_BREAK) ||
+                ord(child.kind) == ord(ST_CONTINUE)) break;
         }
     }
     if (stmt.match_arms != null) {
@@ -275,14 +365,6 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
         }
     }
     if (stmt.case_else != null) startup_stmt(self, (stmt.case_else as CaseElse*).body, path);
-    if (stmt.with_items != null) {
-        let items = stmt.with_items as VectorBase*;
-        for (let i = 0; i < vec_size(items); i = i + 1) {
-            let item = ptr_vec_get(items, i) as WithItem*;
-            startup_stmt(self, item.init, path);
-            if (item.has_cleanup) startup_stmt(self, item.cleanup_stmt, path);
-        }
-    }
     startup_stmt(self, stmt.stmt_a, path);
     startup_stmt(self, stmt.stmt_b, path);
     startup_stmt(self, stmt.stmt_c, path);
@@ -312,6 +394,7 @@ func startup_clear_calls(calls: VectorBase*) {
 func startup_check_initializer(self: StartupCheck*, decl: LetDecl*) {
     let checker = self.checker;
     ss_clear(self.visited);
+    ss_clear(self.reported);
     self.boundary = null;
     startup_expr(self, decl.value, decl.name);
     let next = 0;
@@ -319,7 +402,10 @@ func startup_check_initializer(self: StartupCheck*, decl: LetDecl*) {
     while (true) {
         while (next < vec_size(self.work)) {
             let call = ptr_vec_get(self.work, next) as StartupCall*;
+            let context = checker.result.expression_context;
+            checker.result.expression_context = call.context;
             startup_stmt(self, call.body, call.path);
+            checker.result.expression_context = context;
             next = next + 1;
         }
         if (self.boundary == null && vec_size(self.indirect) > 0) {
@@ -333,7 +419,10 @@ func startup_check_initializer(self: StartupCheck*, decl: LetDecl*) {
     for (let i = 0; i < vec_size(self.indirect); i = i + 1) {
         let call = ptr_vec_get(self.indirect, i) as StartupCall*;
         let expr = expr_arena_get(self.arena, call.site);
-        let ty = spm_get(checker.result.expr_types, etc_key(checker.current_module, expr.expr_a));
+        let context = checker.result.expression_context;
+        checker.result.expression_context = call.context;
+        let ty = analysis_context_ptr(checker.result, checker.result.expr_types,
+            checker.current_module, expr.expr_a);
         let known = false;
         for (let j = 0; j < vec_size(self.addresses); j = j + 1) {
             let sym = ptr_vec_get(self.addresses, j) as Symbol*;
@@ -345,9 +434,10 @@ func startup_check_initializer(self: StartupCheck*, decl: LetDecl*) {
         if (!known || self.opaque_source != null) {
             let reason = " (unknown target)";
             if (self.opaque_source != null) reason = " (possible target from " + (self.opaque_source as string) + ")";
-            etc_diag_error(checker, "TYP-0055", "cannot prove indirect call safe during initialization: " +
-                call.path + reason, (checker.current_unit as DriverUnit*).path, expr.span);
+            startup_error(self, call.site, "cannot prove indirect call safe during initialization: " +
+                call.path + reason);
         }
+        checker.result.expression_context = context;
     }
     startup_clear_calls(self.work);
     startup_clear_calls(self.indirect);
@@ -379,9 +469,10 @@ func etc_check_startup(checker: ExpressionTypeChecker*, root: Module*) {
               let addressed = ss_create() => ss_free(addressed),
               let visited = ss_create() => ss_free(visited),
               let work = ptr_vec_create(4) => vec_free(work),
-              let indirect = ptr_vec_create(4) => vec_free(indirect)) {
+              let indirect = ptr_vec_create(4) => vec_free(indirect),
+              let reported = ss_create() => ss_free(reported)) {
             let check = new StartupCheck(checker, (checker.current_unit as DriverUnit*).parse_result.expr_arena,
-                pending, addresses, addressed, visited, work, null, null, indirect);
+                pending, addresses, addressed, visited, work, null, null, indirect, reported);
             for (let j = 0; j < vec_size(root.decls); j = j + 1) {
                 let top = ptr_vec_get(root.decls, j) as TopLevelDecl*;
                 if (ord(top.kind) != ord(TD_LET)) continue;

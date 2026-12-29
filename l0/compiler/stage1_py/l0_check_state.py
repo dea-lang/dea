@@ -19,6 +19,24 @@ class StmtFlow(Enum):
     RETURNS = "returns"
     STOPS = "stops"
 
+
+class ExitKind(Enum):
+    """Control transfer resumed when a cleanup falls through."""
+
+    RETURN = "return"
+    BREAK = "break"
+    CONTINUE = "continue"
+
+
+@dataclass
+class CleanupExit:
+    """A transfer through the registered items of the innermost with."""
+
+    kind: ExitKind
+    registered: int
+    scopes: list[dict[str, bool]]
+
+
 @dataclass
 class LoopFlowCapture:
     """Liveness states for loop-control exits from one loop body."""
@@ -45,8 +63,7 @@ class CheckerState:
         self.func_envs = self.analysis.func_envs
         self.diagnostics = self.analysis.diagnostics
         self.expr_types = self.analysis.expr_types
-        # The innermost with owns propagation edges until its cleanups have run.
-        self._assignment_exits: list[tuple[int, list[dict[str, bool]]]] | None = None
+        self._cleanup_exits: list[CleanupExit] | None = None
         self._registered_items = 0
 
         # Cached builtin types
@@ -73,9 +90,10 @@ class CheckerState:
         self._suppress_diagnostics: bool = False
         self._suppress_liveness_diagnostics: bool = False
         self._liveness_diagnostics_only: bool = False
+        self._cleanup_semantic_replay: bool = False
         self._loop_flow_capture_stack: list[LoopFlowCapture] = []
         # Stack of guards for cleanup-block references to header vars that may
-        # be uninitialized on header `?` failure paths.
+        # be uninitialized on early header exits.
         self._cleanup_header_ref_guard_stack: list[tuple[int, set[str]]] = []
 
     def _make_param_scope(self, func_env: FunctionEnv, func_type: FuncType) -> dict[str, Type | None]:
@@ -105,12 +123,22 @@ class CheckerState:
         self._local_scopes.pop()
         self._alive_scopes.pop()
 
-    def _is_guarded_cleanup_header_ref(self, name: str, scope_index: int) -> bool:
-        """True when a local resolves to a guarded maybe-uninitialized header let."""
+    def _check_cleanup_header_ref(self, node: Node, name: str, scope_index: int) -> None:
+        """Diagnose a reference to a header local skipped by an early exit.
+
+        Args:
+            node: Variable reference or drop statement.
+            name: Name of the resolved binding.
+            scope_index: Lexical scope containing the binding.
+        """
         for header_scope_index, guarded_names in reversed(self._cleanup_header_ref_guard_stack):
             if scope_index == header_scope_index and name in guarded_names:
-                return True
-        return False
+                self._error(
+                    node,
+                    f"[TYP-0156] 'cleanup' block references 'with' header variable '{name}' "
+                    "that may be uninitialized on an early header exit. Use a nullable type or inline '=>' cleanup",
+                )
+                return
 
     def _lookup_alive(self, name: str) -> bool | None:
         """Check if a variable is currently alive (not dropped)."""
@@ -170,6 +198,8 @@ class CheckerState:
         """Internal helper to create and append a diagnostic."""
         if self._suppress_diagnostics:
             return
+        if self._cleanup_semantic_replay and kind == "warning":
+            return
         if self._suppress_liveness_diagnostics and (
             "[TYP-0062]" in message or "[TYP-0150]" in message
         ):
@@ -189,7 +219,7 @@ class CheckerState:
             filename=filename,
             node=node,
         )
-        if self._liveness_diagnostics_only:
+        if self._liveness_diagnostics_only or self._cleanup_semantic_replay:
             duplicate = any(
                 existing.kind == diagnostic.kind
                 and existing.message == diagnostic.message

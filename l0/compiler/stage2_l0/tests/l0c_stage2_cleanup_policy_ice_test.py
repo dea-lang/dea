@@ -102,7 +102,8 @@ def empty_result_helper() -> str:
             null,
             spm_create(),
             sim_create(),
-            spm_create()
+            spm_create(),
+            ""
         );
         result.signatures = sig_make_tables();
         return result;

@@ -274,6 +274,55 @@ func nested_arrays() -> bool {
 }
 
 /**
+ * Supply an absent value in a skipped logical operand.
+ *
+ * @return Absence.
+ */
+func absent_flag() -> bool? { return null; }
+
+/**
+ * Count normal cleanups when a skipped propagation would also run the cleanup.
+ *
+ * @return One if cleanup drops the revived binding and breaks.
+ */
+func cleanup_after_skip() -> int? {
+    let count = 0;
+    let flag = false;
+    let p = new int(0);
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let guard = "gu" + "ard") {
+            drop p;
+            flag = false && absent_flag()?;
+            p = new int(i);
+        } cleanup {
+            if (guard == "guard") count = count + 1;
+            drop p;
+            break;
+        }
+    }
+    return count;
+}
+
+/**
+ * Run the same cleanup after both outcomes of a nullable pointer check.
+ *
+ * @param slot Optional borrowed integer.
+ * @return The sum including one cleanup per iteration.
+ */
+func cleanup_after_pointer(slot: int*?) -> int? {
+    let count = 0;
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let guard = "gu" + "ard") {
+            count = count + *(slot?);
+        } cleanup {
+            if (guard == "guard") count = count + 1;
+            continue;
+        }
+    }
+    return count;
+}
+
+/**
  * Override an inner return and use the surviving function owner after the outer loop.
  *
  * @param again Whether cleanup continues the outer loop instead of breaking.
@@ -350,6 +399,14 @@ func main() -> int {
     if (nested().text != "inner") return 13;
     if (redirect(false) != "survived") return 15;
     if (redirect(true) != "survived") return 16;
+    let count = cleanup_after_skip();
+    if (count == null || (count as int) != 1) return 17;
+    let number = new int(2);
+    let present = cleanup_after_pointer(number);
+    drop number;
+    let missing = cleanup_after_pointer(null);
+    if (present == null || (present as int) != 6) return 18;
+    if (missing == null || (missing as int) != 2) return 19;
     drop slot;
     match (Payload(Box("t" + "emp"))) {
         Payload(copy) => { copy.text = "do" + "ne"; }

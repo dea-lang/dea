@@ -1,0 +1,167 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_exit_liveness;
+
+/**
+ * Carry a dropped binding through nested cleanup to an outer break.
+ *
+ * @param run Whether to take the return path.
+ * @return A value on each exit.
+ */
+func via_break(run: bool) -> int {
+    let p = new int(0);
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let guard = 1) {
+            while (run) {
+                with (let nested = 2 => null) {
+                    drop p;
+                    return 1;
+                }
+            }
+        } cleanup {
+            break;
+        }
+    }
+    drop p;
+    return 2;
+}
+
+/**
+ * Check the update on an overriding continue edge.
+ *
+ * @param run Whether to take the return path.
+ * @return A value on each exit.
+ */
+func via_continue(run: bool) -> int {
+    let p = new int(0);
+    for (let i = 0; i < 2; i = *p) {
+        p = new int(2);
+        with (let guard = 1 => continue) {
+            while (run) {
+                drop p;
+                return 1;
+            }
+        }
+    }
+    return 2;
+}
+
+/**
+ * Restore the dropped binding before the overriding jump.
+ *
+ * @param run Whether to take the return path.
+ * @return A value on each exit.
+ */
+func revived(run: bool) -> int {
+    let p = new int(0);
+    while (run) {
+        with (let guard = 1) {
+            while (run) {
+                drop p;
+                return 1;
+            }
+        } cleanup {
+            p = new int(2);
+            break;
+        }
+    }
+    drop p;
+    return 2;
+}
+
+/**
+ * Supply a propagation operand in a header.
+ *
+ * @return Absence.
+ */
+func maybe() -> bool? { return null; }
+
+/**
+ * Require a visible declaration even on the skipped failure path.
+ *
+ * @return The logical result.
+ */
+func inferred_header() -> bool? {
+    let p = new int(0);
+    let flag = false;
+    drop p;
+    with (flag = false && maybe()?, let g = 0, let optional = maybe()) {
+        p = new int(1);
+    } cleanup {
+        let x = g;
+        let y = optional;
+        drop p;
+    }
+    return flag;
+}
+
+/**
+ * A loop body that always breaks never runs its return update.
+ *
+ * @param run Whether to enter the outer loop.
+ * @return The value after cleanup.
+ */
+func dead_update(run: bool) -> int {
+    let p = new int(0);
+    while (run) {
+        with (let guard = 1 => break) {
+            for (let i = 0; i < 1; return 1) {
+                drop p;
+                break;
+            }
+            p = new int(1);
+        }
+    }
+    drop p;
+    return 2;
+}
+
+/**
+ * Both return paths revive the pointer before cleanup.
+ *
+ * @param run Whether to enter the loop.
+ * @param choose Which return path to take.
+ * @return The value after the overriding break.
+ */
+func returns_only(run: bool, choose: bool) -> int {
+    let p = new int(0);
+    while (run) {
+        with (let guard = 1 => break) {
+            drop p;
+            if (choose) {
+                p = new int(1);
+                return 1;
+            } else {
+                p = new int(2);
+                return 2;
+            }
+        }
+    }
+    drop p;
+    return 3;
+}
+
+/**
+ * A return in the unreachable body cannot reach the outer cleanup.
+ *
+ * @param run Whether to enter the loops.
+ * @return The value after the overriding break.
+ */
+func header_return(run: bool) -> int {
+    let p = new int(0);
+    while (run) {
+        with (let guard = 1 => break) {
+            while (run) {
+                with (return 1 => null) {
+                    drop p;
+                    return 2;
+                }
+            }
+        }
+    }
+    drop p;
+    return 3;
+}

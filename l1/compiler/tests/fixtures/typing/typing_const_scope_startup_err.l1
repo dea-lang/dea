@@ -1,0 +1,32 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_const_scope_startup_err;
+
+const NEVER: bool = false;
+let first: bool = read(true);
+let later: bool = compute();
+
+/**
+ * Read a module binding that is still pending during startup.
+ *
+ * @return The pending value.
+ */
+func read_later() -> bool { return later; } // TYP-0055
+
+/**
+ * Keep a typed local shadow dynamic after its lexical scope is popped.
+ *
+ * @param NEVER Dynamic local shadow.
+ * @return The pending value when the argument is true.
+ */
+func read(NEVER: bool) -> bool { return NEVER && read_later(); }
+
+/**
+ * Supply a deferred initializer.
+ *
+ * @return Presence.
+ */
+func compute() -> bool { return true; }

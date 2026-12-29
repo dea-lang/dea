@@ -1,6 +1,6 @@
 # L0 Ownership and Memory Management Reference
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 This document describes how ownership works in L0 today, covering:
 
@@ -313,12 +313,28 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   converges liveness across backedges; `if`, `match`, and `case` alternatives start from the same incoming state and
   meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives only the selected
   binding after a successful store. A qualified store cannot revive a same-named local. If either operand propagates
-  absence, the registered `with` cleanups observe the state before replacement. A `?` in a skipped operand of `&&` or
-  `||` creates no cleanup path. When the operand might run, its propagation path still counts.
+  absence, the registered `with` cleanups observe the state before replacement.
+- Declarations in inline cleanup share a child scope in LIFO execution order. Each exit checks that scope independently.
+  Bindings and expression types reflect only the registered prefix; an unregistered declaration cannot shadow a binding.
+  A shadow declared there cannot revive or drop the outer binding. Only settled loop states contribute exits to
+  enclosing cleanups and loops.
+- **Propagation** runs cleanup with the binding state at the `?`. If a condition propagates, cleanup runs before either
+  branch can revive a dropped pointer. The same rule applies in initializers, standalone expressions, `case` and `match`
+  scrutinees, updates, return operands and nested cleanups. A loop condition sees the state after initialization and
+  again after each iteration. If a `with` header item propagates, only earlier inline cleanups have been registered,
+  even when the item is a `return`. A block cleanup runs even if the first item fails. A `?` in a skipped operand of
+  `&&` or `||` creates no cleanup path. The checker recognizes Boolean literals, identity casts, negation, Boolean
+  equality and inequality, and nested logical operators. When the operand might run, its propagation path still counts.
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
+- A `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
+  never register. In block cleanup, a nullable header local whose initializer did not finish starts as `null`. Assigning
+  or dropping that local leaves a shadowed outer binding unchanged.
+- A loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
+  cleanup. A jump to a loop wholly inside the body leaves that `with` active.
 - **`with` exit precedence:** Cleanup fallthrough resumes the pending exit. An abrupt cleanup replaces that exit, and
   inline cleanup runs in LIFO order until one statement transfers control. A cleanup's `break` or `continue` targets its
-  nearest enclosing loop even when a pending return came from a loop inside the `with` body.
+  nearest enclosing loop even when a pending return came from a loop inside the `with` body. The jump carries the
+  binding state at that return, including any changes made by cleanup. A dropped pointer stays dropped until revived.
 - **Move optimization:** Returning a local variable (`return x;`) skips its final `release` because ownership is
   transferred to the caller.
 

@@ -3,7 +3,8 @@
 
 from dataclasses import dataclass
 from l0_analysis import VarRefResolution
-from l0_ast import Stmt, LetStmt, AssignStmt, ExprStmt, Expr, VarRef, BoolLiteral, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, TryExpr, NewExpr
+from l0_ast import Stmt, LetStmt, AssignStmt, ExprStmt, IfStmt, WhileStmt, ForStmt, ReturnStmt, CaseStmt, MatchStmt
+from l0_ast import Expr, VarRef, BoolLiteral, UnaryOp, BinaryOp, CallExpr, IndexExpr, FieldAccessExpr, ParenExpr, CastExpr, TryExpr, NewExpr
 from l0_check_state import CheckerState
 
 
@@ -13,28 +14,53 @@ class ExpressionLiveness:
 
     state: CheckerState
 
-    def _can_yield_bool(self, expr: Expr, value: bool) -> bool:
-        """Check whether a logical operand can enable a short-circuited branch.
+    def _known_bool(self, expr: Expr) -> bool | None:
+        """Record a flow-proven gate for lowering without skipping its evaluation.
 
         Args:
-            expr: Boolean operand to inspect.
-            value: Value needed to evaluate the next operand.
+            expr: Boolean operand controlling a later expression.
 
         Returns:
-            True if the value is possible or unknown.
+            Known result, or None when either result remains possible.
+        """
+        known = self._compute_known_bool(expr)
+        self.state.analysis.known_bools[id(expr)] = known
+        return known
+
+    def _compute_known_bool(self, expr: Expr) -> bool | None:
+        """Determine a Boolean gate without assuming a value for dynamic operands.
+
+        Args:
+            expr: Operand controlling whether a later expression can run.
+
+        Returns:
+            The known result, or None if either result remains possible.
         """
         if isinstance(expr, BoolLiteral):
-            return expr.value == value
+            return expr.value
         if isinstance(expr, ParenExpr):
-            return self._can_yield_bool(expr.inner, value)
+            return self._known_bool(expr.inner)
+        if isinstance(expr, CastExpr):
+            target = expr.target_type
+            if target.name == "bool" and not target.pointer_depth and not target.is_nullable:
+                return self._known_bool(expr.expr)
         if isinstance(expr, UnaryOp) and expr.op == "!":
-            return self._can_yield_bool(expr.operand, not value)
-        if isinstance(expr, BinaryOp) and expr.op in ("&&", "||"):
-            # True AND and false OR require both operands to have that value.
-            if value == (expr.op == "&&"):
-                return self._can_yield_bool(expr.left, value) and self._can_yield_bool(expr.right, value)
-            return self._can_yield_bool(expr.left, value) or self._can_yield_bool(expr.right, value)
-        return True
+            inner = self._known_bool(expr.operand)
+            return None if inner is None else not inner
+        if isinstance(expr, BinaryOp) and expr.op in ("&&", "||", "==", "!="):
+            left = self._known_bool(expr.left)
+            if expr.op in ("&&", "||"):
+                # Either false operand forces AND, either true operand forces OR.
+                decisive = expr.op == "||"
+                if left == decisive:
+                    return decisive
+                right = self._known_bool(expr.right)
+                return right if left is not None or right == decisive else None
+            if left is not None:
+                right = self._known_bool(expr.right)
+                if right is not None:
+                    return (left == right) if expr.op == "==" else (left != right)
+        return None
 
     def _expr_contains_try(self, expr: Expr, reachable_only: bool) -> bool:
         """Find postfix `?`, optionally excluding unreachable logical operands.
@@ -55,7 +81,10 @@ class ExpressionLiveness:
                 return True
             if not self._expr_contains_try(expr.right, reachable_only):
                 return False
-            return not reachable_only or expr.op not in ("&&", "||") or self._can_yield_bool(expr.left, expr.op == "&&")
+            if reachable_only and expr.op in ("&&", "||"):
+                gate = self._known_bool(expr.left)
+                return gate is None or gate == (expr.op == "&&")
+            return True
         if isinstance(expr, CallExpr):
             if self._expr_contains_try(expr.callee, reachable_only):
                 return True
@@ -73,7 +102,7 @@ class ExpressionLiveness:
         return False
 
     def _stmt_contains_try(self, stmt: Stmt, *, reachable_only: bool) -> bool:
-        """Find propagation in an assignment or a ``with`` header item.
+        """Inspect the statement's own expressions, leaving child statements to their flow checks.
 
         Args:
             stmt: Statement to inspect.
@@ -83,13 +112,15 @@ class ExpressionLiveness:
         Returns:
             True when a matching propagation operator exists.
         """
-        if isinstance(stmt, LetStmt):
-            return self._expr_contains_try(stmt.value, reachable_only)
+        if isinstance(stmt, (LetStmt, ReturnStmt)):
+            return stmt.value is not None and self._expr_contains_try(stmt.value, reachable_only)
         if isinstance(stmt, AssignStmt):
             return (self._expr_contains_try(stmt.target, reachable_only)
                     or self._expr_contains_try(stmt.value, reachable_only))
-        if isinstance(stmt, ExprStmt):
+        if isinstance(stmt, (ExprStmt, CaseStmt, MatchStmt)):
             return self._expr_contains_try(stmt.expr, reachable_only)
+        if isinstance(stmt, (IfStmt, WhileStmt, ForStmt)):
+            return stmt.cond is not None and self._expr_contains_try(stmt.cond, reachable_only)
         return False
 
     def _check_expr_liveness(self, expr: Expr) -> None:

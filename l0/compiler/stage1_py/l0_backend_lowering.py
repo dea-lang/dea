@@ -107,11 +107,15 @@ class Lowering:
             # (mirrors L0 scoping rules and isolates inline cleanup statements).
             self.state.emitter.statements.emit_block_start()
             cleanup_scope = self.state._push_scope()
-            if scope.with_cleanup_block is not None:
-                self._emit_block_sequence(scope.with_cleanup_block, module_name)
-            else:
-                for stmt in scope.with_cleanup_inline or []:
-                    self._emit_stmt(stmt, module_name)
+            context = self.state.analysis.inline_cleanup_contexts.get(
+                (scope.with_cleanup_owner, len(scope.with_cleanup_inline or []))
+            ) if scope.with_cleanup_block is None else None
+            with self.state.analysis.cleanup_expression_context(context):
+                if scope.with_cleanup_block is not None:
+                    self._emit_block_sequence(scope.with_cleanup_block, module_name)
+                else:
+                    for stmt in scope.with_cleanup_inline or []:
+                        self._emit_stmt(stmt, module_name)
             if not self.state._next_stmt_unreachable:
                 self.lifetime._emit_cleanup_at_scope_exit(cleanup_scope)
             self.state._pop_scope()
@@ -325,6 +329,9 @@ class Lowering:
             return
 
         if isinstance(expr, BinaryOp) and expr.op == "&&":
+            if self.state.analysis.known_bools.get(id(expr.left)) is False:
+                self._emit_condition_branch(expr.left, false_label, false_label)
+                return
             rhs_label = self.state._fresh_label("cond_rhs")
             self._emit_condition_branch(expr.left, rhs_label, false_label)
             self.state.emitter.statements.emit_label(rhs_label)
@@ -332,6 +339,9 @@ class Lowering:
             return
 
         if isinstance(expr, BinaryOp) and expr.op == "||":
+            if self.state.analysis.known_bools.get(id(expr.left)) is True:
+                self._emit_condition_branch(expr.left, true_label, true_label)
+                return
             rhs_label = self.state._fresh_label("cond_rhs")
             self._emit_condition_branch(expr.left, true_label, rhs_label)
             self.state.emitter.statements.emit_label(rhs_label)
@@ -1126,7 +1136,7 @@ class Lowering:
 
         Cleanup is emitted at block end and before every early exit
         (return, break, continue). The scope stores cleanup data so
-        ``_emit_cleanup_for_return`` and ``_emit_cleanup_for_loop_exit``
+        ``_emit_cleanup_for_return`` and ``_emit_loop_exit``
         can emit it before leaving.
 
         The body and cleanup block are each emitted as real nested C blocks
@@ -1140,6 +1150,7 @@ class Lowering:
         """
         self.state.emitter.statements.emit_block_start()
         with_scope = self.state._push_scope()
+        with_scope.with_cleanup_owner = id(stmt)
 
         if stmt.cleanup_body is not None:
             with_scope.with_cleanup_block = stmt.cleanup_body
@@ -1160,6 +1171,8 @@ class Lowering:
 
         # Emit all init statements in the header scope.
         for item in stmt.items:
+            if self.state._next_stmt_unreachable:
+                break
             if stmt.cleanup_body is not None and isinstance(item.init, LetStmt):
                 predecl_ty = predeclared_nullable_lets.get(id(item.init))
                 if predecl_ty is not None:
@@ -1171,6 +1184,11 @@ class Lowering:
                     self._emit_inline_with_header_item(item, module_name, with_scope)
                 else:
                     self._emit_stmt(item.init, module_name)
+
+        if self.state._next_stmt_unreachable:
+            self.state._pop_scope()
+            self.state.emitter.statements.emit_block_end()
+            return
 
         # Emit body as a nested block so its declarations get their own
         # C scope (mirrors L0 scoping rules).
@@ -1883,25 +1901,27 @@ class Lowering:
             needs_cleanup = (self.state._current_scope is not None
                              and self.state._scope_chain_has_cleanup())
 
-            if self.state.emitter.types.is_niche_nullable(src_ty):
-                if needs_cleanup:
-                    self.state.emitter.statements.emit_if_header(self.state.emitter.values.emit_condition_pointer_null_check(tmp, "=="))
-                    self.state.emitter.statements.emit_block_start()
-                    self._emit_cleanup_for_return()
-                    self.state.emitter.statements.emit_return_stmt(ret_none)
-                    self.state.emitter.statements.emit_block_end()
-                else:
-                    self.state.emitter.statements.emit_try_check_niche(tmp, ret_none)
-                return tmp  # unwraps to the pointer itself
-
+            niche = self.state.emitter.types.is_niche_nullable(src_ty)
             if needs_cleanup:
-                self.state.emitter.statements.emit_if_header(self.state.emitter.values.emit_null_check_eq(tmp))
+                values = self.state.emitter.values
+                absent = values.emit_condition_pointer_null_check(tmp, "==") if niche else values.emit_null_check_eq(tmp)
+                self.state.emitter.statements.emit_if_header(absent)
                 self.state.emitter.statements.emit_block_start()
-                self._emit_cleanup_for_return()
+                # An overriding exit belongs only to the failure branch. The
+                # successful operand and any short-circuit path still fall through.
+                saved_unreachable = self.state._next_stmt_unreachable
+                try:
+                    self._emit_cleanup_for_return()
+                finally:
+                    self.state._next_stmt_unreachable = saved_unreachable
                 self.state.emitter.statements.emit_return_stmt(ret_none)
                 self.state.emitter.statements.emit_block_end()
+            elif niche:
+                self.state.emitter.statements.emit_try_check_niche(tmp, ret_none)
             else:
                 self.state.emitter.statements.emit_try_check_value(tmp, ret_none)
+            if niche:
+                return tmp  # unwraps to the pointer itself
             extracted = self.state.emitter.statements.emit_try_extract_value(tmp)
             if is_statement:
                 # In statement context, ARC payloads must remain a real value expression

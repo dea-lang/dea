@@ -609,15 +609,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
-                if (etc_is_guarded_cleanup_header_local(self, expr.text_value)) {
-                    etc_diag_error(
-                        self,
-                        "TYP-0156",
-                        "'cleanup' block references 'with' header variable '" + expr.text_value + "' that may be uninitialized on '?' header-failure path; use nullable type or inline '=>'" + " cleanup",
-                        unit.path,
-                        expr.span
-                    );
-                }
+                etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
                 let alive = etc_alive_lookup(self, expr.text_value);
                 if (alive != null && (alive as int) == 0) {
                     etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",

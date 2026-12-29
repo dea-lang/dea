@@ -39,6 +39,7 @@ struct ScopeContext {
     with_cleanup_inline: VectorBase*?; // int entries (StmtId)
     with_cleanup_block: StmtId;
     with_cleanup_in_progress: bool;
+    with_cleanup_owner: StmtId;
 }
 
 /**
@@ -48,7 +49,7 @@ struct ScopeContext {
  * @return New scope context.
  */
 func sc_create(parent: ScopeContext*?) -> ScopeContext* {
-    return new ScopeContext(parent, null, ptr_vec_create(4), ptr_vec_create(8), null, invalid_stmt_id(), false);
+    return new ScopeContext(parent, null, ptr_vec_create(4), ptr_vec_create(8), null, invalid_stmt_id(), false, invalid_stmt_id());
 }
 
 /**

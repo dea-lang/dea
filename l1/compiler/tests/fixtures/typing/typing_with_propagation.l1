@@ -1,0 +1,336 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_propagation;
+
+/**
+ * An enum for a propagating match scrutinee.
+ */
+enum Choice {
+    First;
+    Second;
+}
+
+/**
+ * Supply a nullable condition.
+ *
+ * @return Absence.
+ */
+func maybe() -> bool? { return null; }
+
+/**
+ * Supply a nullable scrutinee.
+ *
+ * @return Absence.
+ */
+func pick() -> Choice? { return null; }
+
+/**
+ * Observe a pointer's value during inline cleanup.
+ *
+ * @param value Integer read through the pointer.
+ */
+func use(value: int) {}
+
+/**
+ * Neither returning branch revives p if the condition propagates.
+ *
+ * @return The selected result or absence.
+ */
+func condition() -> int? {
+    let p = new int(0);
+    with (let g = 1) {
+        drop p;
+        if (maybe()?) {
+            p = new int(1);
+            return 1;
+        } else {
+            p = new int(2);
+            return 2;
+        }
+    } cleanup {
+        use(*p); // TYP-0150
+        drop p; // TYP-0062
+    }
+}
+
+/**
+ * Check the state before each expression, independently of normal fallthrough.
+ *
+ * @return Presence after the last revival.
+ */
+func expressions() -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        let x = maybe()?;
+        p = new int(1);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        let y: bool = !maybe()?;
+        p = new int(2);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        maybe()?;
+        p = new int(3);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        case (maybe()?) {
+            true => { null; }
+            _ => { null; }
+        }
+        p = new int(4);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        match (pick()?) {
+            First => { null; }
+            Second => { null; }
+        }
+        p = new int(5);
+    }
+    drop p;
+    return true;
+}
+
+/**
+ * Evaluate loop conditions after initialization and again after a backedge.
+ *
+ * @return Presence after the last revival.
+ */
+func loops() -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        while (maybe()?) { break; }
+        p = new int(1);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        while (maybe()?) {
+            p = new int(2);
+            drop p;
+        }
+        p = new int(3);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        for (let b = maybe()?; b; b = false) { break; }
+        p = new int(4);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        for (drop p; maybe()?; ) { break; }
+        p = new int(5);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        for (; maybe()?; drop p) {
+            p = new int(6);
+        }
+        p = new int(7);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        for (let i = 0; i < 1; maybe()?) {
+            p = new int(8);
+            drop p;
+            continue;
+        }
+        p = new int(9);
+    }
+    drop p;
+    return true;
+}
+
+/**
+ * A failed initializer runs only earlier inline cleanups.
+ *
+ * @return The overriding result or absence.
+ */
+func header_let() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let g = 1 => use(*p), let b = maybe()? => return false) {} // TYP-0150
+}
+
+/**
+ * A failed header expression also skips its own overriding return.
+ *
+ * @return The overriding result or absence.
+ */
+func header_expression() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let g = 1 => use(*p), maybe()? => return false) {} // TYP-0150
+}
+
+/**
+ * A return registers its cleanup only after evaluating its operand.
+ *
+ * @return The overriding result or absence.
+ */
+func header_return() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let g = 1 => use(*p), return maybe()? => return false) {} // TYP-0150
+}
+
+/**
+ * A propagation inside a cleanup reaches the enclosing cleanup.
+ *
+ * @return The pending return or absence.
+ */
+func nested() -> bool? {
+    let p = new int(0);
+    with (let outer = 1 => use(*p)) { // TYP-0150
+        with (let inner = 2) {
+            return true;
+        } cleanup {
+            drop p;
+            maybe()?;
+            p = new int(1);
+        }
+    }
+}
+
+/**
+ * Exclude skipped operands, the state before initialization and a dead update.
+ *
+ * @return The overriding result or absence.
+ */
+func skipped() -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) {
+        drop p;
+        let b = (true == false) && maybe()?;
+        true || maybe()?;
+        if (b && false && maybe()?) { null; }
+        while (false && maybe()?) { break; }
+        for (p = new int(1); maybe()?; maybe()?) {
+            drop p;
+            break;
+        }
+        p = new int(2);
+    }
+    drop p;
+    with (let g = 1 => use(*p), return true || maybe()? => return true) {}
+}
+
+/**
+ * A block cleanup runs even when the first header initializer fails.
+ *
+ * @return Presence after the successful initializer.
+ */
+func header_block() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let b = maybe()?) {
+        p = new int(1);
+    } cleanup {
+        use(*p); // TYP-0150
+    }
+    drop p;
+    return true;
+}
+
+/**
+ * Cleanup redirects propagation into the loop's break state.
+ *
+ * @param run Whether to enter the loop.
+ * @return Presence after leaving the loop.
+ */
+func loop_exit(run: bool) -> bool? {
+    let p = new int(0);
+    while (run) {
+        with (let g = 1 => break) {
+            drop p;
+            let b = maybe()?;
+            p = new int(1);
+        }
+    }
+    drop p; // TYP-0062
+    return true;
+}
+
+/**
+ * Propagation and a successful return reach the same cleanup once per path.
+ *
+ * @return The nullable result.
+ */
+func ordinary_return() -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        return maybe()?;
+    }
+}
+
+/**
+ * A failed initializer skips its cleanup, and a skipped operand cannot bypass the later return.
+ *
+ * @return Presence after normal cleanup.
+ */
+func partial_header() -> bool? {
+    let p = new int(0);
+    drop p;
+    with (let b = maybe()? => use(*p)) {
+        p = new int(1);
+    }
+    drop p;
+    with (let g = 1 => use(*p), let b = false && maybe()? => return true) {}
+}
+
+/**
+ * Propagation from inline cleanup reaches the outer cleanup. A cleanup
+ * continue carries the state on propagation to the loop update.
+ *
+ * @param run Whether to enter the loop.
+ * @return Presence after the loop.
+ */
+func cleanup_transfers(run: bool) -> bool? {
+    let p = new int(0);
+    with (let outer = 1 => use(*p)) { // TYP-0150
+        drop p;
+        with (let inner = 2 => maybe()?) {}
+        p = new int(1);
+    }
+    for (; run; use(*p)) { // TYP-0150
+        with (let g = 1 => continue) {
+            p = new int(2);
+            drop p;
+            maybe()?;
+            p = new int(3);
+        }
+    }
+    return true;
+}
+
+/**
+ * Inspect array elements, constructor arguments and index expressions.
+ *
+ * @return Presence after all three evaluations.
+ */
+func arrays() -> bool? {
+    let p = new int(0);
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        let values: bool[2] = [true, maybe()?];
+        p = new int(1);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        drop p;
+        let values = bool[2](maybe()?);
+        p = new int(2);
+    }
+    with (let g = 1 => use(*p)) { // TYP-0150
+        let indexes: int[1] = [0];
+        let index: int? = null;
+        drop p;
+        use(indexes[index?]);
+        p = new int(3);
+    }
+    drop p;
+    return true;
+}

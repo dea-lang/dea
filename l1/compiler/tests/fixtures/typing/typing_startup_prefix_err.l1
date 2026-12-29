@@ -1,0 +1,227 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_startup_prefix_err;
+
+type BoolCall = func() -> bool;
+let entry_initializer: bool? = f_initializer(null);
+let entry_expression: bool? = f_expression(null);
+let entry_rhs: bool? = f_rhs(null);
+let entry_lhs: bool? = f_lhs(null);
+let entry_return_operand: bool? = f_return_operand(null);
+let entry_header_return: bool? = f_header_return(null);
+let entry_header_break: bool? = f_header_break(null);
+let entry_header_continue: bool? = f_header_continue(null);
+let entry_multiple: bool? = f_multiple(null);
+let entry_store_read: bool? = f_store_read(null);
+let entry_callee: bool? = f_callee(null);
+let entry_callback: bool? = f_callback(null);
+let later: bool = compute();
+
+/**
+ * Publish a callable to a provider that may invoke it immediately.
+ *
+ * @param action Published callback.
+ */
+extern func publish(action: BoolCall);
+
+/**
+ * Supply either header outcome.
+ *
+ * @param gate Header value.
+ * @return The supplied value.
+ */
+func maybe(gate: bool?) -> bool? { return gate; }
+
+/**
+ * Supply a failing assignment destination.
+ *
+ * @param gate Header value.
+ * @return Absence.
+ */
+func target(gate: bool?) -> bool*? { return null; }
+
+/**
+ * Evaluate a Boolean argument.
+ *
+ * @param value Observed value.
+ */
+func consume(value: bool) {}
+
+/**
+ * Supply a deferred initializer or safe callback result.
+ *
+ * @return Presence.
+ */
+func compute() -> bool { return true; }
+
+/**
+ * Read the pending binding through a direct call from a shorter prefix.
+ *
+ * @return The pending value.
+ */
+func read_later() -> bool { return later; } // TYP-0055
+
+/**
+ * Read the pending binding through a published callback.
+ *
+ * @return The pending value.
+ */
+func callback_later() -> bool { return later; } // TYP-0055
+
+/**
+ * Preserve a module read on initializer propagation before its shadow registers.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_initializer(gate: bool?) -> bool? {
+    let flag = false;
+    with (let first = 1 => consume(later), // TYP-0055
+          let carried = maybe(gate)? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Preserve a module read on expression propagation before its shadow registers.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_expression(gate: bool?) -> bool? {
+    let flag = false;
+    with (let first = 1 => consume(later), // TYP-0055
+          maybe(gate)? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Preserve a module read on rhs propagation before its shadow registers.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_rhs(gate: bool?) -> bool? {
+    let flag = false;
+    with (let first = 1 => consume(later), // TYP-0055
+          flag = maybe(gate)? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Preserve a module read on lhs propagation before its shadow registers.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_lhs(gate: bool?) -> bool? {
+    let flag = false;
+    with (let first = 1 => consume(later), // TYP-0055
+          *(target(gate)?) = true => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Exclude a return cleanup when its operand propagates.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_return_operand(gate: bool?) -> bool? {
+    with (let first = 1 => consume(later), // TYP-0055
+          return maybe(gate)? => let later = true) {} // TYP-0025
+}
+
+/**
+ * Keep module resolution when an early header return skips a cleanup declaration.
+ *
+ * @param gate Unused header value.
+ * @return Presence.
+ */
+func f_header_return(gate: bool?) -> bool? {
+    with (let first = 1 => consume(later), // TYP-0055
+          return true => null,
+          let late = 1 => let later = true) {}
+}
+
+/**
+ * Keep module resolution when header break skips a cleanup declaration.
+ *
+ * @param gate Unused header value.
+ * @return Presence.
+ */
+func f_header_break(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later), // TYP-0055
+              break => null,
+              let late = 1 => let later = true) {}
+    }
+    return true;
+}
+
+/**
+ * Keep module resolution when header continue skips a cleanup declaration.
+ *
+ * @param gate Unused header value.
+ * @return Presence.
+ */
+func f_header_continue(gate: bool?) -> bool? {
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let first = 1 => consume(later), // TYP-0055
+              continue => null,
+              let late = 1 => let later = true) {}
+    }
+    return true;
+}
+
+/**
+ * Diagnose one read once when more than one prefix reaches it.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_multiple(gate: bool?) -> bool? {
+    with (let first = 1 => consume(later), // TYP-0055
+          maybe(gate)? => null,
+          maybe(gate)? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Keep a module binding pending after a plain store to it.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_store_read(gate: bool?) -> bool? {
+    with (let first = 1 => consume(later), // TYP-0055
+          let second = 1 => later = true,
+          maybe(gate)? => let later = true) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Schedule a module callee hidden by a later cleanup-local callable.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_callee(gate: bool?) -> bool? {
+    with (let first = 1 => consume(read_later()),
+          maybe(gate)? => let read_later = compute) {} // TYP-0025
+    return true;
+}
+
+/**
+ * Discover a module callback hidden by a later cleanup-local callable.
+ *
+ * @param gate Header outcome.
+ * @return Presence or absence.
+ */
+func f_callback(gate: bool?) -> bool? {
+    with (let first = 1 => publish(callback_later),
+          maybe(gate)? => let callback_later = compute) {} // TYP-0025
+    return true;
+}

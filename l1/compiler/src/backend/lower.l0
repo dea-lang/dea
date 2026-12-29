@@ -1099,9 +1099,11 @@ func be_has_call_owner(self: Backend*, id: ExprId) -> bool {
     }
     let root = analysis_storage_root(self.result, module_name, arena, source, true);
     if (root < 0 || ord(expr_arena_get(arena, root).kind) != ord(EX_VAR_REF)) return false;
+    let resolution = analysis_get_var_ref_resolution(self.result, module_name, root);
+    if (resolution == null || (resolution as int) != ord(VAR_RES_LOCAL)) return false;
     if (self.result.locals_result == null) return false;
     let locals = self.result.locals_result as LocalsResult*;
-    let binding = spm_get(locals.expr_bindings, analysis_expr_key(module_name, root));
+    let binding = analysis_context_ptr(self.result, locals.expr_bindings, module_name, root);
     return binding != null && !(binding as LocalSymbol*).exposed;
 }
 
@@ -2017,6 +2019,13 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
     cem_emit_block_start(self.emitter);
     let cleanup_scope = be_push_scope(self);
 
+    let expression_context = self.result.expression_context;
+    self.result.expression_context = "";
+    if (scope.with_cleanup_inline != null) {
+        let key = analysis_cleanup_key(self.current_module as string, scope.with_cleanup_owner,
+            vec_size(scope.with_cleanup_inline as VectorBase*));
+        if (sim_has(self.result.var_ref_resolution, key)) self.result.expression_context = key;
+    }
     if (scope.with_cleanup_block >= 0) {
         be_emit_block_sequence(self, scope.with_cleanup_block);
     } else {
@@ -2033,6 +2042,7 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
     cem_emit_block_end(self.emitter);
     self.current_scope = saved;
     scope.with_cleanup_in_progress = old;
+    self.result.expression_context = expression_context;
 }
 
 /**
@@ -2418,11 +2428,13 @@ func be_emit_inline_with_header_item(self: Backend*, item: WithItem*, with_scope
  * Emit a `with` statement.
  *
  * @param self Backend state to update.
+ * @param owner With statement identity.
  * @param stmt Parsed with statement.
  */
-func be_emit_with_stmt(self: Backend*, stmt: StmtNode*) {
+func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
     cem_emit_block_start(self.emitter);
     let with_scope = be_push_scope(self);
+    with_scope.with_cleanup_owner = owner;
     if (stmt.stmt_b >= 0) {
         with_scope.with_cleanup_block = stmt.stmt_b;
     }
@@ -2442,6 +2454,7 @@ func be_emit_with_stmt(self: Backend*, stmt: StmtNode*) {
             }
 
             for (let item_i = 0; item_i < vec_size(items); item_i = item_i + 1) {
+                if (self.next_stmt_unreachable) break;
                 let item = ptr_vec_get(items, item_i) as WithItem*;
                 let init_stmt = stmt_arena_get(be_current_stmt_arena(self), item.init);
                 let predecl_ty = spm_get(predecl_types, int_to_string(item_i));
@@ -2454,11 +2467,17 @@ func be_emit_with_stmt(self: Backend*, stmt: StmtNode*) {
         }
     } else {
         for (let i = 0; i < vec_size(items); i = i + 1) {
+            if (self.next_stmt_unreachable) break;
             let item = ptr_vec_get(items, i) as WithItem*;
             be_emit_inline_with_header_item(self, item, with_scope);
         }
     }
 
+    if (self.next_stmt_unreachable) {
+        be_pop_scope(self);
+        cem_emit_block_end(self.emitter);
+        return;
+    }
     cem_emit_block_start(self.emitter);
     let body_scope = be_push_scope(self);
     be_emit_block_sequence(self, stmt.stmt_a);
@@ -2554,6 +2573,11 @@ func be_emit_condition_branch(self: Backend*, expr_id: ExprId, true_label: strin
     }
 
     if (ord(expr.kind) == ord(EX_BINARY) && expr.text_value == "&&") {
+        let left_known = analysis_get_known_bool(self.result, self.current_module as string, expr.expr_a);
+        if (left_known != null && !(left_known as bool)) {
+            be_emit_condition_branch(self, expr.expr_a, false_label, false_label);
+            return;
+        }
         let rhs_label = be_fresh_label(self, "cond_rhs");
         be_emit_condition_branch(self, expr.expr_a, rhs_label, false_label);
         cem_emit_label(self.emitter, rhs_label);
@@ -2562,6 +2586,11 @@ func be_emit_condition_branch(self: Backend*, expr_id: ExprId, true_label: strin
     }
 
     if (ord(expr.kind) == ord(EX_BINARY) && expr.text_value == "||") {
+        let left_known2 = analysis_get_known_bool(self.result, self.current_module as string, expr.expr_a);
+        if (left_known2 != null && (left_known2 as bool)) {
+            be_emit_condition_branch(self, expr.expr_a, true_label, true_label);
+            return;
+        }
         let rhs_label2 = be_fresh_label(self, "cond_rhs");
         be_emit_condition_branch(self, expr.expr_a, true_label, rhs_label2);
         cem_emit_label(self.emitter, rhs_label2);
@@ -2856,7 +2885,7 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             self.next_stmt_unreachable = true;
         }
         ST_WITH => {
-            be_emit_with_stmt(self, stmt);
+            be_emit_with_stmt(self, stmt_id, stmt);
         }
     }
 }
