@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -72,7 +72,7 @@ preserve all emitted text and ownership operations; no helper-forwarding facade 
 
 ### Interface and lifecycle projection
 
-- emits and verifies `entry;`, ordered `import module`, `require`, and `link` operational records
+- emits and verifies the `entry;` record along with ordered `import module`, `require`, and `link` operational records
 - derives the interface entry marker and native `I5entry` from one shared source-entry predicate
 - projects first-occurrence non-virtual imports without mutating exact source-import storage
 - keeps operational manifests outside the public-interface fingerprint
@@ -304,9 +304,17 @@ math linkage.
   -> `__deaA1024_h` and `int[2][3]` -> `__deaA2_A3_i`; the wrapper contains one `data` field, and adjacent dimensions
   lower as contiguous C arrays such as `data[2][3]`
 - slices lower to generated descriptor structs named from the element ABI type-component, for example `int[]` ->
-  `__deaWi` and `int*[]` -> `__deaWPi`; each descriptor is
-  `typedef struct __deaW... { dea_int len; T *data; } __deaW...;`, and descriptor copies are ordinary value copies with
-  no retain, release, cleanup, or ownership transfer
+  `__deaWi` and `int*[]` -> `__deaWPi`. Each descriptor holds a length and a pointer to the element type. Descriptor
+  copies are ordinary value copies with no retain, release, cleanup, or ownership transfer.
+
+The generated C descriptor for `int[]` has the following layout.
+
+```c
+typedef struct __deaWi {
+    dea_int len;
+    dea_int *data;
+} __deaWi;
+```
 
 ### C declaration order
 
@@ -322,10 +330,16 @@ its array definition. A field of type `func(int[]) -> int` needs the descriptor 
 the typedef before the field.
 
 Pointers, slice data pointers and C function prototypes can name an incomplete struct. When a referenced wrapper embeds
-a nominal value, the emitter can introduce the typedef first and complete its tagged struct later. For
-`struct Node { next: Node[1]*; }`, the array name precedes `Node` and its storage follows the complete `Node`. Optional
-wrappers that embed nominal values use the same tag in every translation unit, including those that need no forward
-declaration. Pointer-shaped optionals keep their niche encoding.
+a nominal value, the emitter can introduce the typedef first and complete its tagged struct later. Consider a node that
+points to an array of its own type.
+
+```dea
+struct Node { next: Node[1]*; }
+```
+
+Here the emitter declares the array name before defining `Node` and lays out the array storage once `Node` is complete.
+Optional wrappers that embed nominal values use the same tag in every translation unit, including those that need no
+forward declaration. Pointer-shaped optionals keep their niche encoding.
 
 The emitter tracks forward declarations, definitions being visited and completed definitions separately. A sorted pass
 completes remaining types before value declarations, including wrappers used only in function bodies. Each typedef and
@@ -353,27 +367,255 @@ Implemented lowering currently includes:
 
 ## Assignment selection and validation
 
-The backend materializes the destination before lowering the right-hand side. A simple binding already identifies its
-slot. For a projection with a provably harmless interval, a checked address suffices. Otherwise the generated code keeps
-a local `_rt_pending_access`. It copies the stable tracker record and generation from the successful check, then saves
-the final byte offset with `_rt_select_slot`. A recursive call can update the static site cache without changing that
-copy.
+The backend selects **where to write** before it evaluates **what to write**. The right-hand side (RHS) can change the
+value in that slot. The same rules apply in a `for` update.
 
-After a successful right-hand side, `_rt_resume_slot` checks liveness and generation before deriving an address. It
-checks the extent, alignment and write permission before ARC cleanup or storage. The tracker stops before its generation
-counter could wrap. An untracked lookup does not erase earlier evidence. The runtime can check for a new registration
-when a previously untracked access resumes.
+1. Evaluate the left-hand side once, from left to right. Follow intermediate pointers, fields and indexes. Finish the
+   required destination checks without reading the final slot's contents.
+2. Evaluate and convert the RHS. For ARC data, retain borrowed references or transfer an owned result.
+3. In checked builds, revalidate any tracked storage that could have been invalidated before accessing the slot again.
+4. Release the **current** ARC occupant once, install the incoming value and clean up remaining temporary owners.
 
-The indexed read and write paths capture a slice or raw base before an effectful index. A fixed array preserves the
-enclosing address through embedded fields, nested rows and inline slice ranges. `_rt_confirm_access` runs after a
-completed index and before conversion or bounds checks. Slice lookup misses are cached by address and the next
-registration generation. In the single-threaded tracker every insertion advances that generation and deletion alone
-cannot create a hit. The slice representation is unchanged.
+If `?` propagates on either side, completed effects survive. Control goes through the usual exit cleanups and skips the
+remaining assignment steps. See [l1/docs/reference/grammar.md](grammar.md#52-assignments) and
+[l1/docs/reference/ownership.md](ownership.md#41-arc-assignment-replacement-semantics).
+
+### Bindings, fields and fixed arrays
+
+The pseudo-C examples shorten generated names and omit source locations. `check_bounds` stands for the emitted range
+test and panic on failure. A named binding already identifies its slot. For a field or dereference, a saved address
+suffices when the backend can prove that both operands preserve the backing storage.
+
+```c
+// x = y;  The binding already identifies the destination.
+x = y;
+
+// obj.inner.field = value;  Select the field in the original object.
+dea_int *slot = &obj.inner.field;
+
+// Store through the saved address.
+*slot = value;
+```
+
+The proof accepts simple reads, literals and a conservative subset of scalar operations. Calls, `?` and indexing fall
+outside that subset. Both of these assignments to a local `int[N]` array therefore use a local `_rt_pending_access`.
+
+```dea
+arr[i] = value;
+arr[i] = compute();
+```
+
+In the second assignment, the backend captures `i` and selects the element in the original array before `compute()` can
+change `i`. An out-of-bounds index prevents the call.
+
+```c
+_rt_pending_access pending = {0};
+
+// Capture the index once and check it before the RHS runs.
+dea_int index = i;
+check_bounds(index, N);
+
+// Record the destination in the original array.
+_rt_select_slot(&pending, &arr.data[index], sizeof(dea_int));
+
+// Evaluate the RHS. The call may change i.
+dea_int incoming = compute();
+
+// Recover the selected element without reading i again.
+dea_int *slot = _rt_resume_slot(
+    &pending, sizeof(dea_int), _RT_ALIGNOF(dea_int)
+);
+
+// Commit the store.
+*slot = incoming;
+```
+
+For a local array, `_rt_select_slot` saves the address itself. For a tracked allocation, `pending` holds the tracker
+record and generation observed at selection. A recursive call can refresh the static site cache without changing that
+copy. `_rt_select_slot` saves the final byte offset. `_rt_resume_slot` checks liveness and generation before deriving an
+address, then checks extent, alignment and write permission. The tracker stops before generation wrap. An untracked
+lookup does not erase earlier evidence. The runtime can detect a new registration on resumption.
+
+### A field inside an indexed row
+
+Consider an assignment to a string field in an embedded array.
+
+```dea
+get_table().rows[next_index()].name = make_name();
+```
+
+Here `get_table()` returns a pointer to a tracked `Table` whose `rows` field is an embedded `Row[N]`. The backend saves
+the address of the original array wrapper across `next_index()`. Saving that address does not keep the table alive. If
+the call frees the table, a checked build detects the lost identity before checking the index or evaluating
+`make_name()`.
+
+```c
+static _rt_ptr_site site = {0};
+_rt_pending_access pending = {0};
+
+// Evaluate the base once and keep the address of the embedded array.
+Table *table = get_table();
+Table *base = _rt_capture_ptr_site(
+    &pending, &site, table, sizeof(Table), _RT_ALIGNOF(Table), _RT_ACCESS_WRITE
+);
+RowArray *rows = &base->rows;
+
+// Evaluate the index. The call may free the table.
+dea_int index = next_index();
+
+// Confirm the table is still live before checking the index.
+_rt_confirm_access(&pending);
+check_bounds(index, N);
+
+// Record the destination without reading the name.
+_rt_select_slot(&pending, &rows->data[index].name, sizeof(dea_string));
+
+// Evaluate the RHS. The call may replace the name.
+dea_string incoming = make_name();
+
+// Recover and revalidate the destination.
+dea_string *slot = _rt_resume_slot(
+    &pending, sizeof(dea_string), _RT_ALIGNOF(dea_string)
+);
+
+// Release the current name and install the new one.
+rt_string_release(*slot);
+*slot = incoming;
+```
+
+If `make_name()` replaces A with B in the selected field and returns C, the call releases A. The outer assignment
+releases B and installs C. Reading the old string during selection would release the wrong value.
 
 Adjacent fixed dimensions use raw C array rows. A whole-row store selects the actual row type and size. An indexed row
 used as a value copies into the array wrapper before the usual retain-on-copy logic. After revalidation, cleanup walks
 the current row in reverse order and `memcpy` transfers the secured elements into that row. Direct indexing and mutable
 slice creation continue to use original storage.
+
+### Slices, raw pointers and propagation
+
+Now consider a write through a slice where the RHS can propagate absence.
+
+```dea
+items[next_index()].name = maybe_name()?;
+```
+
+Here `items` is a `Row[]` slice. The backend captures both the data pointer and length before `next_index()` can change
+the descriptor. For an index that might invalidate storage, `_rt_watch_base` records any known backing of a nonempty
+slice or raw pointer. When such an index completes, `_rt_confirm_access` runs before conversion and bounds checking.
+Slice accesses permit initially untracked backing such as a local array.
+
+```c
+static _rt_ptr_site site = {0};
+_rt_pending_access pending = {0};
+
+// Save both slice fields and watch the backing storage.
+RowSlice view = items;
+_rt_watch_base(&pending, view.data, view.len > 0);
+
+// Evaluate the index once. The call may change items.
+dea_int index = next_index();
+
+// Recheck the backing storage and use the saved length.
+_rt_confirm_access(&pending);
+check_bounds(index, view.len);
+
+// Select the row and record the address of its name field.
+Row *row = _rt_capture_index_ptr_site(
+    &pending, &site, view.data, index, sizeof(Row),
+    _RT_ALIGNOF(Row), _RT_ACCESS_WRITE | _RT_ACCESS_UNTRACKED_OK
+);
+_rt_select_slot(&pending, &row->name, sizeof(dea_string));
+
+// Evaluate the RHS. Propagate absence before touching the slot again.
+dea_opt_string result = maybe_name();
+if (!result.has_value) goto propagate_absence;
+dea_string incoming = result.value;
+
+// Recover and revalidate the destination.
+dea_string *slot = _rt_resume_slot(
+    &pending, sizeof(dea_string), _RT_ALIGNOF(dea_string)
+);
+
+// Release the current name and install the new one.
+rt_string_release(*slot);
+*slot = incoming;
+```
+
+Here `propagate_absence` stands for normal exit cleanup. An absent result skips resumption, release and store. If the
+index itself uses `next_index()?` and propagates, control leaves before confirmation, bounds checking or the RHS. These
+rules also preserve the effects of earlier calls.
+
+Indexed reads use the same base capture and index checks. Slice lookup misses are cached by address and the next
+registration generation. In the single-threaded tracker every insertion advances that generation and deletion alone
+cannot create a hit. The slice representation is unchanged.
+
+### What `--unchecked` removes
+
+`--gen --unchecked` defines `DEA_RT_UNCHECKED` before including the runtime header. Consider a raw pointer write inside
+an `unsafe func`.
+
+```dea
+p[i] = value;
+```
+
+Here `p` is an `int*` and `i` is an `int`. The generated assignment still contains the same temporaries, site
+declarations and helper calls as in a checked build.
+
+```c
+_rt_pending_access pending = {0};
+
+// Evaluate the base and index once.
+dea_int *base = p;
+dea_int index = i;
+
+// Compute and save the element address without tracker checks.
+static _rt_ptr_site site = {0};
+dea_int *dst = _rt_capture_index_ptr_site(
+    &pending, &site, base, index, sizeof(dea_int), _RT_ALIGNOF(dea_int), _RT_ACCESS_WRITE
+);
+_rt_select_slot(&pending, dst, sizeof(dea_int));
+
+// Evaluate the RHS.
+dea_int incoming = value;
+
+// Recover the saved address without revalidation.
+dea_int *slot = _rt_resume_slot(
+    &pending, sizeof(dea_int), _RT_ALIGNOF(dea_int)
+);
+
+// Commit the store.
+*slot = incoming;
+```
+
+The unchecked runtime compiles out pointer validation even at `-O0`. Ordinary pointer captures return their input.
+Indexed captures compute the base address plus the byte offset. `_rt_watch_base`, `_rt_save_access` and
+`_rt_confirm_access` do nothing. `_rt_select_slot` stores the raw address in `pending.offset` as a `uintptr_t`.
+`_rt_resume_slot` converts it back to a pointer without consulting the tracker.
+
+After inlining, a C optimizer can eliminate the helper calls, unused site cache, pending record and redundant copies,
+leaving a direct indexed store. Unoptimized builds can retain calls and stack temporaries. A destination selected before
+a call may still need a register or stack slot across that call.
+
+Fixed-array and slice bounds checks remain unless the optimizer proves them redundant. Raw pointers have no length
+bound, but checked index conversions still apply. Evaluation order, `?` propagation and ARC ownership rules apply in
+every mode. For a table that stays live, the indexed field example can reduce to this equivalent sequence.
+
+```c
+// Evaluate the base and index once, in order.
+Table *table = get_table();
+dea_int index = next_index();
+
+// The array bounds check still precedes destination selection.
+check_bounds(index, N);
+dea_string *slot = &table->rows.data[index].name;
+
+// Evaluate the RHS.
+dea_string incoming = make_name();
+
+// Release the current name and install the new one.
+rt_string_release(*slot);
+*slot = incoming;
+```
 
 ## Ownership and Cleanup Model
 
@@ -411,11 +653,10 @@ Key rules:
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order
-- raw-pointer indexing inside `unsafe func` lowers through runtime pointer validation in checked and `--check-basic`
-  builds, with basic mode retaining exact-base validation while eliding interior treap lookups, and to direct C indexing
-  in `--unchecked` builds; side-effectful lvalue bases or indexes are captured once so writes preserve single evaluation
-  of both operands. In every mode, store the checked conversion of a wide or unsigned offset in a `dea_int` temporary
-  before evaluating the assignment value, which may have side effects or propagate absence
+- raw-pointer indexing inside `unsafe func` uses the pointer helpers described above. Full checks recognize exact and
+  interior addresses. `--check-basic` retains exact-base validation and skips interior lookups. `--unchecked` reduces
+  the indexed pointer helper to address arithmetic. In every mode, the backend captures the base and index once and
+  stores the checked conversion of a wide or unsigned offset in a `dea_int` temporary before evaluating the RHS
 - dereference lvalues group the complete C pointer operand as `(*(operand))`, so a conditional pointer selects the
   storage that receives the write
 - fixed-size array writes preserve the address of the selected wrapper, including fields reached through a call or

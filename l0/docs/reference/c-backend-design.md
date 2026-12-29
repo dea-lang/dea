@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-12-28
+Version: 2026-12-29
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -191,7 +191,8 @@ subset.
 
 Implemented lowering includes:
 
-- Literals, var refs, unary/binary ops, calls, field/index access, casts, constructors
+- Literals, var refs, unary/binary ops, calls, field access, casts, constructors. L0 parses indexing syntax but rejects
+  indexed reads and writes during type checking.
 - String literals are decoded from token escapes to bytes, then emitted as `L0_STRING_CONST("...", len)` values (cast to
   `l0_string` where required by expression context), with decoded bytes C-escaped and trigraph-safe.
 - `new` heap allocation (`_rt_alloc_obj`) + initialization
@@ -205,16 +206,163 @@ Implemented lowering includes:
 
 ### Assignment selection and validation
 
-The backend materializes the destination before lowering the right-hand side. A simple binding already identifies its
-slot. For a projection with a provably harmless interval, a checked address suffices. Otherwise the generated code keeps
-a local `_rt_pending_access`. It copies the stable tracker record and generation from the successful check, then saves
-the final byte offset with `_rt_select_slot`. A recursive call can update the static site cache without changing that
-copy.
+The backend selects **where to write** before it evaluates **what to write**. The right-hand side (RHS) can change the
+value in that slot. The same rules apply in a `for` update.
 
-After a successful right-hand side, `_rt_resume_slot` checks liveness and generation before deriving an address. It
-checks the extent, alignment and write permission before ARC cleanup or storage. The tracker stops before its generation
-counter could wrap. An untracked lookup does not erase earlier evidence. The runtime can check for a new registration
-when a previously untracked access resumes.
+1. Evaluate the left-hand side once, from left to right. Follow intermediate pointers and fields in the original
+   storage. Finish the required write checks without reading the final slot's contents.
+2. Evaluate and convert the RHS. For ARC data, retain borrowed references or transfer an owned result.
+3. In checked builds, revalidate any tracked storage the RHS could have invalidated before accessing the slot again.
+4. Release the **current** ARC occupant once, install the incoming value and clean up remaining temporary owners.
+
+If `?` propagates on either side, completed effects survive. Control goes through the usual exit cleanups and skips the
+remaining assignment steps, including any final revalidation, release and store. A failed destination check therefore
+takes precedence over a propagating RHS. See [l0/docs/reference/grammar.md](grammar.md#52-assignments) and
+[l0/docs/reference/ownership.md](ownership.md#arc-assignment-replacement-semantics).
+
+#### Bindings and fields
+
+The pseudo-C examples shorten generated names and omit source locations. A named binding already identifies its slot.
+For a field or dereference, a saved address suffices if the backend can prove that the RHS preserves the storage. Both
+stages recognize simple reads, literals and a conservative subset of scalar operations. For other expressions, including
+calls and `?`, the backend saves a local `_rt_pending_access`.
+
+```c
+// x = y;  The binding already identifies the destination.
+x = y;
+
+// obj.inner.field = value;  Select the field in the original object.
+l0_int *slot = &obj.inner.field;
+
+// Store through the saved address.
+*slot = value;
+
+// obj.name = other;  Select the string field.
+l0_string *name = &obj.name;
+
+// Retain the borrowed RHS first, even if it aliases the destination.
+l0_string incoming = other;
+rt_string_retain(incoming);
+
+// Release the current string and install the retained value.
+rt_string_release(*name);
+*name = incoming;
+```
+
+A call on the left-hand side can select the object that receives the write.
+
+```dea
+get_box().field = compute();
+```
+
+Here `get_box()` returns a `Box*`. The backend checks the pointer for writing and selects the field before calling
+`compute()`. Changing which box a later call would return cannot redirect this store.
+
+```c
+static _rt_ptr_site site = {0};
+_rt_pending_access pending = {0};
+
+// Evaluate the LHS once and check the box for writing.
+Box *box = get_box();
+Box *base = _rt_capture_ptr_site(
+    &pending, &site, box, sizeof(Box), _RT_ALIGNOF(Box), _RT_ACCESS_WRITE
+);
+
+// Record the destination without reading the field.
+_rt_select_slot(&pending, &base->field, sizeof(l0_int));
+
+// Evaluate the RHS.
+l0_int incoming = compute();
+
+// Recover and revalidate the destination.
+l0_int *slot = _rt_resume_slot(
+    &pending, sizeof(l0_int), _RT_ALIGNOF(l0_int)
+);
+
+// Commit the store.
+*slot = incoming;
+```
+
+For tracked storage, `pending` holds the tracker record and generation observed at selection. A recursive call can
+refresh the static site cache without changing that local copy. `_rt_select_slot` saves the field's byte offset.
+`_rt_resume_slot` checks liveness and generation before deriving an address, then checks extent, alignment and write
+permission. These checks do not keep the box alive. Reusing its address cannot satisfy an old generation. The tracker
+stops before generation wrap.
+
+Full checks recognize both allocation bases and interior pointers. `--check-basic` can miss a fresh interior pointer,
+but a field selected through a recognized base keeps that base's identity. An untracked lookup does not erase earlier
+evidence. The runtime can detect a new registration on resumption.
+
+#### Replacement through an alias
+
+The RHS can replace the selected string through the same pointer.
+
+```dea
+*p = replace_and_return(p);
+```
+
+Here `p` points to a string and the call returns an owned string. Suppose the call replaces A with B and returns C. The
+call releases A. The outer assignment releases B and installs C.
+
+```c
+static _rt_ptr_site site = {0};
+_rt_pending_access pending = {0};
+
+// Evaluate the LHS once and check the pointer for writing.
+l0_string *dst = _rt_capture_ptr_site(
+    &pending, &site, p, sizeof(l0_string), _RT_ALIGNOF(l0_string), _RT_ACCESS_WRITE
+);
+
+// Record the destination without saving its current string.
+_rt_select_slot(&pending, dst, sizeof(l0_string));
+
+// Evaluate the RHS. The call replaces A with B and returns C.
+l0_string incoming = replace_and_return(p);
+
+// Recover and revalidate the destination before reading it.
+l0_string *slot = _rt_resume_slot(
+    &pending, sizeof(l0_string), _RT_ALIGNOF(l0_string)
+);
+
+// Release B and install C.
+rt_string_release(*slot);
+*slot = incoming;
+```
+
+Now consider a call that can propagate absence.
+
+```dea
+*p = maybe_replace(p)?;
+```
+
+If `maybe_replace(p)` writes B and returns absence, the outer assignment stops after the call. The slot still holds B
+when exit cleanup begins.
+
+#### What `--unchecked` removes
+
+`--gen --unchecked` defines `L0_RT_UNCHECKED` before including the runtime. The generated assignment still contains the
+same temporaries, site declarations and helper calls. The runtime compiles out pointer validation even at `-O0`. Pointer
+checks and captures return the supplied pointer, and `_rt_save_access` and `_rt_confirm_access` do nothing.
+`_rt_select_slot` stores the raw address in `pending.offset` as a `uintptr_t`. `_rt_resume_slot` converts it back to a
+pointer without consulting the tracker.
+
+After inlining, a C optimizer can eliminate the helper calls, unused site cache, pending record and redundant copies.
+The field example can reduce to this equivalent sequence for a valid destination.
+
+```c
+// Evaluate the LHS once and keep the selected box.
+Box *box = get_box();
+
+// Evaluate the RHS.
+l0_int incoming = compute();
+
+// Store into the original box without revalidation.
+box->field = incoming;
+```
+
+Unoptimized builds can retain calls and stack temporaries. The selected box must still be available across `compute()`.
+Evaluation order, checked conversions, `?` propagation and ARC ownership rules apply in every mode. In the alias example
+the release still acts on the string present after the call.
 
 ### Statements
 
