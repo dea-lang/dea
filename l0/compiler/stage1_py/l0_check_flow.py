@@ -74,19 +74,28 @@ class StatementFlow:
             self.state._cleanup_semantic_replay = semantic_replay or (recheck and replay)
             suppress = self.state._suppress_liveness_diagnostics
             capture = self.state._loop_flow_capture_stack
+            # All header declarations are in lexical scope, but a shorter
+            # inline sequence has no storage for the skipped initializers.
+            skipped = {item.init.name for item in stmt.items[registered:] if isinstance(item.init, LetStmt)}
+            header_scope = len(self.state._local_scopes) - 1
             self.state._push_scope()
             try:
                 flow = StmtFlow.FALLTHROUGH
-                limit = registered
-                for index in reversed(range(limit)):
+                for index in reversed(range(registered)):
                     item = stmt.items[index]
                     if item.cleanup is None:
                         continue
-                    dead = index >= registered or flow is not StmtFlow.FALLTHROUGH
+                    dead = flow is not StmtFlow.FALLTHROUGH
                     self.state._suppress_liveness_diagnostics = suppress or dead
                     self.state._loop_flow_capture_stack = [] if dead else capture
                     self.state._next_stmt_unreachable = False
-                    item_flow = self._check_stmt(item.cleanup, check_return_paths=check_return_paths)
+                    if skipped and not dead:
+                        self.state._cleanup_header_ref_guard_stack.append((header_scope, skipped))
+                    try:
+                        item_flow = self._check_stmt(item.cleanup, check_return_paths=check_return_paths)
+                    finally:
+                        if skipped and not dead:
+                            self.state._cleanup_header_ref_guard_stack.pop()
                     if not dead:
                         flow = item_flow
                     if flow is not StmtFlow.FALLTHROUGH and self.state._liveness_diagnostics_only:
@@ -118,12 +127,12 @@ class StatementFlow:
                 self.state._alive_scopes = edge.scopes[:len(normal)]
                 self.state._next_stmt_unreachable = False
                 override = StmtFlow.FALLTHROUGH
+                # Skipped declarations still shadow outer locals. Only nullable
+                # block slots have storage. TYP-0156 guards the other bindings.
+                for item in stmt.items[edge.registered:]:
+                    if isinstance(item.init, LetStmt):
+                        self.state._alive_scopes[-1][item.init.name] = True
                 if stmt.cleanup_body is not None:
-                    # Skipped nullable locals start at null. TYP-0156 guards
-                    # non-nullable ones. Both still shadow outer bindings.
-                    for item in stmt.items[edge.registered:]:
-                        if isinstance(item.init, LetStmt):
-                            self.state._alive_scopes[-1][item.init.name] = True
                     override = self._check_block(stmt.cleanup_body, check_return_paths=False)
                 else:
                     override = self._check_inline_cleanup(stmt, edge.registered)

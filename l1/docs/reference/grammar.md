@@ -579,11 +579,17 @@ only earlier statements have registered cleanups.
 Inline cleanup statements share a child scope below the header. A local declaration becomes visible to subsequent
 cleanup statements in execution order and goes out of scope before any enclosing cleanup runs. Each reachable
 registration prefix is checked with its own visible declarations and expression types. An unregistered cleanup
-declaration cannot shadow a binding used by an earlier cleanup.
+declaration cannot shadow a binding used by an earlier cleanup. The first cleanup that transfers control ends the inline
+sequence and replaces the pending exit.
+
+An inline cleanup can use a header variable only if its declaration has completed on every path reaching that use.
+Reading, assigning or dropping a skipped header variable reports `TYP-0156`, even for nullable variables. The name still
+shadows any outer binding. For example, in `with (let x = 1 => use(y), let y = maybe()? => null) {}`, failure of
+`maybe()?` would reach `use(y)` before `y` has storage. Attach `use(y)` to the item that declares `y`.
 
 A `cleanup` block runs even if the first initializer fails. Nullable header variables start at `null` before evaluation.
 If `?`, `return`, `break` or `continue` can skip initialization of a non-nullable header variable, the block cannot
-read, assign or drop that variable (`TYP-0156`). Use a nullable header type or an inline cleanup in that case.
+read, assign or drop that variable (`TYP-0156`). Use a nullable header type or attach cleanup to that declaration.
 
 ## 6. Expressions
 
@@ -763,6 +769,9 @@ Notes:
   variable.
 - Calls to `sizeof`, `ord`, `is`, `len`, and `slice` are parsed as ordinary function calls. Semantic analysis then
   resolves whether the callee is one of the implicit `dea` prelude symbols or an ordinary user-defined function.
+- Intrinsic `sizeof(expr)` and `len(array)` check the operand's type without evaluating it. A nested `?` cannot
+  propagate. Intrinsic `len` evaluates slices and strings. Ordinary calls through a shadowing name evaluate their
+  arguments.
 - `len(x)` returns the `int` length of a fixed array, slice, or string. `slice(x)`, `slice(x, start)`, and
   `slice(x, start, count)` build a `T[]` view over a fixed array or slice; the third argument is `count`, not an end
   index. Check the original integer values of `start` and `count` against the base length and remaining length,

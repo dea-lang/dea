@@ -5,8 +5,27 @@
 
 module slice_lifetime_cleanup_override_err;
 
+/**
+ * The unsafe store precedes the overriding return in LIFO order.
+ *
+ * @return Zero from cleanup.
+ */
 func main() -> int {
-    let a: int[1] = [1]; let view: int[] = a;
-    with (let b: int[1] = [2] => view = b, let marker = 0 => return 0) {}
-    return view[0];
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let marker = 0 => return 0, let b: int[1] = [2] => view = b) {} // TYP-0818
+}
+
+/**
+ * Successful propagation falls through to the unsafe store on a pending return.
+ *
+ * @param gate An optional cleanup value.
+ * @return Absence on failure, otherwise zero.
+ */
+func fallthrough(gate: int?) -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, let marker = 0 => gate?) { // TYP-0818
+        return 0;
+    }
 }

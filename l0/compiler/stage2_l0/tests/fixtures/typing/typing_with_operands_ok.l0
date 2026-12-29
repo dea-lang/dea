@@ -1,0 +1,90 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_operands_ok;
+
+let calls = 0;
+let seen = 0;
+
+/**
+ * Count any accidental evaluation.
+ *
+ * @return Absence.
+ */
+func maybe() -> int? {
+    calls = calls + 1;
+    return null;
+}
+
+/**
+ * Observe the binding used by cleanup.
+ *
+ * @param n Value to record.
+ */
+func use(n: int) { seen = n; }
+
+/**
+ * Revive a dropped pointer before any cleanup can observe it.
+ *
+ * @return The value seen during cleanup.
+ */
+func body() -> int? {
+    let p = new int(0);
+    with (let guard = 0 => use(*p)) {
+        drop p;
+        let size = sizeof(maybe()?);
+        use(sizeof((maybe()?)) + size);
+        p = new int(1);
+    }
+    drop p;
+    return seen;
+}
+
+/**
+ * Use later declarations only on paths that have initialized them.
+ *
+ * @return The value observed after both header forms.
+ */
+func headers() -> int? {
+    with (let n = sizeof(maybe()?), let later = 2) {} cleanup { use(later); }
+    if (seen != 2) return 99;
+    with (let first = 1 => use(later), let later = 3 + sizeof(maybe()?) => null) {}
+    if (seen != 3 + sizeof(int)) return 98;
+    with (let first = 4 => use(later),
+          let next = 0 => let later = first,
+          let later = maybe()? => null) {}
+    return 99;
+}
+
+/**
+ * A return operand that cannot propagate registers its cleanup.
+ *
+ * @return Size of an integer.
+ */
+func header_return() -> int? {
+    with (let first = 1 => use(value), return sizeof(maybe()?) => let value = 5) {}
+}
+
+/**
+ * An override makes the reference to unavailable storage unreachable.
+ *
+ * @return The replacing value.
+ */
+func override() -> int {
+    with (let first = 1 => use(later), return 0 => return 6, let later = 9 => null) {}
+}
+
+/**
+ * Check runtime effects of evaluated and unevaluated operands.
+ *
+ * @return Zero for the expected values and call count.
+ */
+func main() -> int {
+    if ((body() as int) != 1 || calls != 0) return 1;
+    if (headers() != null || seen != 4 || calls != 1) return 2;
+    if ((header_return() as int) != sizeof(int) || seen != 5 || calls != 1) return 3;
+    if (override() != 6 || seen != 5) return 4;
+    return 0;
+}

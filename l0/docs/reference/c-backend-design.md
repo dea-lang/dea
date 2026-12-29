@@ -416,9 +416,13 @@ Key points:
   exits share one cleanup point for initialization-scope ARC values.
 - For `with` cleanup-block form, nullable header lets are predeclared to `null` before initializer evaluation so
   header-failure cleanup can safely reference them. The declaration guard for non-nullable bindings remains syntactic
-  and applies to inferred and annotated types even in a short-circuited branch.
+  and applies to inferred and annotated types even in a short-circuited branch. Intrinsic `sizeof` emits no operand code
+  or propagation branch.
 - A jump in the failure branch of `?` ends only that branch. Successful or skipped operands retain normal cleanup.
-- An abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it. Inline cleanup remains LIFO.
+- An abrupt `with` cleanup replaces the pending exit. Cleanup fallthrough resumes it.
+- Inline cleanup emits the registered statements in reverse order through the first explicit transfer. The checker
+  rejects uses of skipped header slots before emission, including nullable slots. A cleanup-local declaration can still
+  shadow a skipped header name.
 - Inline cleanup uses expression types, intrinsic targets and name resolution for its registered prefix. Header
   propagation uses the metadata from before registration; terminal header statements omit later initializers and the
   body.

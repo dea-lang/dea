@@ -1,0 +1,82 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_with_operands_err;
+
+let seen = 0;
+
+/**
+ * Supply a propagating operand.
+ *
+ * @return Absence.
+ */
+func maybe() -> int? { return null; }
+
+/**
+ * Evaluate an ordinary argument.
+ *
+ * @param n Value to record.
+ */
+func use(n: int) { seen = n; }
+
+/**
+ * Check unavailable slots on propagation and on an explicit return.
+ *
+ * @return Absence or a successful header result.
+ */
+func skipped() -> int? {
+    let ptr = new int(0);
+    drop ptr;
+    with (let first = 1 => seen = later, // TYP-0156
+          let later = maybe()? => null) {}
+    with (let first = 1 => later = null, // TYP-0156
+          let later: int? = maybe()? => null) {}
+    with (let first = 1 => drop ptr, // TYP-0156
+          let ptr = new int(maybe()?) => null) {}
+    with (let first = 1 => use(after), // TYP-0156
+          return 0 => null, let after = 4 => null) {}
+}
+
+/**
+ * A failed initializer cannot redirect a write to an outer slot.
+ *
+ * @return Absence or zero.
+ */
+func shadow() -> int? {
+    let later = 37;
+    with (let guard = 0 => seen = later) {
+        with (let first = 1 => later = 71, // TYP-0156
+              let later = maybe()? => null) {}
+    }
+    return 0;
+}
+
+/**
+ * A loop transfer commits its own cleanup before skipping later items.
+ */
+func jumps() {
+    while (true) {
+        with (break => use(later), let later = 2 => null) {} // TYP-0156
+    }
+    for (let i = 0; i < 1; i = i + 1) {
+        with (continue => use(later), let later = 2 => null) {} // TYP-0156
+    }
+}
+
+/**
+ * An ordinary call can still propagate before revival.
+ *
+ * @return Absence or zero.
+ */
+func evaluated() -> int? {
+    let p = new int(0);
+    with (let guard = 0 => use(*p)) { // TYP-0150
+        drop p;
+        use(maybe()?);
+        p = new int(1);
+    }
+    drop p;
+    return 0;
+}

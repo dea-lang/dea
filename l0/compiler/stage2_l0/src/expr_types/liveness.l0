@@ -112,6 +112,10 @@ func etc_expr_contains_try(self: ExpressionTypeChecker*, expr_id: ExprId, reacha
     if (ord(expr.kind) == ord(EX_TRY)) {
         return true;
     }
+    // The intrinsic emits only a type, even for the syntactic header guard.
+    if (ord(expr.kind) == ord(EX_CALL) && expr_is_bare_name(expr_arena_get(arena, expr.expr_a), "sizeof")) {
+        return false;
+    }
     if (etc_expr_contains_try(self, expr.expr_a, reachable_only)) return true;
     if (etc_expr_contains_try(self, expr.expr_b, reachable_only)) {
         if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {

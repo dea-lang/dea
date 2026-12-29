@@ -162,7 +162,7 @@ func etc_is_rejected_local(self: ExpressionTypeChecker*, name: string) -> bool {
 }
 
 /**
- * Diagnose references to non-nullable header bindings skipped by an early exit.
+ * Diagnose references to header bindings without storage on an early exit.
  *
  * @param self Expression checker state.
  * @param name Variable name to inspect.
@@ -184,8 +184,9 @@ func etc_check_cleanup_header_ref(self: ExpressionTypeChecker*, name: string, sp
     while (guards != null) {
         let guard_node = guards as CleanupHeaderGuard*;
         if (iset_has(guard_node.guarded_decl_ids, symbol.decl_id)) {
-            etc_diag_error(self, "TYP-0156", "'cleanup' block references 'with' header variable '" + name +
-                "' that may be uninitialized on an early header exit. Use a nullable type or inline '=>' cleanup",
+            etc_diag_error(self, "TYP-0156", "cleanup references 'with' header variable '" + name +
+                "' that may be uninitialized on an early header exit. Register cleanup with the variable " +
+                "or use a nullable variable in a 'cleanup' block",
                 (self.current_unit as DriverUnit*).path, span);
             return;
         }

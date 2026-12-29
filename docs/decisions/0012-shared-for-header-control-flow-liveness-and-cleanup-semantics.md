@@ -47,9 +47,15 @@ use only if it is live on every path reaching that use. Returns in initializatio
 update that may execute zero times do not prove that the enclosing function returns. Assignment validates the right-hand
 side before reviving a dropped bare target.
 
-`with` cleanup remains LIFO. Cleanup fallthrough resumes a pending exit, while cleanup `return`, `break`, or `continue`
-replaces that exit. A failing header `?` does not register the current inline cleanup. These cleanup rules participate
-in the same definite-flow model as the loop rules.
+`with` cleanup remains LIFO. Only fallthrough reaches the next inline cleanup or resumes the pending exit. A `return`,
+`break`, `continue` or failed propagation from cleanup ends the sequence and replaces that exit, even when the
+replacement has the same kind. Only evaluated operands can propagate. This excludes the operand of intrinsic `sizeof`
+and, in L1, the operand of intrinsic `len` on a fixed array.
+
+A failing header `?` leaves the current inline cleanup unregistered. A completed header transfer registers its own
+cleanup before leaving. A skipped declaration still hides an outer binding of the same name. An inline cleanup can use
+that header binding only on paths where its declaration has completed. Block cleanup predeclares nullable header
+variables as `null`, so those variables remain available even if their initializers never finish.
 
 L0 Stage 1 is the semantic oracle for this shared behavior. The self-hosted analyzers and backends preserve the same
 observable control-flow, liveness, and cleanup contract.
@@ -66,6 +72,8 @@ observable control-flow, liveness, and cleanup contract.
 - Delaying revival until after right-hand-side validation prevents a dropped value from making itself appear live.
 - Exit replacement during cleanup preserves deterministic cleanup while allowing cleanup code to terminate or redirect
   control deliberately.
+- Keeping binding identity independent of initialization prevents a partial cleanup from reading or overwriting an outer
+  variable or emitting a C reference to an undeclared local.
 
 ## Consequences
 
@@ -78,11 +86,14 @@ observable control-flow, liveness, and cleanup contract.
 - A loop body or update return cannot by itself satisfy definite-return checking because the condition may initially be
   false.
 - Invalid exits and impossible paths must not mutate later reachability or ownership state.
+- The checker reports `TYP-0156` for reads, assignments and drops of unavailable header bindings. Lowering stops
+  emitting an inline sequence at its first unconditional transfer.
 - All compiler stages need parity tests for nested header control, zero-iteration drop liveness, assignment revival,
   initialization-scope ARC cleanup, and `with` exit replacement.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md][cleanup-operands]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md][cleanup-reachability]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md][cleanup-targets]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
@@ -101,5 +112,6 @@ observable control-flow, liveness, and cleanup contract.
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md): L1 `for` header grammar
 
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[cleanup-operands]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md
 [cleanup-reachability]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md
 [cleanup-targets]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md

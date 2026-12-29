@@ -1127,7 +1127,10 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
     } else {
         let items = scope.with_cleanup_inline as VectorBase*;
         for (let i = vec_size(items) - 1; i >= 0; i = i - 1) {
-            be_emit_stmt(self, id_vec_get(items, i));
+            let id = id_vec_get(items, i);
+            be_emit_stmt(self, id);
+            let kind = stmt_arena_get(be_current_stmt_arena(self), id).kind;
+            if (ord(kind) == ord(ST_RETURN) || ord(kind) == ord(ST_BREAK) || ord(kind) == ord(ST_CONTINUE)) break;
         }
     }
 

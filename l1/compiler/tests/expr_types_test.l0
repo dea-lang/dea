@@ -1311,6 +1311,39 @@ func test_slice_lifetime_cleanup_prefixes() {
         assert(count_diag_code(ok, "TYP-0021") == 4, "expected four reachable shadows");
         assert(analysis_diag_count(ok) == 4, "safe descriptor transfers should only warn about shadows");
         analysis_result_free(ok);
+        let stores = analysis_analyze_entry(sp, "slice_lifetime_cleanup_override_err", cfg);
+        assert(has_diag_start(stores, "TYP-0818", 16, 62), "store runs before an overriding return");
+        assert(has_diag_start(stores, "TYP-0818", 28, 34), "store runs when cleanup propagation succeeds");
+        assert(analysis_diag_count(stores) == 2, "expected both reachable unsafe stores");
+        analysis_result_free(stores);
+    }
+    sp_free(sp);
+}
+
+/**
+ * Check unavailable inline slots and distinguish evaluated calls from type queries.
+ */
+func test_typing_with_operands() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let err = analysis_analyze_entry(sp, "typing_with_operands_err", cfg);
+        assert(has_diag_start(err, "TYP-0156", 32, 35), "read before initialization");
+        assert(has_diag_start(err, "TYP-0156", 34, 28), "nullable store without a slot");
+        assert(has_diag_start(err, "TYP-0156", 36, 28), "drop before initialization");
+        assert(has_diag_start(err, "TYP-0156", 38, 32), "read after a header return");
+        assert(has_diag_start(err, "TYP-0156", 50, 32), "store must not select the outer binding");
+        assert(has_diag_start(err, "TYP-0156", 61, 28), "read after a header break");
+        assert(has_diag_start(err, "TYP-0156", 64, 31), "read after a header continue");
+        assert(has_diag_start(err, "TYP-0150", 75, 33), "ordinary calls evaluate arguments");
+        assert(has_diag_start(err, "TYP-0150", 105, 33), "string length evaluates its operand");
+        assert(has_diag_start(err, "TYP-0150", 110, 33), "slice length evaluates its operand");
+        assert(has_diag_start(err, "TYP-0150", 115, 33), "a local len is an ordinary call");
+        assert(has_diag_start(err, "TYP-0150", 121, 33), "a local sizeof is an ordinary call");
+        assert(analysis_diag_count(err) == 16, "unexpected operand diagnostics");
+        analysis_result_free(err);
+        let ok = analysis_analyze_entry(sp, "typing_with_operands_ok", cfg);
+        assert(!analysis_has_errors(ok), "type queries cannot propagate");
+        analysis_result_free(ok);
     }
     sp_free(sp);
 }
@@ -2211,6 +2244,7 @@ func main() {
     test_typing_assignment_storage();
     test_typing_with_exit_liveness();
     test_slice_lifetime_cleanup_prefixes();
+    test_typing_with_operands();
     test_typing_with_prefixes();
     test_typing_with_replay();
     test_typing_with_jumps();

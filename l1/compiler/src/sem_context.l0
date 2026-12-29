@@ -326,6 +326,29 @@ func analysis_context_ptr(self: AnalysisResult*, map: StringPtrMap*, module_name
 }
 
 /**
+ * Record a resolved call whose result depends only on its operand's type.
+ *
+ * @param self Analysis result selecting the expression context.
+ * @param module_name Owning module.
+ * @param expr_id Call expression.
+ */
+func analysis_mark_unevaluated_call(self: AnalysisResult*, module_name: string, expr_id: ExprId) {
+    sim_put(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::unevaluated", 1);
+}
+
+/**
+ * Test the exact call context without inheriting another cleanup prefix's intrinsic.
+ *
+ * @param self Analysis result selecting the expression context.
+ * @param module_name Owning module.
+ * @param expr_id Call expression.
+ * @return Whether the call omits evaluation of its operand.
+ */
+func analysis_is_unevaluated_call(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool {
+    return sim_has(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::unevaluated");
+}
+
+/**
  * Retain a flow-proven Boolean gate for lowering, including an unknown override.
  *
  * @param self Analysis result selecting the expression context.

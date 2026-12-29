@@ -389,6 +389,8 @@ Current compiler behavior:
 - module startup checks reads and calls in every reachable cleanup prefix with those same bindings and expression types.
   A declaration in a later cleanup cannot hide a premature module read or change the signature of an earlier indirect
   call. Cleanup after an overriding transfer and header items after an early exit contribute no startup dependencies
+- intrinsic `sizeof` and fixed-array `len` operands create no propagation path, startup dependency or slice lifetime
+  transfer. Slice and string lengths evaluate their operands, as do calls through shadowing locals
 - propagation runs cleanup with the binding state at the `?`. If a condition propagates, cleanup runs before either
   branch can revive a dropped pointer. The same rule applies in initializers, standalone expressions, `case` and `match`
   scrutinees, updates, return operands and nested cleanups. A loop condition sees the state after initialization and
@@ -399,10 +401,13 @@ Current compiler behavior:
   might run, its propagation path still counts
 - a named Boolean gate in inline cleanup uses the declarations visible in the registered prefix. An unregistered cleanup
   shadow leaves the module constant visible. Local and mutable module values remain dynamic
-- abrupt `with` cleanup replaces the pending exit; cleanup fallthrough resumes it, and inline cleanup is LIFO
+- inline cleanup runs in LIFO order. Only fallthrough reaches the next cleanup in the sequence. A transfer replaces the
+  pending exit, even if both exits are returns. Slice lifetime checks follow the same paths and still check stores on
+  the successful path through a propagating expression
 - a `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
-  never register. In block cleanup, a nullable header local whose initializer did not finish starts as `null`. Assigning
-  or dropping that local leaves a shadowed outer binding unchanged
+  never register. Inline cleanup cannot read, assign or drop a skipped header binding, even when it is nullable
+  (`TYP-0156`). In block cleanup a skipped nullable local starts as `null`. Neither form redirects the operation to a
+  shadowed outer binding
 - a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active
 - a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop

@@ -1,0 +1,122 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module slice_lifetime_cleanup_override_ok;
+
+let stable: int[1] = [3];
+
+/**
+ * Supply a failing operand that type queries must never evaluate.
+ *
+ * @return Absence.
+ */
+func maybe() -> int[1]? { return null; }
+
+/**
+ * The return skips a store into an outer descriptor.
+ *
+ * @return Zero from cleanup.
+ */
+func simple() -> int {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b, let marker = 0 => return 0) {}
+}
+
+/**
+ * The replacing return must also stop a pending return of the same kind.
+ *
+ * @param shared Caller-owned descriptors.
+ * @param pending Whether the body returns before normal cleanup.
+ * @return Zero from cleanup.
+ */
+func returning(shared: int[][], pending: bool) -> int {
+    let target: int[1][1] = [[1]];
+    with (let b: int[1] = [2] => target[0] = b,
+          let second = 0 => return 0,
+          let third = 0 => let target: int[][] = shared) {
+        if (pending) return 9;
+    }
+}
+
+/**
+ * Both loop transfers bypass the store through the shadowing descriptor.
+ *
+ * @param shared Caller-owned descriptors.
+ * @return The number of completed cleanup sequences.
+ */
+func jumping(shared: int[][]) -> int {
+    let target: int[1][1] = [[1]];
+    let count = 0;
+    while (true) {
+        with (let b: int[1] = [2] => target[0] = b,
+              let second = 0 => break,
+              let third = 0 => let target: int[][] = shared) {
+            count = count + 1;
+        }
+    }
+    for (let i = 0; i < 2; i = i + 1) {
+        with (let b: int[1] = [2] => target[0] = b,
+              let second = 0 => continue,
+              let third = 0 => let target: int[][] = shared) {
+            count = count + 1;
+        }
+    }
+    return count;
+}
+
+/**
+ * No short prefix runs, and the body always changes the backing before cleanup.
+ *
+ * @param shared Caller-owned descriptors.
+ * @return The unchanged outer element.
+ */
+func queries(shared: int[][]) -> int? {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    with (let b: int[1] = [2] => view = b,
+          let n = len(maybe()?) => let view: int[] = a) {}
+    with (let b: int[1] = [2] => view = b,
+          let n = sizeof(maybe()?) => let view: int[] = a) {}
+    let previous = view[0];
+    with (let guard = 0 => shared[0] = view) {
+        let n = sizeof(maybe()?) + dea::len(maybe()?);
+        view = stable;
+    }
+    return previous;
+}
+
+/**
+ * Verify that failed propagation skips the rest of the inner sequence.
+ *
+ * @param shared Caller-owned descriptors.
+ * @param gate Failing or successful cleanup operand.
+ * @return Zero on success or absence on propagation.
+ */
+func propagating(shared: int[][], gate: int?) -> int? {
+    let a: int[1] = [1];
+    let view: int[] = stable;
+    with (let outer = 1 => shared[0] = view) {
+        with (let first = 0 => view = a, let second = 1 => gate?) {}
+        view = stable;
+    }
+    return 0;
+}
+
+/**
+ * Check that only reachable stores change caller-owned descriptors.
+ *
+ * @return Zero for the expected values.
+ */
+func main() -> int {
+    let row: int[1] = [1];
+    let rows: int[][1] = [row];
+    if (simple() != 0 || returning(rows, false) != 0 || returning(rows, true) != 0) return 1;
+    if (jumping(rows) != 3 || rows[0][0] != 1) return 2;
+    if ((queries(rows) as int) != 1 || rows[0][0] != 3) return 3;
+    if (propagating(rows, null) != null || rows[0][0] != 3) return 4;
+    if ((propagating(rows, 1) as int) != 0 || rows[0][0] != 3) return 5;
+    return 0;
+}

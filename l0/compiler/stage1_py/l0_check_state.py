@@ -92,8 +92,7 @@ class CheckerState:
         self._liveness_diagnostics_only: bool = False
         self._cleanup_semantic_replay: bool = False
         self._loop_flow_capture_stack: list[LoopFlowCapture] = []
-        # Stack of guards for cleanup-block references to header vars that may
-        # be uninitialized on early header exits.
+        # Header slots unavailable to this cleanup, keyed by lexical scope.
         self._cleanup_header_ref_guard_stack: list[tuple[int, set[str]]] = []
 
     def _make_param_scope(self, func_env: FunctionEnv, func_type: FuncType) -> dict[str, Type | None]:
@@ -135,8 +134,9 @@ class CheckerState:
             if scope_index == header_scope_index and name in guarded_names:
                 self._error(
                     node,
-                    f"[TYP-0156] 'cleanup' block references 'with' header variable '{name}' "
-                    "that may be uninitialized on an early header exit. Use a nullable type or inline '=>' cleanup",
+                    f"[TYP-0156] cleanup references 'with' header variable '{name}' "
+                    "that may be uninitialized on an early header exit. Register cleanup with the variable "
+                    "or use a nullable variable in a 'cleanup' block",
                 )
                 return
 

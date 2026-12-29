@@ -216,16 +216,11 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
         return;
     }
     if (ord(expr.kind) == ord(EX_CALL)) {
+        if (analysis_is_unevaluated_call(checker.result, checker.current_module, id)) return;
         let target = startup_symbol(self, etc_unwrap_paren_expr_id(checker, expr.expr_a));
         if (dea_is_conversion(target)) {
             startup_expr(self, id_vec_get(expr.ids as VectorBase*, 0), path);
             return;
-        }
-        if (dea_is_intrinsic_symbol(target, "sizeof")) return;
-        if (dea_is_intrinsic_symbol(target, "len")) {
-            let arg = id_vec_get(expr.ids as VectorBase*, 0);
-            let ty = analysis_context_ptr(checker.result, checker.result.expr_types, checker.current_module, arg);
-            if (ty != null && ord((ty as Type*).kind) == ord(TY_ARRAY)) return;
         }
         if (target == null || ord((target as Symbol*).kind) == ord(SYM_LET)) {
             startup_expr(self, expr.expr_a, path);

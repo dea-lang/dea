@@ -1138,6 +1138,83 @@ def test_skipped_propagation_still_guards_header_declarations(analyze_single, bi
     assert not has_error_code(result.diagnostics, "TYP-0062")
 
 
+@pytest.mark.parametrize("operand, errors", [("sizeof(maybe()?)", 0), ("identity(maybe()?)", 1)])
+def test_cleanup_propagation_requires_evaluation(analyze_single, operand, errors):
+    """Only evaluated calls can leave before the pointer is revived."""
+    result = analyze_single("main", f"""
+        module main;
+        func maybe() -> int? {{ return null; }}
+        func identity(n: int) -> int {{ return n; }}
+        func f() -> int? {{
+            let p = new int(0);
+            with (let guard = 0 => identity(*p)) {{
+                drop p;
+                let n = {operand};
+                p = new int(1);
+            }}
+            drop p;
+            return 0;
+        }}
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0150" in d.message] == [7] * errors
+    assert len(result.diagnostics) == errors
+
+
+@pytest.mark.parametrize("action, declaration", [
+    ("use(later)", "let later = maybe()?"),
+    ("later = 71", "let later = maybe()?"),
+    ("later = null", "let later: int? = maybe()?"),
+    ("drop later", "let later = new int(maybe()?)"),
+])
+def test_partial_cleanup_cannot_use_skipped_header(analyze_single, action, declaration):
+    """A missing header slot must never select the outer local."""
+    result = analyze_single("main", f"""
+        module main;
+        func maybe() -> int? {{ return null; }}
+        func use(n: int) {{}}
+        func f() -> int? {{
+            let later = 37;
+            with (let first = 1 => {action}, {declaration} => null) {{}}
+            return later;
+        }}
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0156" in d.message] == [7]
+    assert all("TYP-0156" in d.message or "TYP-0021" in d.message for d in result.diagnostics)
+
+
+def test_skipped_header_binding_hides_dropped_outer_local(analyze_single):
+    """A skipped header declaration still hides the dropped outer pointer."""
+    result = analyze_single("main", """
+        module main;
+        func maybe() -> int? { return null; }
+        func f() -> int? {
+            let p = new int(0);
+            drop p;
+            with (let first = 0 => drop p, let p = new int(maybe()?) => null) {}
+            return 0;
+        }
+    """)
+    assert [d.line for d in result.diagnostics if "TYP-0156" in d.message] == [7]
+    assert all("TYP-0156" in d.message or "TYP-0021" in d.message for d in result.diagnostics)
+
+
+def test_unevaluated_header_and_completed_inline_bindings(analyze_single):
+    """An intrinsic cannot skip a later declaration, and a cleanup local can shadow an absent one."""
+    result = analyze_single("main", """
+        module main;
+        func maybe() -> int? { return null; }
+        func use(n: int) {}
+        func f() -> int? {
+            with (let n = sizeof(maybe()?), let later = 1) {} cleanup { use(later); }
+            with (let first = 1 => use(later),
+                  let next = 2 => let later = first,
+                  let later = maybe()? => null) {}
+            with (let first = 1 => use(later), return 0 => return 1, let later = 2 => null) {}
+        }
+    """)
+    assert not result.has_errors(), result.diagnostics
+
+
 def test_unreachable_for_update_has_no_cleanup_exit(analyze_single):
     """The return update cannot run after an unconditional break."""
     result = analyze_single("main", """

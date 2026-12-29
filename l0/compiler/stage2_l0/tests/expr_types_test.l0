@@ -842,6 +842,30 @@ func test_typing_assignment_storage() {
 }
 
 /**
+ * Check unavailable inline slots and distinguish evaluated calls from type queries.
+ */
+func test_typing_with_operands() {
+    let sp = make_paths();
+    with (let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
+        let err = analysis_analyze_entry(sp, "typing_with_operands_err", cfg);
+        assert(has_diag_start(err, "TYP-0156", 32, 35), "read before initialization");
+        assert(has_diag_start(err, "TYP-0156", 34, 28), "nullable store without a slot");
+        assert(has_diag_start(err, "TYP-0156", 36, 28), "drop before initialization");
+        assert(has_diag_start(err, "TYP-0156", 38, 32), "read after a header return");
+        assert(has_diag_start(err, "TYP-0156", 50, 32), "store must not select the outer binding");
+        assert(has_diag_start(err, "TYP-0156", 61, 28), "read after a header break");
+        assert(has_diag_start(err, "TYP-0156", 64, 31), "read after a header continue");
+        assert(has_diag_start(err, "TYP-0150", 75, 33), "ordinary calls evaluate arguments");
+        assert(analysis_diag_count(err) == 10, "unexpected operand diagnostics");
+        analysis_result_free(err);
+        let ok = analysis_analyze_entry(sp, "typing_with_operands_ok", cfg);
+        assert(!analysis_has_errors(ok), "type queries cannot propagate");
+        analysis_result_free(ok);
+    }
+    sp_free(sp);
+}
+
+/**
  * Check binding, conversion and storage rules for every registered cleanup prefix.
  */
 func test_typing_with_prefixes() {
@@ -1139,6 +1163,7 @@ func main() {
     test_typing_drop_err();
     test_typing_assignment_storage();
     test_typing_with_exit_liveness();
+    test_typing_with_operands();
     test_typing_with_prefixes();
     test_typing_with_replay();
     test_typing_with_jumps();

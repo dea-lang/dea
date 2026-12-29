@@ -445,6 +445,8 @@ func sl_has_try(self: SliceChecker*, expr_id: ExprId) -> bool {
     if (expr_id < 0) return false;
     let expr = expr_arena_get(self.unit.parse_result.expr_arena, expr_id);
     if (ord(expr.kind) == ord(EX_TRY)) return true;
+    if (ord(expr.kind) == ord(EX_CALL) &&
+        analysis_is_unevaluated_call(self.result, self.env.module_name, expr_id)) return false;
     if (sl_has_try(self, expr.expr_a)) return true;
     if (ord(expr.kind) == ord(EX_BINARY)) {
         let left = sl_condition(self, expr.expr_a);
@@ -527,31 +529,29 @@ func sl_loop(self: SliceChecker*, input: SliceState*, condition: ExprId, body: S
  */
 func sl_cleanup(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kind: int,
                  owner: StmtId, stmt: StmtNode*, initialized: int) {
+    if (!state.reachable) return;
     let context = self.result.expression_context;
     self.result.expression_context = "";
     if (stmt.stmt_b < 0) {
         let key = analysis_cleanup_key(self.env.module_name, owner, initialized);
         if (sim_has(self.result.var_ref_resolution, key)) self.result.expression_context = key;
     }
+    // Keep the pending exit outside the sequence. A transfer from cleanup
+    // bypasses the rest even when it has the same kind as the pending exit.
     let flow = sl_flow(self);
-    if (kind == 0) sl_merge(self, flow.next, state);
-    if (kind == 1) sl_merge(self, flow.returns, state);
-    if (kind == 2) sl_merge(self, flow.breaks, state);
-    if (kind == 3) sl_merge(self, flow.continues, state);
+    sl_merge(self, flow.next, state);
     if (stmt.stmt_b >= 0) {
-        let cleaned = sl_cleanup_all(self, flow, stmt.stmt_b);
-        sl_free_flow(flow);
-        flow = cleaned;
+        sl_append(self, flow, stmt.stmt_b);
     } else if (stmt.with_items != null) {
-        for (let i = initialized - 1; i >= 0; i = i - 1) {
+        for (let i = initialized - 1; i >= 0 && flow.next.reachable; i = i - 1) {
             let item = ptr_vec_get(stmt.with_items as VectorBase*, i) as WithItem*;
-            if (item.has_cleanup) {
-                let cleaned_item = sl_cleanup_all(self, flow, item.cleanup_stmt);
-                sl_free_flow(flow);
-                flow = cleaned_item;
-            }
+            if (item.has_cleanup) sl_append(self, flow, item.cleanup_stmt);
         }
     }
+    if (kind == 1) sl_merge(self, output.returns, flow.next);
+    if (kind == 2) sl_merge(self, output.breaks, flow.next);
+    if (kind == 3) sl_merge(self, output.continues, flow.next);
+    if (kind != 0) flow.next.reachable = false;
     sl_merge_flow(self, output, flow);
     sl_free_flow(flow);
     self.result.expression_context = context;
@@ -797,43 +797,6 @@ func slice_lifetimes_check(result: AnalysisResult*) {
         iset_free(self.reported);
         drop self;
     }
-}
-
-/**
- * Apply a cleanup statement to one incoming exit.
- *
- * @param self Function checker.
- * @param output Combined cleanup result.
- * @param state Incoming continuation.
- * @param kind Incoming exit kind.
- * @param stmt_id Cleanup statement.
- */
-func sl_cleanup_step(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kind: int, stmt_id: StmtId) {
-    let flow = sl_stmt(self, state, stmt_id);
-    if (kind == 0) sl_merge(self, output.next, flow.next);
-    if (kind == 1) sl_merge(self, output.returns, flow.next);
-    if (kind == 2) sl_merge(self, output.breaks, flow.next);
-    if (kind == 3) sl_merge(self, output.continues, flow.next);
-    flow.next.reachable = false;
-    sl_merge_flow(self, output, flow);
-    sl_free_flow(flow);
-}
-
-/**
- * Run a registered cleanup even after a later cleanup changed the exit kind.
- *
- * @param self Function checker.
- * @param input Incoming continuations.
- * @param stmt_id Cleanup statement.
- * @return Owned cleanup continuations.
- */
-func sl_cleanup_all(self: SliceChecker*, input: SliceFlow*, stmt_id: StmtId) -> SliceFlow* {
-    let output = sl_flow(self);
-    sl_cleanup_step(self, output, input.next, 0, stmt_id);
-    sl_cleanup_step(self, output, input.returns, 1, stmt_id);
-    sl_cleanup_step(self, output, input.breaks, 2, stmt_id);
-    sl_cleanup_step(self, output, input.continues, 3, stmt_id);
-    return output;
 }
 
 /**

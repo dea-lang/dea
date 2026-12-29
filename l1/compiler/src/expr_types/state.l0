@@ -118,7 +118,7 @@ enum ConstBoolFlowKind {
 }
 
 /**
- * Linked stack entry for guarded `with` header locals during cleanup-block checking.
+ * Linked stack entry for `with` header locals unavailable during cleanup.
  */
 struct CleanupHeaderGuard {
     parent: CleanupHeaderGuard*?;

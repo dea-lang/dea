@@ -116,6 +116,8 @@ class Lowering:
                 else:
                     for stmt in scope.with_cleanup_inline or []:
                         self._emit_stmt(stmt, module_name)
+                        if isinstance(stmt, (ReturnStmt, BreakStmt, ContinueStmt)):
+                            break
             if not self.state._next_stmt_unreachable:
                 self.lifetime._emit_cleanup_at_scope_exit(cleanup_scope)
             self.state._pop_scope()

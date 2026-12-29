@@ -86,18 +86,38 @@ func etc_check_inline_cleanup(self: ExpressionTypeChecker*, owner: StmtId, stmt:
     let suppress = self.suppress_liveness_diagnostics;
     let capture = self.loop_flow_capture_stack;
     let flow = FLOW_FALLTHROUGH;
-    let limit = registered;
-    for (let j = limit - 1; j >= 0; j = j - 1) {
+    // The full header is in lexical scope. Only completed inline items
+    // have storage, even when a skipped declaration has a nullable type.
+    let outer_guards = self.cleanup_header_guard_stack;
+    let skipped: CleanupHeaderGuard*? = null;
+    if (recheck && registered > 0) {
+        let ids = iset_create();
+        for (let k = registered; k < vec_size(items); k = k + 1) {
+            iset_add(ids, (ptr_vec_get(items, k) as WithItem*).init);
+        }
+        skipped = new CleanupHeaderGuard(outer_guards, ids);
+        self.cleanup_header_guard_stack = skipped;
+    }
+    for (let j = registered - 1; j >= 0; j = j - 1) {
         let item2 = ptr_vec_get(items, j) as WithItem*;
         if (!item2.has_cleanup || item2.cleanup_stmt < 0) continue;
-        let dead = j >= registered || ord(flow) != ord(FLOW_FALLTHROUGH);
+        let dead = ord(flow) != ord(FLOW_FALLTHROUGH);
         self.suppress_liveness_diagnostics = suppress || dead;
         self.loop_flow_capture_stack = capture;
-        if (dead) self.loop_flow_capture_stack = null;
+        if (dead) {
+            self.loop_flow_capture_stack = null;
+            self.cleanup_header_guard_stack = outer_guards;
+        }
         self.next_stmt_unreachable = false;
         let item_flow = etc_check_stmt(self, item2.cleanup_stmt);
         if (!dead) flow = item_flow;
         if (self.liveness_diagnostics_only && ord(flow) != ord(FLOW_FALLTHROUGH)) break;
+    }
+    self.cleanup_header_guard_stack = outer_guards;
+    if (skipped != null) {
+        let guard = skipped as CleanupHeaderGuard*;
+        iset_free(guard.guarded_decl_ids);
+        drop guard;
     }
     self.suppress_liveness_diagnostics = suppress;
     self.loop_flow_capture_stack = capture;
@@ -433,7 +453,7 @@ func etc_compute_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bo
 }
 
 /**
- * Return whether an expression contains postfix `?`.
+ * Look for propagation after typing has identified unevaluated operands.
  *
  * @param self Expression checker state.
  * @param expr_id Expression id to walk.
@@ -448,6 +468,8 @@ func etc_expr_contains_try(self: ExpressionTypeChecker*, expr_id: ExprId, reacha
     if (ord(expr.kind) == ord(EX_TRY)) {
         return true;
     }
+    if (ord(expr.kind) == ord(EX_CALL) &&
+        analysis_is_unevaluated_call(self.result, self.current_module, expr_id)) return false;
     if (etc_expr_contains_try(self, expr.expr_a, reachable_only)) return true;
     if (etc_expr_contains_try(self, expr.expr_b, reachable_only)) {
         if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
@@ -565,9 +587,50 @@ func etc_capture_exit(self: ExpressionTypeChecker*, kind: StmtKind) {
 }
 
 /**
- * Restore the skipped header bindings that shadow outer locals in block cleanup.
+ * Capture propagation after resolving calls but before a declaration, store or branch changes liveness.
  *
- * Nullable locals start at null. TYP-0156 guards non-nullable ones.
+ * @param self Checker at the point of operand evaluation.
+ * @param stmt Statement whose own operands have just been typed.
+ */
+func etc_capture_propagation(self: ExpressionTypeChecker*, stmt: StmtNode*) {
+    if (self.registered_items >= 0 && etc_stmt_contains_try(self, stmt, true)) {
+        etc_capture_exit(self, ST_RETURN);
+    }
+}
+
+/**
+ * Check the return operand before registering an inline header return's own cleanup.
+ *
+ * @param self Checker at the return statement.
+ * @param stmt Return statement.
+ * @param inline_header Whether successful evaluation registers one more inline cleanup.
+ */
+func etc_check_return(self: ExpressionTypeChecker*, stmt: StmtNode*, inline_header: bool) {
+    let unit = self.current_unit as DriverUnit*;
+    if (self.current_ret_type != null) {
+        let expected = self.current_ret_type as Type*;
+        if (stmt.expr_a < 0) {
+            if (!type_is_builtin(expected, "void")) {
+                etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected), unit.path, stmt.span);
+            }
+        } else if (ord(etc_check_expr_against_expected(self, expected, stmt.expr_a,
+            unit.path, stmt.span)) == ord(ASSIGN_REJECT)) {
+            etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected),
+                unit.path, stmt.span);
+        }
+    }
+    if (inline_header) {
+        etc_capture_propagation(self, stmt);
+        self.registered_items = self.registered_items + 1;
+    }
+    etc_capture_exit(self, ST_RETURN);
+    self.next_stmt_unreachable = true;
+}
+
+/**
+ * Restore the skipped header bindings that shadow outer locals in cleanup.
+ *
+ * Nullable block slots start at null. TYP-0156 guards all other skipped bindings.
  * Earlier declarations keep the liveness saved at the exit.
  *
  * @param self Checker in the header scope.
@@ -609,8 +672,8 @@ func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt:
         }
         self.next_stmt_unreachable = false;
         let override = FLOW_FALLTHROUGH;
+        etc_restore_header_locals(self, stmt, edge.registered);
         if (stmt.stmt_b >= 0) {
-            etc_restore_header_locals(self, stmt, edge.registered);
             override = etc_check_stmt(self, stmt.stmt_b);
         } else {
             override = etc_check_inline_cleanup(self, owner, stmt, edge.registered);
@@ -650,13 +713,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             pushed_scope_count = etc_scope_chain_push(self, scope as Scope*);
             self.current_scope = scope;
         }
-    }
-
-    // One snapshot covers every reachable `?` in the same expression. A for-condition
-    // follows its initializer, and a return already captures its operand's exit state.
-    if (self.registered_items >= 0 && ord(stmt.kind) != ord(ST_FOR) && ord(stmt.kind) != ord(ST_RETURN) &&
-        etc_stmt_contains_try(self, stmt, true)) {
-        etc_capture_exit(self, ST_RETURN);
     }
 
     match (stmt.kind) {
@@ -759,6 +815,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         unit.path, stmt.span);
                 }
             }
+            etc_capture_propagation(self, stmt);
             etc_check_local_declaration(self, stmt.name, stmt_id, stmt.span);
             if (declare_local) {
                 etc_alive_declare(self, stmt.name);
@@ -778,6 +835,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             if (left_ty != null && etc_check_writable(self, stmt.expr_a, false)) {
                 let assign_result = etc_check_expr_against_expected(self, left_ty as Type*, stmt.expr_b,
                     unit.path, stmt.span);
+                etc_capture_propagation(self, stmt);
                 if (ord(assign_result) == ord(ASSIGN_REJECT)) {
                     etc_diag_error(self, "TYP-0311", "assignment type mismatch", unit.path, stmt.span);
                 } else if (ord(assign_result) == ord(ASSIGN_ACCEPT) && target_name != null) {
@@ -786,11 +844,13 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             } else {
                 // Check independent errors even when the target supplies no valid context.
                 etc_type_free_opt(etc_infer_expr(self, stmt.expr_b));
+                etc_capture_propagation(self, stmt);
             }
             if (left_ty != null) type_free(left_ty as Type*);
         }
         ST_IF => {
             let cond_ty = etc_infer_expr(self, stmt.expr_a);
+            etc_capture_propagation(self, stmt);
             if (cond_ty != null) {
                 if (!etc_is_bool(cond_ty as Type*)) {
                     etc_diag_error(self, "TYP-0070", "if condition must be bool", unit.path, stmt.span);
@@ -912,6 +972,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_WHILE => {
             let cond_ty2 = etc_infer_expr(self, stmt.expr_a);
+            etc_capture_propagation(self, stmt);
             if (cond_ty2 != null) {
                 if (!etc_is_bool(cond_ty2 as Type*)) {
                     etc_diag_error(self, "TYP-0080", "while condition must be bool", unit.path, stmt.span);
@@ -971,11 +1032,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_FOR => {
             let init_flow = etc_check_stmt(self, stmt.stmt_a);
-            if (ord(init_flow) == ord(FLOW_FALLTHROUGH) && self.registered_items >= 0 &&
-                etc_stmt_contains_try(self, stmt, true)) {
-                etc_capture_exit(self, ST_RETURN);
-            }
             let cond_ty3 = etc_infer_expr(self, stmt.expr_a);
+            if (ord(init_flow) == ord(FLOW_FALLTHROUGH)) etc_capture_propagation(self, stmt);
             if (cond_ty3 != null) {
                 if (!etc_is_bool(cond_ty3 as Type*)) {
                     etc_diag_error(self, "TYP-0090", "for condition must be bool", unit.path, stmt.span);
@@ -1057,6 +1115,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_MATCH => {
             let val_ty2 = etc_infer_expr(self, stmt.expr_a);
+            etc_capture_propagation(self, stmt);
             if (val_ty2 != null) {
                 if (ord((val_ty2 as Type*).kind) != ord(TY_ENUM)) {
                     etc_diag_error(self, "TYP-0100",
@@ -1147,6 +1206,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_CASE => {
             let val_ty3 = etc_infer_expr(self, stmt.expr_a);
+            etc_capture_propagation(self, stmt);
             if (val_ty3 != null) {
                 let case_ty_ok = etc_is_case_type(val_ty3 as Type*);
                 if (!case_ty_ok) {
@@ -1329,27 +1389,27 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 for (let i = 0; i < vec_size(items); i = i + 1) {
                     let item = ptr_vec_get(items, i) as WithItem*;
                     let init_stmt = stmt_arena_get(unit.parse_result.stmt_arena, item.init);
-                    let init_has_try = etc_stmt_contains_try(self, init_stmt, false);
-                    // An explicit transfer commits its own cleanup. Propagation
-                    // from a return operand happens before that registration.
-                    if (ord(init_stmt.kind) == ord(ST_RETURN) && item.has_cleanup && init_has_try &&
-                        etc_stmt_contains_try(self, init_stmt, true)) {
-                        etc_capture_exit(self, ST_RETURN);
+                    let init_flow = FLOW_FALLTHROUGH;
+                    if (ord(init_stmt.kind) == ord(ST_RETURN) && item.has_cleanup) {
+                        etc_check_return(self, init_stmt, true);
+                        init_flow = FLOW_RETURNS;
+                    } else {
+                        if (ord(init_stmt.kind) == ord(ST_RETURN) || ord(init_stmt.kind) == ord(ST_BREAK) ||
+                            ord(init_stmt.kind) == ord(ST_CONTINUE)) {
+                            self.registered_items = i + 1;
+                        }
+                        init_flow = etc_check_stmt(self, item.init);
                     }
-                    if (ord(init_stmt.kind) == ord(ST_RETURN) || ord(init_stmt.kind) == ord(ST_BREAK) ||
-                        ord(init_stmt.kind) == ord(ST_CONTINUE)) {
-                        self.registered_items = i + 1;
-                    }
-                    let init_flow = etc_check_stmt(self, item.init);
                     self.registered_items = i + 1;
                     if (ord(init_flow) != ord(FLOW_FALLTHROUGH) && header_exit_index < 0) {
                         header_exit_index = i;
                         header_flow = init_flow;
                     }
-                    if (init_has_try || ord(init_flow) != ord(FLOW_FALLTHROUGH)) {
+                    if (ord(init_flow) != ord(FLOW_FALLTHROUGH) ||
+                        (stmt.stmt_b >= 0 && etc_stmt_contains_try(self, init_stmt, false))) {
                         header_can_exit = true;
                     }
-                    if (header_can_exit && ord(init_stmt.kind) == ord(ST_LET)) {
+                    if (stmt.stmt_b >= 0 && header_can_exit && ord(init_stmt.kind) == ord(ST_LET)) {
                         let local = etc_lookup_visible_local_symbol(self, init_stmt.name);
                         if (local != null) {
                             let symbol = local as LocalSymbol*;
@@ -1413,23 +1473,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             if (ord(cleanup_flow) != ord(FLOW_FALLTHROUGH)) flow = cleanup_flow;
         }
         ST_RETURN => {
-            etc_capture_exit(self, ST_RETURN);
-            if (self.current_ret_type != null) {
-                let expected = self.current_ret_type as Type*;
-                if (stmt.expr_a < 0) {
-                    if (!type_is_builtin(expected, "void")) {
-                        etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected), unit.path, stmt.span);
-                    }
-                } else {
-                    if (ord(etc_check_expr_against_expected(self, expected, stmt.expr_a,
-                        unit.path, stmt.span)) == ord(ASSIGN_REJECT)) {
-                        etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected),
-                            unit.path, stmt.span);
-                    }
-                }
-            }
+            etc_check_return(self, stmt, false);
             flow = FLOW_RETURNS;
-            self.next_stmt_unreachable = true;
         }
         ST_DROP => {
             let drop_ty = etc_lookup_local(self, stmt.name);
@@ -1476,6 +1521,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
         }
         ST_EXPR => {
             let ty = etc_infer_expr(self, stmt.expr_a);
+            etc_capture_propagation(self, stmt);
             if (ty != null) {
                 type_free(ty as Type*);
             }

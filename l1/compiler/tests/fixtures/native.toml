@@ -65,6 +65,7 @@ slice_lifetime_case_err = "TYP-0818"
 slice_lifetime_cleanup_continue_err = "TYP-0818"
 slice_lifetime_cleanup_err = "TYP-0818"
 slice_lifetime_cleanup_override_err = "TYP-0818"
+slice_lifetime_cleanup_override_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
 slice_lifetime_cleanup_return_err = "TYP-0818"
 slice_lifetime_cleanup_temporary_err = "TYP-0818"
 slice_lifetime_cleanup_try_err = "TYP-0818"
@@ -223,6 +224,8 @@ typing_with_cleanup_guard_ok = "accept"
 typing_with_exit_liveness = "TYP-0062"
 typing_with_jump_err = "TYP-0150"
 typing_with_jump_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021", "TYP-0021"], compile = true, exit = 0 }
+typing_with_operands_err = "TYP-0156"
+typing_with_operands_ok = { expect = "accept", warnings = ["TYP-0021", "TYP-0025", "TYP-0025"], sample = true, compile = true, exit = 0 }
 typing_with_propagation = "TYP-0150"
 typing_with_prefix_err = "TYP-0311"
 typing_with_const_prefix_err = "TYP-0150"

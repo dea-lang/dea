@@ -66,18 +66,38 @@ func etc_check_inline_cleanup(self: ExpressionTypeChecker*, owner: StmtId, stmt:
     let suppress = self.suppress_liveness_diagnostics;
     let capture = self.loop_flow_capture_stack;
     let flow = FLOW_FALLTHROUGH;
-    let limit = registered;
-    for (let j = limit - 1; j >= 0; j = j - 1) {
+    // The full header is in lexical scope. Only completed inline items
+    // have storage, even when a skipped declaration has a nullable type.
+    let outer_guards = self.cleanup_header_guard_stack;
+    let skipped: CleanupHeaderGuard*? = null;
+    if (recheck && registered > 0) {
+        let ids = iset_create();
+        for (let k = registered; k < vec_size(items); k = k + 1) {
+            iset_add(ids, (ptr_vec_get(items, k) as WithItem*).init);
+        }
+        skipped = new CleanupHeaderGuard(outer_guards, ids);
+        self.cleanup_header_guard_stack = skipped;
+    }
+    for (let j = registered - 1; j >= 0; j = j - 1) {
         let item2 = ptr_vec_get(items, j) as WithItem*;
         if (!item2.has_cleanup || item2.cleanup_stmt < 0) continue;
-        let dead = j >= registered || ord(flow) != ord(FLOW_FALLTHROUGH);
+        let dead = ord(flow) != ord(FLOW_FALLTHROUGH);
         self.suppress_liveness_diagnostics = suppress || dead;
         self.loop_flow_capture_stack = capture;
-        if (dead) self.loop_flow_capture_stack = null;
+        if (dead) {
+            self.loop_flow_capture_stack = null;
+            self.cleanup_header_guard_stack = outer_guards;
+        }
         self.next_stmt_unreachable = false;
         let item_flow = etc_check_stmt(self, item2.cleanup_stmt);
         if (!dead) flow = item_flow;
         if (self.liveness_diagnostics_only && ord(flow) != ord(FLOW_FALLTHROUGH)) break;
+    }
+    self.cleanup_header_guard_stack = outer_guards;
+    if (skipped != null) {
+        let guard = skipped as CleanupHeaderGuard*;
+        iset_free(guard.guarded_decl_ids);
+        drop guard;
     }
     self.suppress_liveness_diagnostics = suppress;
     self.loop_flow_capture_stack = capture;
@@ -282,9 +302,9 @@ func etc_capture_exit(self: ExpressionTypeChecker*, kind: StmtKind) {
 }
 
 /**
- * Restore the skipped header bindings that shadow outer locals in block cleanup.
+ * Restore the skipped header bindings that shadow outer locals in cleanup.
  *
- * Nullable locals start at null. TYP-0156 guards non-nullable ones.
+ * Nullable block slots start at null. TYP-0156 guards all other skipped bindings.
  * Earlier declarations keep the liveness saved at the exit.
  *
  * @param self Checker in the header scope.
@@ -326,8 +346,8 @@ func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt:
         }
         self.next_stmt_unreachable = false;
         let override = FLOW_FALLTHROUGH;
+        etc_restore_header_locals(self, stmt, edge.registered);
         if (stmt.stmt_b >= 0) {
-            etc_restore_header_locals(self, stmt, edge.registered);
             override = etc_check_stmt(self, stmt.stmt_b);
         } else {
             override = etc_check_inline_cleanup(self, owner, stmt, edge.registered);
@@ -918,7 +938,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     if (init_has_try || ord(init_flow) != ord(FLOW_FALLTHROUGH)) {
                         header_can_exit = true;
                     }
-                    if (header_can_exit && ord(init_stmt.kind) == ord(ST_LET)) {
+                    if (stmt.stmt_b >= 0 && header_can_exit && ord(init_stmt.kind) == ord(ST_LET)) {
                         let local = etc_lookup_visible_local_symbol(self, init_stmt.name);
                         if (local != null) {
                             let symbol = local as LocalSymbol*;

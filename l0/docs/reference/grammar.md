@@ -453,11 +453,17 @@ only earlier statements have registered cleanups.
 Inline cleanup statements share a child scope below the header. A local declaration becomes visible to subsequent
 cleanup statements in execution order and goes out of scope before any enclosing cleanup runs. Each reachable
 registration prefix is checked with its own visible declarations and expression types. An unregistered cleanup
-declaration cannot shadow a binding used by an earlier cleanup.
+declaration cannot shadow a binding used by an earlier cleanup. The first cleanup that transfers control ends the inline
+sequence and replaces the pending exit.
+
+An inline cleanup can use a header variable only if its declaration has completed on every path reaching that use.
+Reading, assigning or dropping a skipped header variable reports `TYP-0156`, even for nullable variables. The name still
+shadows any outer binding. For example, in `with (let x = 1 => use(y), let y = maybe()? => null) {}`, failure of
+`maybe()?` would reach `use(y)` before `y` has storage. Attach `use(y)` to the item that declares `y`.
 
 A `cleanup` block runs even if the first initializer fails. Nullable header variables start at `null` before evaluation.
 If `?`, `return`, `break` or `continue` can skip initialization of a non-nullable header variable, the block cannot
-read, assign or drop that variable (`TYP-0156`). Use a nullable header type or an inline cleanup in that case.
+read, assign or drop that variable (`TYP-0156`). Use a nullable header type or attach cleanup to that declaration.
 
 ## 6. Expressions
 
@@ -552,6 +558,8 @@ Notes:
   followed by `*` or `?` suffixes that end at an argument boundary (`,` or `)`).
 - Plain identifiers like `sizeof(Point)` parse as `Expr`; the type checker resolves whether `Point` refers to a type or
   variable.
+- `sizeof(expr)` checks the operand's type without evaluating it. In `sizeof(maybe()?)`, the call and propagation never
+  run.
 - Only bare `sizeof(T)`, `sizeof(expr)` and `ord(enum_value)` calls invoke intrinsics. The names `sizeof` and `ord` are
   reserved in module declarations, including extern functions, enum variants, type aliases and top-level `let`. They
   remain ordinary identifiers in module paths, parameters, locals, pattern bindings and fields.

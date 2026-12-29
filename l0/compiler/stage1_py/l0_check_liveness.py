@@ -63,7 +63,7 @@ class ExpressionLiveness:
         return None
 
     def _expr_contains_try(self, expr: Expr, reachable_only: bool) -> bool:
-        """Find postfix `?`, optionally excluding unreachable logical operands.
+        """Find postfix `?` in evaluated expressions or syntactically guarded branches.
 
         Args:
             expr: Expression to inspect.
@@ -86,6 +86,9 @@ class ExpressionLiveness:
                 return gate is None or gate == (expr.op == "&&")
             return True
         if isinstance(expr, CallExpr):
+            # Neither runtime evaluation nor a C failure branch exists for sizeof.
+            if expr.bare_callee_name() == "sizeof":
+                return False
             if self._expr_contains_try(expr.callee, reachable_only):
                 return True
             return any(self._expr_contains_try(arg, reachable_only) for arg in expr.args)

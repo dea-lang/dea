@@ -324,11 +324,13 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   again after each iteration. If a `with` header item propagates, only earlier inline cleanups have been registered,
   even when the item is a `return`. A block cleanup runs even if the first item fails. A `?` in a skipped operand of
   `&&` or `||` creates no cleanup path. The checker recognizes Boolean literals, identity casts, negation, Boolean
-  equality and inequality, and nested logical operators. When the operand might run, its propagation path still counts.
+  equality and inequality, and nested logical operators. A `?` inside intrinsic `sizeof` creates no cleanup path. When
+  an operand might run, its propagation path still counts.
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
 - A `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
-  never register. In block cleanup, a nullable header local whose initializer did not finish starts as `null`. Assigning
-  or dropping that local leaves a shadowed outer binding unchanged.
+  never register. Inline cleanup cannot read, assign or drop a skipped header binding, even when it is nullable
+  (`TYP-0156`). In block cleanup a skipped nullable local starts as `null`. Neither form redirects the operation to a
+  shadowed outer binding.
 - A loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active.
 - **`with` exit precedence:** Cleanup fallthrough resumes the pending exit. An abrupt cleanup replaces that exit, and
