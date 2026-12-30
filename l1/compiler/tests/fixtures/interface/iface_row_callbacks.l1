@@ -1,0 +1,36 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module iface_row_callbacks;
+export RowNode, RowVisit, accept_rows, constant_rows;
+
+type RowVisit = func(RowNode[1][][1]) -> int;
+struct RowNode { visit: RowVisit; text: string; }
+const constant_rows: int[1][1] = [[7]];
+
+/**
+ * Invoke the callback stored in the borrowed row.
+ *
+ * @param rows Array of one row descriptor.
+ * @return Callback result.
+ */
+func accept_rows(rows: RowNode[1][][1]) -> int {
+    return rows[0][0][0].visit(rows);
+}
+
+/**
+ * Count a private variadic tail.
+ *
+ * @param xs Private values.
+ * @return Tail length.
+ */
+func private_count(xs: long...) -> int { return len(xs); }
+
+/**
+ * Require a provider-only pack.
+ *
+ * @return Number of private values.
+ */
+func private_work() -> int { return private_count(1, 2, 3, 4); }

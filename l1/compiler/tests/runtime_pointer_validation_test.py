@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 from support.compiler_subject import selected_compiler
+from support.driver_inputs import native_driver_args
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -281,7 +282,149 @@ def byte_span_offset_source(module_name: str) -> str:
     """
 
 
+def check_row_selection() -> None:
+    """Run each ordering case independently against one executable per mode.
+
+    Raises:
+        AssertionError: A selector, failure or store occurred out of order.
+        subprocess.CalledProcessError: A support or native build failed.
+    """
+    # Each selector has an observable effect even when the program aborts.
+    # A stable index mutates the selected row to distinguish aliasing from copying.
+    source = r"""
+        module row_selection;
+        import sys.memory;
+        import sys.rt;
+        unsafe extern func foreign_rows() -> int[1][1]*;
+        func rhs() -> int { rt_print_stderr("rhs\n"); return 11; }
+        unsafe func index(p: int[1][1]*, action: string) -> int? {
+            rt_print_stderr("index\n");
+            if (action == "absent") return null;
+            if (action == "stable") {
+                (*p)[0][0] = 9;
+                return 0;
+            }
+            if (action == "bounds") return 1;
+            rt_unregister_foreign(p as void*);
+            if (action == "retire") return 0;
+            rt_register_foreign(p as void*, sizeof(int[1][1]), false);
+            if (action == "replace_absent") return null;
+            if (action == "replace_bounds") return 1;
+            return 0;
+        }
+        unsafe func access(p: int[1][1]*, path: string, action: string) -> int? {
+            let rows = slice(*p);
+            let old = rows[0];
+            let result = 0;
+            SELECT
+            if (old[0] != 7) return 1;
+            return result;
+        }
+        struct Box { data: int[1]; }
+        func dispose(p: int[1][1]*) { drop p; }
+        func dispose_box(p: Box*) { drop p; }
+        func absent() -> int? { rt_print_stderr("unexpected\n"); return null; }
+        func stale(path: string) -> int? {
+            let p = new int[1][1]([[7]]);
+            let rows = slice(*p);
+            let b = new Box([7]);
+            dispose(p);
+            dispose_box(b);
+            if (path == "slice_absent") return rows[0][absent()?];
+            if (path == "slice_bounds") return rows[0][1];
+            if (path == "fixed_absent") return (*p)[0][absent()?];
+            if (path == "fixed_bounds") return (*p)[0][1];
+            if (path == "field_absent") return b.data[absent()?];
+            return b.data[1];
+        }
+        unsafe func exercise(path: string, action: string) -> int {
+            if (action == "stale") {
+                let skipped = stale(path);
+                return 2;
+            }
+            let p = foreign_rows();
+            rt_register_foreign(p as void*, sizeof(int[1][1]), false);
+            let result = access(p, path, action);
+            rt_unregister_foreign(p as void*);
+            if (action == "absent" || action == "replace_absent") {
+                if (result == null) return 0;
+                return 3;
+            }
+            if (result == null) return 4;
+            return (result as int) - 9;
+        }
+        func main() -> int { return exercise(rt_get_argv(1), rt_get_argv(2)); }
+    """
+    paths = {}
+    for kind, base in (("fixed", "(*p)"), ("slice", "rows")):
+        for form, view in (("raw", f"{base}[0]"), ("view", f"slice({base}[0])")):
+            slot = f"{view}[index(p, action)?]"
+            paths[f"{kind}_{form}_read"] = f"result = {slot};"
+            paths[f"{kind}_{form}_store"] = f"{slot} = rhs(); result = rows[0][0] - 2;"
+    branches = "\n".join(f'if (path == "{name}") {{ {body} }}' for name, body in paths.items())
+    changed = "runtime error: assignment backing changed"
+    outcomes = {"stable": "", "retire": changed, "replace": changed, "replace_bounds": changed,
+                "absent": "", "replace_absent": ""}
+    if len(paths) * len(outcomes) * 2 != 96:
+        raise AssertionError("incomplete row selection matrix")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "row_selection.l1").write_text(source.replace("SELECT", branches), encoding="utf-8")
+        (root / "rows.c").write_text(
+            "#include <stdint.h>\n"
+            "typedef struct __deaA1_A1_i { int32_t data[1][1]; } __deaA1_A1_i;\n"
+            "static __deaA1_A1_i rows = {{{7}}};\n\n"
+            "/**\n * Return externally owned storage with the declared array wrapper type.\n"
+            " *\n * @return Stable storage that must not be freed by the caller.\n */\n"
+            "__deaA1_A1_i *foreign_rows(void) { return &rows; }\n", encoding="utf-8",
+        )
+        cc = foreign_c_compiler()
+        compiler = compiler_path()
+        subprocess.run([cc, "-c", "rows.c", "-o", "rows.o"], cwd=root, check=True)
+        for mode, flags in (("full", []), ("basic", ["--check-basic"]), ("unchecked", ["--unchecked"])):
+            exe = root / (mode + (".exe" if os.name == "nt" else ""))
+            subprocess.run([compiler, "--build", *native_driver_args(compiler, cc), "--c-compiler", cc,
+                            "--foreign-object", "rows.o", *flags, "-Rp", root, "-o", exe, "row_selection"],
+                           cwd=root, check=True)
+            cases = []
+            for path in paths:
+                actions = outcomes if mode != "unchecked" else {"stable": "", "bounds": "out of bounds"}
+                for action, failure in actions.items():
+                    effects = ["index"]
+                    if path.endswith("_store") and action == "stable":
+                        effects.append("rhs")
+                    cases.append((path, action, effects, failure))
+            if mode != "unchecked":
+                for base in ("slice", "fixed", "field"):
+                    for index in ("absent", "bounds"):
+                        cases.append((f"{base}_{index}", "stale", [], "use after drop/free"))
+            for path, action, effects, failure in cases:
+                result = subprocess.run([exe, path, action], cwd=root, capture_output=True, text=True)
+                lines = result.stderr.splitlines()
+                if (lines[:len(effects)] != effects or
+                        (failure and (not result.returncode or len(lines) <= len(effects)
+                                      or failure not in lines[len(effects)])) or
+                        (not failure and (result.returncode or lines != effects))):
+                    raise AssertionError(f"{mode}/{path}/{action}: expected {effects}, {failure!r}, got {result}")
+
+
 def main() -> int:
+    check_row_selection()
+    require_run("fixed_dimensions", """
+        module fixed_dimensions;
+        let order = 0;
+        func first() -> int { order = order * 10 + 1; return 0; }
+        func second() -> long { order = order * 10 + 2; return 1; }
+        func third() -> ulong { order = order * 10 + 3; return 2; }
+        func value() -> int { order = order * 10 + 4; return 9; }
+        func main() -> int {
+            let rows: int[2][3][4] = [[[7]], [[8]]];
+            rows[first()][second()][third()] = value();
+            if (order != 1234 || rows[0][1][2] != 9 || rows[1][0][0] != 8) return 1;
+            return 0;
+        }
+    """)
     for mode_name, mode_flags in (
         ("checked", []),
         ("check_basic", ["--check-basic"]),

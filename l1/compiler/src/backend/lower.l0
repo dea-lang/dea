@@ -17,6 +17,7 @@ import c_emitter.state;
 import c_emitter.stmt;
 import c_emitter.type_names;
 import c_emitter.types;
+import c_emitter.wrappers;
 import dea_prelude;
 import locals;
 import sem_context;
@@ -177,6 +178,53 @@ func be_raw_array_row(self: Backend*, expr: ExprNode*) -> bool {
 }
 
 /**
+ * Name and qualify the actual C object at a selected location.
+ *
+ * Raw rows need their dimensions even when no slice emitted a global row typedef.
+ *
+ * @param self Active backend.
+ * @param id Storage expression without conversion.
+ * @param ty Resolved value type of the location.
+ * @return C storage type preserving the declared object's const qualification.
+ */
+func be_location_type(self: Backend*, id: ExprId, ty: Type*) -> string {
+    let qualifier = "";
+    let arena = be_current_expr_arena(self);
+    let root_id = analysis_storage_root(self.result, self.current_module as string, arena, id, true);
+    if (root_id >= 0 && ord(expr_arena_get(arena, root_id).kind) == ord(EX_VAR_REF)) {
+        let resolution = analysis_get_var_ref_resolution(self.result, self.current_module as string, root_id);
+        if (resolution == null || (resolution as int) != ord(VAR_RES_LOCAL)) {
+            let root = expr_arena_get(arena, root_id);
+            let sym = be_lookup_symbol(self, root.text_value, root.module_path, root.name_qualifier);
+            if (sym != null && (sym as Symbol*).is_const) qualifier = "const ";
+        }
+    }
+    let source = be_unwrap_paren_expr_id(self, id);
+    if (ord(ty.kind) == ord(TY_ARRAY) &&
+        be_raw_array_row(self, expr_arena_get(be_current_expr_arena(self), source))) {
+        let name = cem_fresh_tmp(self.emitter, "row_type");
+        ccb_emit(self.emitter.out, "typedef " + cem_raw_array_declaration(ty, name) + ";");
+        return qualifier + name;
+    }
+    return qualifier + cem_emit_type(ty);
+}
+
+/**
+ * Finish a projection before lowering the next operand without copying its contents.
+ *
+ * @param self Active backend.
+ * @param location Checked lvalue whose evaluation must complete now.
+ * @param c_type Actual C storage type of the location.
+ * @return Stable lvalue referring to the original object.
+ */
+func be_capture_location(self: Backend*, location: string, c_type: string) -> string {
+    let address = cem_fresh_tmp(self.emitter, "slot");
+    cem_restore_active_line_directive(self.emitter);
+    cem_emit_temp_decl(self.emitter, c_type + "*", address, "&(" + location + ")");
+    return cem_emit_deref_lvalue(address);
+}
+
+/**
  * Select a fixed array for a mutable view without copying a projected location.
  *
  * @param self Active backend.
@@ -193,12 +241,17 @@ func be_slice_array_data(self: Backend*, expr_id: ExprId, array_ty: Type*, prefi
         let value = be_emit_expr(self, expr_id);
         let source = expr_arena_get(arena, be_unwrap_paren_expr_id(self, expr_id));
         // Index lowering already gave the enclosing temporary a scoped owner.
-        if (be_raw_array_row(self, source)) return value;
+        if (be_raw_array_row(self, source)) {
+            return be_capture_location(self, value, be_location_type(self, expr_id, array_ty));
+        }
         let temp = be_materialize_slice_array_temp(self, value, expr_id, array_ty, prefix);
         return "(" + temp + ").data";
     }
     let source_id = be_storage_expr(self, expr_id);
     let location = be_emit_lvalue(self, source_id, "_RT_ACCESS_WRITE", pending);
+    if (ord(expr_arena_get(arena, source_id).kind) != ord(EX_VAR_REF)) {
+        location = be_capture_location(self, location, be_location_type(self, source_id, array_ty));
+    }
     if (be_raw_array_row(self, expr_arena_get(arena, source_id))) return location;
     return "(" + location + ").data";
 }
@@ -366,10 +419,10 @@ func be_emit_index(self: Backend*, expr: ExprNode*, access_mode: string, pending
             pending = cem_fresh_tmp(self.emitter, "pending");
             cem_emit_temp_decl(self.emitter, "_rt_pending_access", pending, "{0}");
         }
-        // Mutable views need the original array even with a constant index and no pending store.
+        // Completing a projection is independent of whether the next index changes its backing.
         let selecting_array = array && (access_mode == "_RT_ACCESS_WRITE" ||
-            (pending != "" && analysis_storage_root(self.result, self.current_module as string,
-                be_current_expr_arena(self), expr.expr_a, true) >= 0));
+            analysis_storage_root(self.result, self.current_module as string,
+                be_current_expr_arena(self), expr.expr_a, true) >= 0);
         let base_id = be_unwrap_paren_expr_id(self, expr.expr_a);
         if (selecting_array) base_id = be_storage_expr(self, base_id);
         let base_expr = expr_arena_get(be_current_expr_arena(self), base_id);
@@ -377,13 +430,9 @@ func be_emit_index(self: Backend*, expr: ExprNode*, access_mode: string, pending
 
         let final_base = "";
         if (selecting_array) {
-            // A delayed read or write needs the original storage. Raw rows have
-            // a stable enclosing array and captured indexes.
             final_base = be_emit_lvalue(self, base_id, access_mode, pending);
-            if (!raw_array_base && ord(base_expr.kind) != ord(EX_VAR_REF)) {
-                let address = cem_fresh_tmp(self.emitter, "array_ptr");
-                cem_emit_temp_decl(self.emitter, cem_emit_pointer_type(base_ty), address, "&(" + final_base + ")");
-                final_base = cem_emit_deref_lvalue(address);
+            if (ord(base_expr.kind) != ord(EX_VAR_REF)) {
+                final_base = be_capture_location(self, final_base, be_location_type(self, base_id, base_ty));
             }
         } else {
             if (ord(base_ty.kind) == ord(TY_SLICE)) {
@@ -391,7 +440,10 @@ func be_emit_index(self: Backend*, expr: ExprNode*, access_mode: string, pending
             } else {
                 final_base = be_emit_expr(self, expr.expr_a);
             }
-            if (be_should_materialize_arc_temp(self, expr.expr_a, base_ty)) {
+            if (raw_array_base) {
+                // The enclosing temporary owns a raw row. Preserve that storage and finish its checks.
+                final_base = be_capture_location(self, final_base, be_location_type(self, base_id, base_ty));
+            } else if (be_should_materialize_arc_temp(self, expr.expr_a, base_ty)) {
                 // Keep all array elements owned across an early index exit.
                 final_base = be_materialize_arc_temp(self, final_base, base_ty);
             } else if (!array || (!raw_array_base && be_has_side_effects(self, expr.expr_a))) {
@@ -1142,6 +1194,7 @@ func be_emit_positional_call_args(self: Backend*, expr: ExprNode*, func_ty: Type
         }
 
         with (let pack_ty = type_new_array(type_clone(elem_ty), variadic_count) => type_free(pack_ty)) {
+            cem_collect_wrappers_from_type(self.emitter, pack_ty);
             let init = be_emit_array_values(self, args as VectorBase*, fixed_count, pack_ty);
             let pack_name = cem_fresh_tmp(self.emitter, "varargs");
             cem_emit_temp_decl(self.emitter, cem_emit_type(pack_ty), pack_name, init);
@@ -2505,14 +2558,9 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
                     be_ice("[ICE-1240] missing inferred type for assignment");
                 }
                 let value_ty = cem_emit_type(dst_ty as Type*);
-                let ty = value_ty;
                 let target = expr_arena_get(be_current_expr_arena(self), be_unwrap_paren_expr_id(self, stmt.expr_a));
                 let row = ord((dst_ty as Type*).kind) == ord(TY_ARRAY) && be_raw_array_row(self, target);
-                if (row) {
-                    // A nested row is a raw C array. Use its actual type for selection, extent and cleanup.
-                    ty = cem_fresh_tmp(self.emitter, "row_type");
-                    ccb_emit(self.emitter.out, "typedef " + cem_raw_array_declaration(dst_ty as Type*, ty) + ";");
-                }
+                let ty = be_location_type(self, stmt.expr_a, dst_ty as Type*);
                 let projected = ord(target.kind) != ord(EX_VAR_REF);
                 let pending = "";
                 if (projected && (!be_preserves_backing(self, stmt.expr_b) || !be_preserves_backing(self, stmt.expr_a))) {
@@ -2527,9 +2575,7 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
                         cem_emit_expr_stmt(self.emitter, "_rt_select_slot(&" + pending + ", &(" + location +
                             "), sizeof(" + ty + "), __FILE__, __LINE__)");
                     } else {
-                        let selected = cem_fresh_tmp(self.emitter, "slot");
-                        cem_emit_temp_decl(self.emitter, ty + "*", selected, "&(" + location + ")");
-                        location = cem_emit_deref_lvalue(selected);
+                        location = be_capture_location(self, location, ty);
                     }
                 }
                 let value = be_emit_owned_expr_with_expected_type(self, stmt.expr_b, dst_ty as Type*);

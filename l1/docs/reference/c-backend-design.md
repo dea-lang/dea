@@ -341,9 +341,24 @@ Here the emitter declares the array name before defining `Node` and lays out the
 Optional wrappers that embed nominal values use the same tag in every translation unit, including those that need no
 forward declaration. Pointer-shaped optionals keep their niche encoding.
 
+The emitter requests either a C name or a complete layout at each use. A name request stops at any wrapper with a stable
+struct tag. This applies to an enclosing array of row descriptors even when the descriptor points back to the nominal
+type being declared. Callable typedefs and anonymous optional wrappers must be defined to supply their names. Storage
+requests complete the types stored by value. Raw row typedefs require the complete ultimate element layout.
+
+The signature checker and nominal ordering share the query for a nominal embedded by value. It follows arrays and value
+optionals and stops at pointers, slices and callables. Slice escape checks and exported visibility use their own rules.
+
 The emitter tracks forward declarations, definitions being visited and completed definitions separately. A sorted pass
 completes remaining types before value declarations, including wrappers used only in function bodies. Each typedef and
-layout appears once. Analysis still rejects by-value cycles.
+layout appears once. Analysis rejects by-value cycles with `SIG-0040`.
+
+Ordinary variadic call lowering registers the exact array type used for each nonempty pack. Direct and indirect calls
+share this decision in their selected semantic context. Empty and spread tails need no new pack type. There is no
+predictive syntax scan for packs. To emit declarations before use, the backend buffers bindings, prototypes, lifecycle
+functions, function bodies and the entry bridge with the same emitter. It then completes the collected wrappers and
+appends the buffered lines once. Trace settings, temporary numbering and source line directives use one emission
+session. Each module collects its own requirements from target code and consumed signatures.
 
 ## Statement and Expression Lowering
 
@@ -700,6 +715,11 @@ Key rules:
   including variables that a later call could change. Check the captured value before narrowing to `dea_int` and use it
   for the access. On failure, use `_rt_panic_oob` for int-sized domains and `_rt_panic_fmt` for `uint`, `long` and
   `ulong` so the diagnostic preserves every digit
+- finish an intermediate projection before lowering the next selector, including a constant index that can fail bounds.
+  Capture the typed address of a raw row, dereferenced array or projected array field. Preserve its dimensions without
+  requiring a slice typedef. Preserve the selected object's C const qualification through the shared storage root.
+  Capturing the address preserves aliasing, while a value load constructs the ordinary array wrapper. The
+  backing-preservation proof can omit redundant lifetime checks without delaying selection
 - capture a slice descriptor before evaluating an index or range arguments. Use the same length and data pointer through
   the access, even when a later call replaces the descriptor through an alias
 - explicit and implicit views use the same typed storage path as slice lifetime analysis. Select a projected location
@@ -738,6 +758,12 @@ or zeroed storage, and the lifecycle emitter uses it to select exactly the assig
 wrappers use aggregate zero initialization. The deferred assignment evaluates its source once and preserves the existing
 ARC replacement and finalization rules. A local callable that shadows a module function uses the resolved local value
 for indirect dispatch.
+
+Each deferred initializer has an ordinary backend scope for temporary owners. Create the scope before evaluating its
+operands, secure and store the result, then release remaining temporary owners in reverse order before the next
+initializer. The module binding is owned independently and is never registered for temporary cleanup. Nested Boolean
+conditions retain their existing branch scopes. Direct C initializers and empty lifecycle functions keep their existing
+form.
 
 When a folded number initializes an optional binding, emit a present tag and initialize the payload at its declared
 precision. This also applies when the payload type already matches the expression type, as in

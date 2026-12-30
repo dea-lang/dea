@@ -707,6 +707,79 @@ def test_startup_controls(artifact_dir: Path) -> None:
     """, artifact_dir)
 
 
+def test_initializer_temporary_scopes(artifact_dir: Path) -> None:
+    """Keep initializer temporaries local while transferring their result.
+
+    Args:
+        artifact_dir: Private source and trace directory.
+
+    Raises:
+        TopletFailure: Evaluation, transfer, cleanup or startup checking is wrong.
+    """
+    source = r"""
+        module main;
+        import sys.rt;
+        let calls = 0;
+        let seeded: int = seed();
+        let text: string = first(["new" + " value"], ["second" + " value"]);
+        let observed: int = observe();
+        let count: int = size(1, 2);
+        let nested: int = length(identity("nested" + " value"));
+        let sliced: int = lengths(string[1]("slice" + " value"));
+        let projected: string = Box("field" + " value").text;
+        let skipped_and: bool = false && test("skipped" + " and");
+        let skipped_or: bool = true || test("skipped" + " or");
+        let evaluated_and: bool = true && test("evaluated" + " and");
+        let evaluated_or: bool = false || test("evaluated" + " or");
+        struct Box { text: string; }
+        func first(xs: string[1]...) -> string { return xs[0][0]; }
+        func size(xs: int...) -> int { return len(xs); }
+        func identity(s: string) -> string { return s; }
+        func length(s: string) -> int { return len(s); }
+        func lengths(s: string[]) -> int { return len(s[0]); }
+        func test(s: string) -> bool { calls = calls + 1; return len(s) > 0; }
+        func seed() -> int { text = "old" + " value"; return 0; }
+        func observe() -> int {
+            rt_print_stderr("next initializer\n");
+            if (text != "new value") return 99;
+            return 0;
+        }
+        func main() -> int {
+            rt_print_stderr("main\n");
+            if (seeded != 0 || observed != 0 || text != "new value" || count != 2) return 1;
+            if (calls != 2 || nested != 12 || sliced != 11 || projected != "field value") return 2;
+            if (skipped_and || !skipped_or || !evaluated_and || !evaluated_or) return 3;
+            let local = first(["local" + " value"], ["unused" + " row"]);
+            if (local != "local value") return 4;
+            return 0;
+        }
+    """
+    generated = run_gen("initializer_scopes", source, artifact_dir)
+    init = generated.split("void __deaM4mainI4init(void)\n{", 1)[1].split(
+        "void __deaM4mainI4fini(void)\n{", 1
+    )[0]
+    incoming = init.find(" = __deaM4mainN5first")
+    release = init.find("rt_string_release(__deaM4mainN4text);")
+    store = init.find("__deaM4mainN4text = ", release)
+    observe = init.find(" = __deaM4mainN7observe")
+    assert_true(0 <= incoming < release < store < observe, "initializer replacement order changed", artifact_dir)
+    run_trace_ok("initializer_scopes", 0, source, artifact_dir)
+    stderr = read_text(artifact_dir / "initializer_scopes.stderr.log")
+    before, after = stderr.split("next initializer\n", 1)
+    frees_before = [event for event in parse_arc_lines(before)
+                    if event.get("kind") == "heap" and event.get("action") == "free"]
+    assert_true(len(frees_before) == 2, "old occupant and unused row must end before next initializer", artifact_dir)
+    assert_true("main\n" in after, "stored result did not survive through startup", artifact_dir)
+    run_check_error("initializer_pending_read", "[TYP-0055]", """
+        module main;
+        let first: int = read();
+        let later: int = identity(7);
+        func identity(n: int) -> int { return n; }
+        func read() -> int { return later; }
+        func main() -> int { return first; }
+    """, artifact_dir)
+
+
 def main() -> int:
     """Program entrypoint."""
 
@@ -714,6 +787,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_initializer_temporary_scopes,
         test_startup_reads,
         test_startup_controls,
         test_execute_toplet_case_extended,

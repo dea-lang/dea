@@ -20,22 +20,10 @@ import signatures.tables;
  * @param out Set that receives fully qualified dependency keys.
  */
 func sig_extract_dependencies(ty: Type*, out: StringSet*) {
-    if (ord(ty.kind) == ord(TY_POINTER)) {
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_SLICE)) {
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_NULLABLE)) {
-        let inner = ty.inner as Type*;
-        if (ord(inner.kind) == ord(TY_POINTER)) {
-            return;
-        }
-        sig_extract_dependencies(inner, out);
-        return;
-    }
-    if (ord(ty.kind) == ord(TY_STRUCT) || ord(ty.kind) == ord(TY_ENUM)) {
-        ss_add(out, sig_key(ty.module_name, ty.name));
+    let nominal = type_storage_nominal(ty);
+    if (nominal != null) {
+        let value = nominal as Type*;
+        ss_add(out, sig_key(value.module_name, value.name));
     }
 }
 

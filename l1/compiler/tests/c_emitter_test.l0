@@ -1092,9 +1092,34 @@ func test_emitter_module_filters_handle_composed_keys() {
 }
 
 /**
+ * A name request stops at an enclosing tagged wrapper without completing its descendants.
+ */
+func test_emitter_name_request_stops_at_wrapper() {
+    let rows = type_new_array(type_new_slice(type_new_array(type_new_struct("demo", "Node"), 1)), 2);
+    let emitter = cem_create();
+    cem_emit_type_dependency(emitter, rows, C_NAME);
+    let declared = cem_get_output(emitter);
+    let name = cem_emit_type(rows);
+    assert(contains_s(declared, "typedef struct " + name + " " + name + ";"),
+        "the enclosing wrapper name must be available");
+    assert(!contains_s(declared, "_row[") && !contains_s(declared, " data["),
+        "declaring the wrapper must not require its recursive nominal layout");
+    cem_emit_type_dependency(emitter, rows, C_NAME);
+    assert(cem_get_output(emitter) == declared, "repeated name requests must reuse the declaration");
+    ccb_emit(emitter.out, "struct " + cem_mangle_struct_name("demo", "Node") + " { dea_int value; };");
+    cem_emit_type_dependency(emitter, rows, C_LAYOUT);
+    let completed = cem_get_output(emitter);
+    assert(contains_s(completed, "struct " + name + " { "),
+        "a later storage request must complete the original tag");
+    cem_free(emitter);
+    type_free(rows);
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
+    test_emitter_name_request_stops_at_wrapper();
     test_string_escape_encodes_control_and_quote_bytes();
     test_code_builder_tracks_indentation();
     test_emitter_name_mangling();

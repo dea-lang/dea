@@ -2230,7 +2230,7 @@ func test_backend_generate_array_field_type_order() {
         sv_push(box_deps, "typedef struct dea_opt_a2_s___deaM5orderS4Leaf " +
                 "{ dea_bool has_value; __deaA2_M5orderS4Leaf value; } dea_opt_a2_s___deaM5orderS4Leaf;");
         sv_push(box_deps, "typedef struct __deaA2_PM5orderS4Leaf {");
-        sv_push(box_deps, "typedef struct __deaA2_i {");
+        sv_push(box_deps, "typedef struct __deaA2_i __deaA2_i;");
         for (let i = 0; i < sv_size(box_deps); i = i + 1) {
             let dependency = sv_get(box_deps, i);
             let dependency_pos = find_s(generated, dependency);
@@ -2294,15 +2294,16 @@ func test_backend_composite_declaration_order() {
         let result = bt_analyze_sources("client", filenames, sources);
         assert(!analysis_has_errors(result), "composite declaration fixture should analyze");
         let generated = bt_generate_entry(result, opts, cfg);
-        let descriptor = "typedef struct __deaWi {";
+        let descriptor = "struct __deaWi {";
         let callable = "typedef dea_int (*dea_func_int_sl_int)(__deaWi);";
         let rows = "typedef struct __deaA2_Wi { __deaWi data[2]; } __deaA2_Wi;";
         let descriptor_pos = find_s(generated, descriptor);
+        let descriptor_name_pos = find_s(generated, "typedef struct __deaWi");
         let callable_pos = find_s(generated, callable);
-        assert(descriptor_pos >= 0 && descriptor_pos < callable_pos &&
+        assert(descriptor_pos >= 0 && descriptor_name_pos >= 0 && descriptor_name_pos < callable_pos &&
             callable_pos < find_s(generated, "struct __deaM3apiS8Callback {") &&
             callable_pos < find_s(generated, "struct __deaM6clientE4Task {"),
-            "the slice and callable must precede both the imported field and local enum payload");
+            "the slice name must precede its callable and the callable must precede each field or payload");
         assert(descriptor_pos < find_s(generated, rows) && bt_count_substring(generated, descriptor) == 1 &&
             bt_count_substring(generated, callable) == 1 && bt_count_substring(generated, rows) == 1,
             "body-only arrays must reuse the descriptor shared by both callback declarations");

@@ -47,6 +47,7 @@ expression:
 
 ## Related Plans
 
+- [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][dependencies]
 - [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [l1/work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md][arrays]
@@ -68,6 +69,7 @@ expression:
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [defaults]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-non-null-default-initialization-noref.md
 [defaults-adr]: ../../../docs/decisions/0030-valid-default-initialization.md
+[dependencies]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md

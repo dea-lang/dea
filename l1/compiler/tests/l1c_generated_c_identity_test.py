@@ -383,7 +383,22 @@ def run_setting(
     source_path = source_root / "identity" / "main.l1"
     source_path.parent.mkdir(parents=True)
     source_path.write_text(
-        "module identity.main;\n\nfunc main() -> int {\n    return 7;\n}\n",
+        """module identity.main;
+        let seen = 0;
+        func count(xs: int...) -> int { return len(xs); }
+        let initialized: int = count(1, 2);
+        func sink(xs: int...) { seen = len(xs); }
+        func other(x: int, y: int, z: int) { seen = 5; }
+        func prefix(gate: int?) -> int? {
+            with (let g = 1 => sink(1, 2, 3), gate? => let sink = other) {}
+            return 0;
+        }
+        func main() -> int {
+            if (initialized != 2 || prefix(null) != null || seen != 3) return 91;
+            if (prefix(1) == null || seen != 5) return 92;
+            return 7;
+        }
+        """,
         encoding="utf-8",
     )
 

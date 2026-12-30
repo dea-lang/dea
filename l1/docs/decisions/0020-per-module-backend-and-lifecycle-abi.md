@@ -1,7 +1,7 @@
 # ADR-0020: Per-Module Backend and Lifecycle ABI
 
 - Decision date: 2026-07-22
-- Last edited: 2026-08-30
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -46,6 +46,11 @@ link and build/run composes the per-module ABI through a separate process wrappe
 selected Dea module's `I4init` in deterministic dependency-first order, invokes exactly one selected `I5entry`, and
 calls `I4fini` in exact reverse order. Foreign objects do not participate in this lifecycle sequence.
 
+Each deferred initializer in `I4init` has an ordinary scope for temporary owners. Create that scope before lowering its
+operands. Secure the incoming value, release the destination's current occupant and store the result, then release
+remaining temporary owners in reverse order before the next initializer. Never register the module binding in that
+temporary scope. Nested conditions retain their branch cleanup. Direct initializers retain their C storage form.
+
 ## Rationale
 
 - A separate module API prevents callers from assembling unsupported mixtures of whole-program and per-module output
@@ -74,6 +79,7 @@ calls `I4fini` in exact reverse order. Foreign objects do not participate in thi
 
 ## Related Plans
 
+- [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][dependencies]
 - [l1/work/initiatives/closed/0001-separate-compilation-and-linking.md](../../work/initiatives/closed/0001-separate-compilation-and-linking.md):
   completed separate-compilation and external-linking initiative
 - [l1/work/plans/features/closed/2026-08-20-l1m-authoritative-standalone-linking-noref.md][interface-authority]
@@ -98,6 +104,7 @@ calls `I4fini` in exact reverse order. Foreign objects do not participate in thi
 [backend]: ../reference/c-backend-design.md
 [build-run]: ../../work/plans/features/closed/2026-07-17-build-run-multi-cu-orchestration-noref.md
 [compile-only]: ../../work/plans/features/closed/2026-07-17-compile-only-artifact-production-noref.md
+[dependencies]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
 [generated-c-completion]: ../../work/plans/features/closed/2026-07-24-per-module-generated-c-mode-noref.md
 [interface-authority]: ../../work/plans/features/closed/2026-08-20-l1m-authoritative-standalone-linking-noref.md
 [lifecycle]: ../../work/plans/features/closed/2026-07-17-per-module-backend-and-lifecycle-entrypoints-noref.md

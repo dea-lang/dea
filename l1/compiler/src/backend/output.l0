@@ -150,6 +150,7 @@ func be_emit_let_declarations(self: Backend*) {
  */
 func be_emit_deferred_top_level_let_assignment(self: Backend*, module_name: string, decl: LetDecl*, let_type: Type*) {
     let c_name = cem_mangle_let_name(module_name, decl.name);
+    let temporaries = be_push_scope(self);
     be_emit_line_directive(self, decl.span);
     let c_value = be_emit_owned_expr_with_expected_type(self, decl.value, let_type);
     if (analysis_has_arc_data(self.result, let_type)) {
@@ -160,6 +161,8 @@ func be_emit_deferred_top_level_let_assignment(self: Backend*, module_name: stri
     } else {
         cem_emit_assignment(self.emitter, c_name, c_value);
     }
+    be_emit_cleanup_at_scope_exit(self, temporaries);
+    be_pop_scope(self);
 }
 
 /**
@@ -297,17 +300,26 @@ func be_generate_output(self: Backend*) -> string {
     log_stage(self.cfg, "Generating C code", "");
     log_debug(self.cfg, "Preparing wrapper types");
     cem_prepare_wrappers(self.emitter);
-    be_prepare_variadic_pack_wrappers(self);
     log_debug(self.cfg, "Emitting header and forward declarations");
     cem_emit_header(self.emitter, self.opts);
     cem_emit_forward_decls(self.emitter);
     be_emit_type_definitions(self);
-    cem_emit_section_comment(self.emitter, "Remaining wrapper and function pointer types");
-    cem_emit_wrappers(self.emitter);
-    be_emit_let_declarations(self);
-    be_emit_function_declarations(self);
-    be_emit_module_lifecycle_functions(self, target_root);
-    be_emit_function_definitions(self);
-    be_emit_module_entry_bridge_if_needed(self, target_root, target_entry_type);
+    // Lower once so each constructed pack can register its exact type.
+    // The header has already initialized tracing, and all target nominal layouts are available.
+    let declarations = self.emitter.out;
+    with (let body = ccb_create() => ccb_free(body)) {
+        self.emitter.out = body;
+        be_emit_let_declarations(self);
+        be_emit_function_declarations(self);
+        be_emit_module_lifecycle_functions(self, target_root);
+        be_emit_function_definitions(self);
+        be_emit_module_entry_bridge_if_needed(self, target_root, target_entry_type);
+        self.emitter.out = declarations;
+        cem_emit_section_comment(self.emitter, "Remaining wrapper and function pointer types");
+        cem_emit_wrappers(self.emitter);
+        for (let i = 0; i < sv_size(body.lines); i = i + 1) {
+            ccb_emit_raw(declarations, sv_get(body.lines, i));
+        }
+    }
     return cem_get_output(self.emitter);
 }

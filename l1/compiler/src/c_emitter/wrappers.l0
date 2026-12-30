@@ -248,21 +248,23 @@ func cem_prepare_wrappers(self: CEmitter*) {
 }
 
 /**
- * Find the nominal layout embedded by value in a storage type.
- * Pointer, slice and callable representations do not embed their referents.
- *
- * @param typ Field, payload or wrapper type to inspect.
- * @return Borrowed nominal type, or null when no nominal layout is required.
+ * Requirements made by one C use of a semantic type.
  */
-func cem_storage_nominal(typ: Type*) -> Type*? {
-    let cur = typ;
-    while (ord(cur.kind) == ord(TY_ARRAY) || ord(cur.kind) == ord(TY_NULLABLE)) {
-        cur = cur.inner as Type*;
-    }
-    if (ord(cur.kind) == ord(TY_STRUCT) || ord(cur.kind) == ord(TY_ENUM)) {
-        return cur;
-    }
-    return null;
+enum CDeclarationNeed {
+    C_NAME;
+    C_LAYOUT;
+}
+
+/**
+ * Determine whether a wrapper has the same named struct tag in every translation unit.
+ *
+ * @param typ Wrapper type to inspect.
+ * @return Whether a typedef of its tag can supply its name before completion.
+ */
+func cem_wrapper_has_tag(typ: Type*) -> bool {
+    return ord(typ.kind) == ord(TY_ARRAY) || ord(typ.kind) == ord(TY_SLICE) ||
+        (ord(typ.kind) == ord(TY_NULLABLE) && !cem_is_niche_nullable(typ) &&
+            type_storage_nominal(typ.inner as Type*) != null);
 }
 
 /**
@@ -302,8 +304,8 @@ func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
     while (ord(cur.kind) == ord(TY_ARRAY)) {
         cur = cur.inner as Type*;
     }
-    cem_emit_type_dependency(self, cur, true);
-    cem_emit_wrapper_struct(self, name, true, cem_raw_array_declaration(typ, "data") + ";");
+    cem_emit_type_dependency(self, cur, C_LAYOUT);
+    cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ), cem_raw_array_declaration(typ, "data") + ";");
 }
 
 /**
@@ -316,9 +318,9 @@ func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
 func cem_emit_func_ptr_typedef(self: CEmitter*, name: string, typ: Type*) {
     let params = typ.params as VectorBase*;
     for (let i = 0; i < vec_size(params); i = i + 1) {
-        cem_emit_type_dependency(self, ptr_vec_get(params, i) as Type*, false);
+        cem_emit_type_dependency(self, ptr_vec_get(params, i) as Type*, C_NAME);
     }
-    cem_emit_type_dependency(self, typ.result as Type*, false);
+    cem_emit_type_dependency(self, typ.result as Type*, C_NAME);
     with (let sb = sb_create() => sb_free(sb)) {
         sb_append(sb, "typedef ");
         sb_append(sb, cem_emit_type(typ.result as Type*));
@@ -345,20 +347,20 @@ func cem_emit_func_ptr_typedef(self: CEmitter*, name: string, typ: Type*) {
  *
  * The nominal ordering pass supplies complete by-value dependencies. Pointers,
  * descriptor data and C prototypes can instead name an incomplete struct.
- * Defer wrappers that would embed a nominal through such an edge until the
- * next storage use or the final sorted traversal.
+ * A name request stops at a tagged wrapper regardless of its descendants.
+ * Complete that wrapper at its next storage use or the final sorted traversal.
  *
  * @param self Emitter to update.
  * @param typ Resolved type used by the enclosing declaration.
- * @param by_value Whether this use needs the complete storage layout.
+ * @param need Whether this use needs a name or the complete storage layout.
  */
-func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
+func cem_emit_type_dependency(self: CEmitter*, typ: Type*, need: CDeclarationNeed) {
     if (ord(typ.kind) == ord(TY_POINTER)) {
-        cem_emit_type_dependency(self, typ.inner as Type*, false);
+        cem_emit_type_dependency(self, typ.inner as Type*, C_NAME);
         return;
     }
     if (cem_is_niche_nullable(typ)) {
-        cem_emit_type_dependency(self, typ.inner as Type*, by_value);
+        cem_emit_type_dependency(self, typ.inner as Type*, need);
         return;
     }
     if (ord(typ.kind) != ord(TY_ARRAY) && ord(typ.kind) != ord(TY_SLICE) &&
@@ -369,11 +371,8 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
     if (ss_has(self.wrapper_emitted, name)) {
         return;
     }
-    // A pointer to an array needs the complete element, even in a callback
-    // parameter. Forward the descriptor until nominal layouts are available.
     let row_view = ord(typ.kind) == ord(TY_SLICE) && ord((typ.inner as Type*).kind) == ord(TY_ARRAY);
-    if (!by_value && (cem_storage_nominal(typ) != null ||
-        (row_view && cem_storage_nominal(typ.inner as Type*) != null))) {
+    if (ord(need) == ord(C_NAME) && cem_wrapper_has_tag(typ)) {
         if (ss_add(self.wrapper_forwards, name)) {
             ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
             ccb_emit(self.out, "typedef struct " + name + " " + name + ";");
@@ -390,18 +389,20 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
         cem_emit_array_wrapper(self, name, typ);
     } else if (ord(typ.kind) == ord(TY_SLICE)) {
         let element = typ.inner as Type*;
-        cem_emit_type_dependency(self, element, row_view);
+        let element_need = C_NAME;
+        if (row_view) element_need = C_LAYOUT;
+        cem_emit_type_dependency(self, element, element_need);
         let storage = cem_element_storage_type(element);
         if (row_view) {
             ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
             ccb_emit(self.out, "typedef " + cem_raw_array_declaration(element, storage) + ";");
             ccb_emit(self.out, "#endif");
         }
-        cem_emit_wrapper_struct(self, name, true, "dea_int len; " + storage + " *data;");
+        cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ), "dea_int len; " + storage + " *data;");
     } else {
         let inner = typ.inner as Type*;
-        cem_emit_type_dependency(self, inner, true);
-        cem_emit_wrapper_struct(self, name, cem_storage_nominal(inner) != null,
+        cem_emit_type_dependency(self, inner, C_LAYOUT);
+        cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ),
             "dea_bool has_value; " + cem_emit_type(inner) + " value;");
     }
     ss_remove(self.wrapper_visiting, name);
@@ -418,7 +419,7 @@ func cem_emit_wrappers(self: CEmitter*) {
         sv_sort(names);
         for (let i = 0; i < sv_size(names); i = i + 1) {
             let typ = spm_get(self.wrapper_types, sv_get(names, i)) as Type*;
-            cem_emit_type_dependency(self, typ, true);
+            cem_emit_type_dependency(self, typ, C_LAYOUT);
         }
     }
 }

@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -16,6 +16,11 @@ This document describes how ownership works in current Dea/L1 bootstrap builds, 
 - If runtime or codegen behavior differs from this document, treat that as a bug.
 
 ## 1. Ownership Model at a Glance
+
+Deferred top-level initializers use the same temporary ownership rules as expressions in functions. Temporary owners
+last through result acquisition and the store. Remaining temporaries are released before the next initializer. The
+stored global owns its value independently until replacement or module finalization. Short-circuit operands acquire
+owners only when evaluated.
 
 L1 currently uses four cooperating lifetime systems:
 
@@ -246,6 +251,10 @@ array value alongside a view into it protects the original ARC elements througho
 A `match` payload binding owns its ARC data from arm entry. Replacing either the binding or the source enum does not
 invalidate the other. Each exit releases the arm's owners except for ownership transferred to the result. If a `with`
 cleanup replaces a pending return, it also discards the saved result.
+
+A returned fixed-array row owns copies of its ARC elements before cleanup runs. Replacing the source row in cleanup
+leaves the pending result intact. Cleanup can instead return the replacement row or an earlier snapshot; either result
+has ownership independent of both the source row and the abandoned return value.
 
 ## 5. Optional Unwrap
 

@@ -1,7 +1,7 @@
 # ADR-0017: L1 Variadic Functions
 
 - Decision date: 2026-06-19
-- Last edited: 2026-06-19
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -17,6 +17,9 @@ With non-owning `T[]` descriptors implemented, L1 can define variadics as langua
 - Calls supply the fixed prefix plus zero or more positional `T` arguments. Named variadic calls are rejected.
 - Ordinary trailing arguments are copied into a caller-owned fixed-array pack whose slice descriptor is passed to the
   callee. A zero-element pack uses `{ len = 0, data = NULL }`.
+- Register a nonempty ordinary pack's C type where lowering constructs the pack, using the selected call signature.
+  Direct and indirect calls share this path, including every emitted cleanup prefix. Empty and spread tails construct no
+  ordinary pack. Deduplicate type declarations within the emitted module while retaining per-call ownership.
 - A final `pack...` forwards one compatible slice or contextually converted fixed array as the complete variadic tail.
 - Variadic and fixed-slice function types remain distinct in semantic and LBI identity. The LBI uses `V<T>` for the
   variadic final parameter, while both forms use the same slice-descriptor C parameter ABI.
@@ -38,9 +41,12 @@ With non-owning `T[]` descriptors implemented, L1 can define variadics as langua
 - Direct and indirect variadic calls share one lowering path and one C ABI shape.
 - Individual variadic values cannot be combined with a spread pack in the same call.
 - C variadic calling conventions, promotions, and `va_list` remain owned by the C FFI initiative.
+- The backend buffers module code once so declarations collected during lowering can precede their uses. Type-only
+  operands, failed typing trials and omitted calls do not request pack types.
 
 ## Related Plans
 
+- [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][dependencies]
 - [l1/work/plans/features/closed/2026-04-22-variadic-functions-noref.md][variadic-plan]
 - [l1/work/plans/features/closed/2026-05-19-stage1-slices-len-slice-intrinsics-noref.md][slices-plan]
 
@@ -54,6 +60,7 @@ With non-owning `T[]` descriptors implemented, L1 can define variadics as langua
 
 [abi]: ../specs/compiler/abi.md
 [backend]: ../reference/c-backend-design.md
+[dependencies]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
 [ownership]: ../reference/ownership.md

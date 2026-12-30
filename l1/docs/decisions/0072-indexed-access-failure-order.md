@@ -1,7 +1,7 @@
 # ADR-0072: Failure Order for Indexed Access
 
 - Decision date: 2026-12-28
-- Last edited: 2026-12-28
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -45,6 +45,7 @@ selection.
 
 ## Related Plans
 
+- [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][dependencies]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 
 ## Current Docs
@@ -55,3 +56,4 @@ selection.
 
 [assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [checks]: ../../../docs/decisions/0010-checked-runtime-pointer-access-validation.md
+[dependencies]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md

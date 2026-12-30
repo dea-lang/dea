@@ -563,6 +563,38 @@ def check_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root
     require_status(source, 0, "callbacks through provider source")
 
 
+def check_row_callback_interfaces(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
+    """Execute recursive row callbacks against source and transparent interfaces.
+
+    Args:
+        compiler: Canonical compiler.
+        cc: Selected C compiler.
+        env: Isolated test environment.
+        root: Private artifact directory.
+
+    Raises:
+        MultiCuFailure: A layout, execution or module boundary is incorrect.
+    """
+    fixtures = DRIVER_FIXTURES.parent / "interface"
+    artifacts = root / "row-callback-artifacts"
+    provider = compile_module(compiler, cc, env, fixtures, artifacts, "iface_row_callbacks", keep_c=True)
+    sources = root / "row-callback-client"
+    sources.mkdir()
+    client = "iface_row_callback_client"
+    shutil.copyfile(fixtures / f"{client}.l1", sources / f"{client}.l1")
+    consumer = compile_module(compiler, cc, env, sources, artifacts, client, interface_root=artifacts, keep_c=True)
+    text = consumer.with_suffix(".c").read_text(encoding="utf-8")
+    if "private_work" in text or "__deaA4_l" in text:
+        raise MultiCuFailure("provider-only definitions or packs leaked into client output")
+    executable = root / ("row-callback.exe" if os.name == "nt" else "row-callback")
+    linked = run([compiler, "--link", consumer, provider, *native_driver_args(compiler, cc, source=False),
+                  "--c-compiler", cc, "-o", executable], cwd=root, env=env)
+    require_status(linked, 0, "link row callbacks")
+    require_status(run([executable], cwd=root, env=env), 0, "interface row callbacks")
+    require_status(run(compiler_command(compiler, cc, "--run", fixtures, client), cwd=root, env=env),
+                   0, "source row callbacks")
+
+
 def check_borrowed_array_arguments(compiler: Path, cc: str, env: dict[str, str], root: Path) -> None:
     """Check ARC ownership with only the mutator's interface available.
 
@@ -947,6 +979,7 @@ def main() -> int:
 
         check_startup_callbacks(compiler, cc, env, root)
         check_callback_interfaces(compiler, cc, env, root)
+        check_row_callback_interfaces(compiler, cc, env, root)
         check_borrowed_array_arguments(compiler, cc, env, root)
         check_conversion_interfaces(compiler, cc, env, root)
         check_field_names(compiler, cc, env, root)

@@ -889,6 +889,24 @@ func type_contains_slice_storage(ty: Type*) -> bool {
 }
 
 /**
+ * Find the nominal value contained directly through storage wrappers.
+ *
+ * Fixed arrays and value optionals embed their elements. Pointer, slice and
+ * callable values have their own representation and stop this traversal.
+ *
+ * @param ty Resolved field, payload or wrapper type.
+ * @return Borrowed nominal leaf, or null when no nominal is embedded by value.
+ */
+func type_storage_nominal(ty: Type*) -> Type*? {
+    let cur = ty;
+    while (ord(cur.kind) == ord(TY_ARRAY) || ord(cur.kind) == ord(TY_NULLABLE)) {
+        cur = cur.inner as Type*;
+    }
+    if (ord(cur.kind) == ord(TY_STRUCT) || ord(cur.kind) == ord(TY_ENUM)) return cur;
+    return null;
+}
+
+/**
  * Find an invalid slice wrapper or callable result in a resolved type tree.
  *
  * Slice parameters remain legal, including inside stored callable signatures.

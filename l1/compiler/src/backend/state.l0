@@ -279,24 +279,7 @@ func be_target_consumes_symbol(self: Backend*, provider_module: string, symbol_n
  * @return `true` for target-owned, prelude, or consumed provider entries.
  */
 func be_target_includes_value_key(self: Backend*, key: string) -> bool {
-    let target = self.target_module;
-    let target_prefix = target + "::";
-    if (starts_with_s(key, target_prefix) || starts_with_s(key, "dea::")) {
-        return true;
-    }
-    if (self.result.names == null) {
-        return false;
-    }
-    let names = self.result.names as NameResolution*;
-    for (let i = 0; i < nr_resolved_symbol_count(names); i = i + 1) {
-        let resolved = nr_resolved_symbol_get(names, i);
-        let provider_prefix = resolved.provider_module + "::";
-        let resolved_key = provider_prefix + resolved.symbol_name;
-        if (resolved.consumer_module == target && key == resolved_key) {
-            return true;
-        }
-    }
-    return false;
+    return cem_module_target_includes_value_key(self.emitter, key);
 }
 
 /**
