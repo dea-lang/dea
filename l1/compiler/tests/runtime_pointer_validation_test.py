@@ -644,6 +644,48 @@ def main() -> int:
         support_c=FOREIGN_INT_PROVIDER,
     )
 
+    require_run(
+        "row_rebinding",
+        """
+        module row_rebinding;
+
+        let b: int[1][2] = [[3, 4]];
+
+        func redirect(slots: int[2][][]) -> int[2] {
+            slots[0] = b;
+            return [5, 6];
+        }
+
+        func main() -> int {
+            let a: int[1][2] = [[1, 2]];
+            let slots: int[2][][1] = [a];
+            slots[0][0] = redirect(slots);
+            if (a[0][0] != 5 || a[0][1] != 6 || b[0][0] != 3 || slots[0][0][0] != 3) return 1;
+            return 0;
+        }
+        """,
+    )
+
+    require_failure(
+        "row_invalidation",
+        """
+        module row_invalidation;
+
+        func dispose(p: int[1][2]*) -> int[2] {
+            drop p;
+            return [3, 4];
+        }
+
+        func main() -> int {
+            let p = new int[1][2]([[1, 2]]);
+            let rows = slice(*p);
+            rows[0] = dispose(p);
+            return 0;
+        }
+        """,
+        "assignment backing changed",
+    )
+
     require_failure(
         "stale_slice_backing",
         """

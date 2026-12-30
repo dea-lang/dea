@@ -584,7 +584,7 @@ def check_cleanup(target: Target, fixtures: Path, scratch: Path, suffix: str, ca
     Raises:
         Failure: A semantic, lowering, runtime or ownership assertion failed.
     """
-    name = cases[0].name if len(cases) == 1 else "accepted"
+    name = cases[0].name if len(cases) == 1 else "accepted_" + cases[0].name
     work = scratch / "cleanup_matrix" / name
     work.mkdir(parents=True)
     source = program(cases)
@@ -607,7 +607,7 @@ def check_cleanup(target: Target, fixtures: Path, scratch: Path, suffix: str, ca
         if cases[0].check_only:
             invoke(target, key, "check", work, [*target.compiler, "--check", *inputs])
             return 0
-        if any(case.depth or case.strict for case in cases):
+        if any(case.depth or case.strict or case.impossible for case in cases):
             path = work / "matrix.c"
             gen = invoke(target, key, "gen", work, [
                 *target.compiler, "--gen", "--no-line-directives", "-o", path, *inputs,
@@ -670,8 +670,9 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1,
         selected = [] if runtime_only or (controls and args.fixture) else select(cases, args.full, args.fixture)
         batches = [[case] for case in controls if case.error or case.check_only]
         accepted = [case for case in controls if not case.error and not case.check_only]
-        if accepted:
-            batches.append(accepted)
+        # A nonzero process status selects one case within this batch, even
+        # on hosts that preserve only the low byte. Keep signal codes clear.
+        batches.extend(accepted[start:start + 100] for start in range(0, len(accepted), 100))
         include_runtime = runtime_only or (args.full and not args.fixture)
         workers = min(jobs, len(selected) + len(batches) + (len(PROBE_MODES) if include_runtime else 0))
     except (OSError, ValueError) as exc:

@@ -311,10 +311,13 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   release initialization-scope ARC values exactly once. A body fallthrough or `continue` reaches the update only if it
   survives cleanup. The checker still checks the types in an unreachable update and ignores dropped reads there.
 - **Drop liveness:** A pointer binding is usable only when it is alive on every path reaching the use. Loop analysis
-  converges liveness across backedges; `if`, `match`, and `case` alternatives start from the same incoming state and
-  meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives only the selected
-  binding after a successful store. A qualified store cannot revive a same-named local. If either operand propagates
-  absence, the registered `with` cleanups observe the state before replacement.
+  meets entry with backedges at the head. A break contributes to exit only if it survives cleanup. For an omitted
+  condition or literal `true` (including parentheses), a loop with such a break meets its breaks with entry. Otherwise
+  the checker meets breaks with the settled head. A continue cannot directly reach the exit.
+- `if`, `match`, and `case` alternatives start from the same incoming state and meet only reachable fallthrough states.
+  A whole local assignment, including `(p) = value`, revives only the selected binding after a successful store. A
+  qualified store cannot revive a same-named local. If either operand propagates absence, the registered `with` cleanups
+  observe the state before replacement.
 - Declarations in inline cleanup share a child scope in LIFO execution order. Each exit checks that scope independently.
   Bindings and expression types reflect only the registered prefix; an unregistered declaration cannot shadow a binding.
   A shadow declared there cannot revive or drop the outer binding. Only settled loop states contribute exits to

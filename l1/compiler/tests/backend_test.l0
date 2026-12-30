@@ -3169,9 +3169,89 @@ func test_replacing_cleanup(inline: bool, dispatch: bool) {
 }
 
 /**
+ * Compare the exact read sequence on normal and abrupt cleanup entry.
+ *
+ * @param transfer Body exit inside the one-iteration loop.
+ */
+func test_named_query_order(transfer: string) {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources)) {
+        sv_push(filenames, "demo.l1");
+        let query = "len(slice(Pair[1]([Pair(y: *b, x: *a)])))";
+        sv_push(sources, "module demo; struct Pair { x: int; y: int; } func f() -> int { " +
+            "let a = new int(0); let b = new int(0); drop a; drop b; let n = 0; " +
+            "for (let i = 0; i < 1; i = i + 1) { with (let g = 0) { " + transfer +
+            " } cleanup { n = sizeof(" + query + ");\nn = " + query + "; } } return n; }");
+        with (let result = bt_analyze_sources("demo", filenames, sources) => analysis_result_free(result)) {
+            assert(analysis_diag_count(result) == 2, "one error for each evaluated argument");
+            for (let i = 0; i < 2; i = i + 1) {
+                let name = "b";
+                if (i == 1) name = "a";
+                let col = find_s(query, "*" + name) + 6;
+                let diag = analysis_diag_get(result, i);
+                assert(diag.code == "TYP-0150" && diag.line == 2 && diag.column == col &&
+                    diag.column_end == col + 1 && find_s(diag.message, "'" + name + "'") >= 0,
+                    "deferred and replayed reads must agree in written order");
+            }
+        }
+    }
+}
+
+/**
+ * Count work in both accepted and discarded shape probes. Each level has
+ * one non-literal child and at most two nested literal nodes per traversal.
+ *
+ * @param depth Number of constructors.
+ * @param mode Outer, row, alternating, heap or invalid leaf.
+ */
+func test_array_work(depth: int, mode: int) {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources)) {
+        let term = "1";
+        if (mode == 4) term = "missing";
+        for (let i = 0; i < depth; i = i + 1) {
+            let arg = "[" + term + "]";
+            if (mode != 1 && (mode != 2 || i % 2 == 0)) arg = "[" + arg + "]";
+            let ctor = "int[1][1](" + arg + ")";
+            if (mode == 3) ctor = "(*new " + ctor + ")";
+            term = ctor + "[0][0]";
+        }
+        if (mode != 1) term = "sizeof((" + term + "))";
+        sv_push(filenames, "demo.l1");
+        sv_push(sources, "module demo; func f() -> int { let n = 0; for(let i=0; i<1; n=" + term +
+            ") { i = 1; with (let g = 0 => continue) {} } return n; }");
+        with (let result = bt_analyze_sources("demo", filenames, sources) => analysis_result_free(result)) {
+            if (mode == 4) {
+                assert(analysis_diag_count(result) == 1, "invalid leaf diagnosed once");
+            } else {
+                assert(!analysis_has_errors(result), "nested shape must type-check");
+            }
+            let facts = result.arrays;
+            assert(facts.probes == depth, "one outer decision per target");
+            assert(facts.syntheses == depth, "one natural element per depth across all probes");
+            assert(facts.literals <= depth * 4 && facts.elements <= depth * 4, "linear traversal including trials");
+            if (mode != 4) {
+                expr_types_check(result);
+                assert(facts.probes == depth && facts.syntheses == depth, "selected checks reuse decisions");
+            }
+        }
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
+    for (let mode = 0; mode < 5; mode = mode + 1) {
+        test_array_work(4, mode);
+        test_array_work(8, mode);
+        test_array_work(12, mode);
+        test_array_work(24, mode);
+    }
+    test_named_query_order("");
+    test_named_query_order("return 0;");
+    test_named_query_order("continue;");
+    test_named_query_order("break;");
     test_distinct_boolean_proofs();
     for (let n = 16; n <= 64; n = n * 2) {
         test_boolean_work("&&", n);

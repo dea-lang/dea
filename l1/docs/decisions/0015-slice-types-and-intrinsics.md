@@ -1,7 +1,7 @@
 # ADR-0015: Slice Types and `len`/`slice` Intrinsics
 
 - Decision date: 2026-06-16
-- Last edited: 2026-12-28
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -18,6 +18,9 @@ Slices are first-class non-owning views spelled `T[]`, layered on top of fixed a
 - A slice uses the explicitly selected single-letter LBI component `W<elem>` and lowers to a descriptor
   `typedef struct __deaW<elem> { dea_int len; T *data; }`, copied by value with no retain, release, cleanup, or
   ownership transfer; the underlying fixed array remains the sole owner of the storage.
+- In the descriptor, `T` denotes the actual storage of one element. For an array element it is a typedef of the raw row,
+  with the row's dimensions, alignment and stride. Indexing and subviews preserve the original location. Loading a row
+  by value uses the array wrapper. Borrowing a row never requires a pointer to that wrapper.
 - The initial surface supports `T[]`, `T*[]`, and `T?[]`. `T[]?` and `T[]*` are rejected so the non-owning escape
   restrictions are not weakened. The inferred-length form `T[_]` is reserved and rejected by the parser, never `T[]`.
 - Slices are accepted only as local variables, parameters, and call arguments. They are rejected as function return
@@ -81,6 +84,8 @@ require an explicit owning array binding before borrowing their payload.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
+
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
 
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
@@ -105,6 +110,7 @@ require an explicit owning array binding before borrowing their payload.
 [adr-arrays]: 0011-fixed-size-array-policy.md
 [adr-prelude]: 0002-dea-virtual-prelude-module.md
 [adr-variadics]: 0017-l1-variadic-functions.md
+[array-trials]: ../../../work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md
 [arrays-plan]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
 [assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [assignment-targets]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md

@@ -26,6 +26,20 @@ enum VarRefResolution {
 }
 
 /**
+ * Pure array compatibility facts shared by an analysis and its private trials.
+ * A natural element type is independent of the candidate destination. Selected
+ * checks always traverse the original syntax to publish uses and diagnostics.
+ */
+struct ArrayChecks {
+    natural: StringPtrMap*;
+    decisions: StringIntMap*;
+    probes: int;
+    syntheses: int;
+    literals: int;
+    elements: int;
+}
+
+/**
  * Represents the AnalysisResult structure.
  */
 struct AnalysisResult {
@@ -37,9 +51,11 @@ struct AnalysisResult {
     expr_types: StringPtrMap*;         // key (module::expr_id) -> Type*
     var_ref_resolution: StringIntMap*; // key (module::expr_id) -> VarRefResolution
     intrinsic_targets: StringPtrMap*;  // key (module::expr_id) -> Type*
+    argument_orders: StringPtrMap*;   // Contextual source and destination permutations.
     bool_computations: int;          // Logical operand cache misses.
     condition_computations: int;     // Conservative condition cache misses.
     expression_context: string;      // Empty for ordinary expression metadata.
+    arrays: ArrayChecks*;          // Owned by the root analysis.
     trial_parent: AnalysisResult*?;  // Borrowed during contextual type selection.
 }
 
@@ -50,8 +66,19 @@ struct AnalysisResult {
  * @return Owned analysis result.
  */
 func analysis_result_create(state: DriverState*) -> AnalysisResult* {
+    return analysis_create_context(state, new ArrayChecks(spm_create(), sim_create(), 0, 0, 0, 0));
+}
+
+/**
+ * Create a fresh set of publication tables.
+ *
+ * @param state Driver shared with the root.
+ * @param arrays Pure facts owned by the root.
+ * @return New result, with private diagnostics and resolution tables.
+ */
+func analysis_create_context(state: DriverState*, arrays: ArrayChecks*) -> AnalysisResult* {
     return new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(),
-        0, 0, "", null);
+        spm_create(), 0, 0, "", arrays, null);
 }
 
 /**
@@ -61,12 +88,56 @@ func analysis_result_create(state: DriverState*) -> AnalysisResult* {
  * @return Owned trial to discard with analysis_result_free.
  */
 func analysis_expression_trial(parent: AnalysisResult*) -> AnalysisResult* {
-    let trial = analysis_result_create(parent.driver_state);
+    let trial = analysis_create_context(parent.driver_state, parent.arrays);
     trial.trial_parent = parent;
     trial.names = parent.names;
     trial.signatures = parent.signatures;
     trial.expression_context = parent.expression_context;
     return trial;
+}
+
+/**
+ * A bijection between written positions and declaration slots, owned by analysis.
+ */
+struct ArgumentOrder {
+    slots: VectorBase*;
+    sources: VectorBase*;
+    reordered: bool;
+}
+
+/**
+ * Release both directions of a named argument mapping.
+ *
+ * @param order Owned mapping.
+ */
+func argument_order_free(order: ArgumentOrder*) {
+    id_vec_free(order.slots);
+    id_vec_free(order.sources);
+    drop order;
+}
+
+/**
+ * Resolve the expected type slot while walking arguments in source order.
+ *
+ * @param order Borrowed mapping, null for positional arguments.
+ * @param source Written argument position.
+ * @return Corresponding declaration slot.
+ */
+func argument_slot(order: ArgumentOrder*?, source: int) -> int {
+    if (order == null) return source;
+    return id_vec_get((order as ArgumentOrder*).slots, source);
+}
+
+/**
+ * Select the stabilized value for one declaration slot.
+ *
+ * @param order Borrowed mapping, null for positional arguments.
+ * @param slot Declaration position.
+ * @return Corresponding source position.
+ */
+func argument_source(order: ArgumentOrder*?, slot: int) -> int {
+    if (order == null) return slot;
+    return id_vec_get((order as ArgumentOrder*).sources, slot);
 }
 
 /**
@@ -125,9 +196,19 @@ func analysis_owned_type_map_free(map: StringPtrMap*) {
 func analysis_result_free(self: AnalysisResult*) {
     analysis_owned_type_map_free(self.expr_types);
     analysis_owned_type_map_free(self.intrinsic_targets);
+    for (let i = 0; i < spm_capacity(self.argument_orders); i = i + 1) {
+        if (spm_slot_occupied(self.argument_orders, i)) {
+            argument_order_free(spm_slot_value(self.argument_orders, i) as ArgumentOrder*);
+        }
+    }
+    spm_free(self.argument_orders);
     sim_free(self.var_ref_resolution);
     diag_free(self.diags);
     if (self.trial_parent == null) {
+        analysis_owned_type_map_free(self.arrays.natural);
+        sim_free(self.arrays.decisions);
+        let arrays = self.arrays;
+        drop arrays;
         if (self.locals_result != null) locals_free(self.locals_result as LocalsResult*);
         if (self.signatures != null) sig_tables_free(self.signatures as SignatureTables*);
         if (self.names != null) nr_free(self.names as NameResolution*);

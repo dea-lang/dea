@@ -188,6 +188,37 @@ def test_loop_body_revival_is_not_definite_after_zero_iterations(analyze_single)
     assert has_error_code(result.diagnostics, "TYP-0150")
 
 
+@pytest.mark.parametrize("loop", ["while ((true))", "for (; true; )", "for (;;)", "while (flag)", "for (; flag; )"])
+@pytest.mark.parametrize("jump", ["break", "continue"])
+def test_loop_exit_after_cleanup_replaces_break(analyze_single, loop, jump):
+    """Only a surviving break or possible false test can expose a dropped slot."""
+    result = analyze_single(
+        "main",
+        f"""
+        module main;
+        func f(flag: bool) -> int {{
+            let p: int*? = null;
+            let i = 0;
+            {loop} {{
+                i = i + 1;
+                (p) = new int(7);
+                if (i < 2) {{
+                    drop p;
+                    with (let g = 0 => {jump}) {{ break; }}
+                }}
+                break;
+            }}
+            drop p;
+            return 0;
+        }}
+        """,
+    )
+    if jump == "break" or "flag" in loop:
+        assert has_error_code(result.diagnostics, "TYP-0062")
+    else:
+        assert not result.has_errors()
+
+
 def test_loop_fixed_point_rejects_second_iteration_use_after_drop(analyze_single):
     """Backedge liveness is applied to uses at the next iteration head."""
     result = analyze_single(

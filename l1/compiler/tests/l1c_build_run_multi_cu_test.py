@@ -583,6 +583,9 @@ def check_borrowed_array_arguments(compiler: Path, cc: str, env: dict[str, str],
     (provider / "edit.l1").write_text(textwrap.dedent("""
         module edit;
         export *;
+        func replace_row(items: string[2][]) {
+            items[0] = items[1];
+        }
         func replace(items: string[], original: string) -> string {
             items[0] = "ne" + "w";
             return original;
@@ -600,6 +603,10 @@ def check_borrowed_array_arguments(compiler: Path, cc: str, env: dict[str, str],
         func main() -> int {
             let source: string[2] = ["ol" + "d", "two"];
             if (!test(source) || source[0] != "old") return 1;
+            let grid: string[2][2] = [source, ["ne" + "w", "row"]];
+            edit::replace_row(grid);
+            grid[1][0] = "changed";
+            if (grid[0][0] != "new" || source[0] != "old") return 2;
             return 0;
         }
     """), encoding="utf-8")

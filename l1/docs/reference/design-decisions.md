@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-28
+Version: 2026-12-30
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -231,7 +231,10 @@ context.
 Array constructor expressions are restricted to array type calls with one argument, either `T[N]([ ... ])` or
 `T[N](value)` for fill. The fill value has the element type `T`, and `T` may itself be an array type:
 `int[10][20]([1, 2, 3])` contextually builds one `int[20]` row and broadcasts that row across the ten outer elements.
-Array lengths resolve to concrete values before signature and backend lowering.
+For a nested array, prefer the outer literal when it fits. Otherwise try a single row. The checker shares natural
+element types and shape decisions across trials within one resolution context. Only the chosen interpretation publishes
+argument mappings, diagnostics and reads. Array lengths resolve to concrete values before signature and backend
+lowering.
 
 Array indexing evaluates the base and index once, then checks `index < 0 || index >= N` at the index's original width. A
 failed check reports the full value. Array and slice assignments use the checked index even if evaluating the value to
@@ -252,6 +255,10 @@ underlying fixed array. Compiler-materialized fixed-array rvalues used as slice 
 array cleanup rules when their element type transitively contains ARC-managed data. The initial surface supports `T[]`,
 `T*[]`, and `T?[]`; `T[]?` and `T[]*` are rejected so the non-owning escape restrictions are not weakened. The
 inferred-length form `T[_]` is reserved and rejected by the parser, never `T[]`.
+
+For a slice of arrays, the data pointer addresses raw rows. For example, slicing an `int[2][3]` gives a view with length
+two and a stride of three integers. Indexing and taking subranges preserve the original storage. A store through either
+view updates that storage. Loading a row by value produces an independent array value.
 
 Slices are accepted as local variables, parameters, and call arguments. They are rejected as function return types,
 returned expressions, struct fields, top-level `let` bindings, and enum payload fields. Containment checks follow
@@ -420,8 +427,8 @@ Current policy:
 
 - an argument list must be entirely positional or entirely named
 - every required parameter, struct field, or enum payload label must appear exactly once
-- source evaluation order is preserved even when named arguments are lowered into declaration order for calls and
-  constructors
+- each label selects a parameter or field type. Checking, replaying uses and evaluating arguments follow written order.
+  Lowering places stabilized values into declaration order for calls and constructors
 - compiler intrinsics such as `sizeof`, `ord`, and `is` do not accept labels
 - function-pointer calls do not accept named arguments because the pointer type does not carry source parameter names
 

@@ -181,7 +181,8 @@ func ps_looks_like_array_constructor_start(self: ParserState*) -> bool {
  */
 func ps_parse_call_argument(self: ParserState*) -> ExprId? {
     let start = ps_span_start(self);
-    if (ps_is_unambiguous_type_start(self)) {
+    // Let expression parsing consume the whole constructor, including postfix operations.
+    if (ps_is_unambiguous_type_start(self) && !ps_looks_like_array_constructor_start(self)) {
         let type_ref = ps_parse_type(self)?;
         let node = expr_node_create(EX_TYPE, ps_extend_span(self, start));
         node.type_ref = type_ref;

@@ -1,7 +1,7 @@
 # ADR-0024: L1 Named-Call Syntax, Completeness, and Evaluation Order
 
 - Decision date: 2026-04-22
-- Last edited: 2026-12-27
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -22,8 +22,11 @@ Each argument list is entirely positional or entirely named. A named list must s
 or payload label exactly once. Unknown labels, duplicate labels, and omissions are static errors. Named arguments may
 appear in any written order and resolve to the corresponding declaration-order slots.
 
-Argument expressions evaluate from left to right in written source order. Lowering must stabilize those results before
-placing them into declaration order for the call or constructor.
+Resolve labels to a bijection between written positions and declaration slots in the active expression context. Check
+each argument against its slot type in written order. Collect uses, replay cleanup diagnostics and evaluate arguments in
+that order. A failed propagation skips later arguments and releases earlier owners. Lowering stabilizes the values
+before selecting them by destination slot. Static initialization and interface projection can use the same mapping in
+declaration order.
 
 Compiler intrinsics do not accept labels. Function-pointer calls do not accept labels because function-pointer types do
 not retain source parameter names. Named variadic calls are outside the named-call surface.
@@ -48,6 +51,7 @@ declaration order, and treating omitted labels as an implicit default-argument m
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [l1/work/plans/features/closed/2026-04-22-named-arguments-noref.md][named-arguments]
 - [work/plans/tools/closed/2026-07-27-shared-historical-adr-backlog-publication-noref.md][publication-plan]
 - [work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md][evaluation-order]
@@ -58,6 +62,7 @@ declaration order, and treating omitted labels as an implicit default-argument m
 - [l1/docs/reference/design-decisions.md][design-decisions]: named-call completeness, exclusions, and evaluation order
 - [l1/docs/reference/grammar.md][grammar]: named argument syntax and accepted call surfaces
 
+[array-trials]: ../../../work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [evaluation-order]: ../../../work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md

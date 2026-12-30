@@ -43,6 +43,31 @@ func be_emit_with_cleanup_header_let_assign(self: Backend*, stmt: StmtNode*, bin
 }
 
 /**
+ * Move evaluated row values into contiguous raw storage in written order.
+ * Each wrapper protects its payload until all following rows have succeeded.
+ *
+ * @param self Active backend.
+ * @param ids Source expressions including any fixed call prefix.
+ * @param offset First row position.
+ * @param expected Complete array or variadic pack type.
+ * @return Temporary containing the completed owning array.
+ */
+func be_emit_row_values(self: Backend*, ids: VectorBase*, offset: int, expected: Type*) -> string {
+    let row = expected.inner as Type*;
+    let tmp = cem_fresh_tmp(self.emitter, "rows");
+    cem_emit_temp_decl(self.emitter, cem_emit_type(expected), tmp, "{0}");
+    with (let pending = sv_create(2) => be_finish_transfers(self, pending)) {
+        for (let i = offset; i < vec_size(ids); i = i + 1) {
+            let value = be_emit_owned_expr_with_expected_type(self, id_vec_get(ids, i), row);
+            let captured = be_finalize_initializer(self, value, row, true, pending);
+            cem_emit_expr_stmt(self.emitter, "memcpy(" + tmp + ".data[" + int_to_string(i - offset) +
+                "], " + captured + ".data, sizeof(" + captured + ".data))");
+        }
+    }
+    return tmp;
+}
+
+/**
  * Emit a fixed-size array literal for a contextual array type.
  *
  * @param self Backend state to update.
@@ -51,49 +76,37 @@ func be_emit_with_cleanup_header_let_assign(self: Backend*, stmt: StmtNode*, bin
  * @return Compound literal expression.
  */
 func be_emit_array_literal_value(self: Backend*, expr_id: ExprId, expected: Type*) -> string {
-    with (let pending = sv_create(2) => be_finish_transfers(self, pending)) {
-        return "((" + cem_emit_type(expected) + "){.data = " +
-            be_emit_array_literal_data_initializer(self, expr_id, expected, pending, false) + "})";
-    }
+    let literal = expr_arena_get(be_current_expr_arena(self), expr_id);
+    return be_emit_array_values(self, literal.ids as VectorBase*, 0, expected);
 }
 
 /**
- * Emit the C brace initializer for an array literal's data field.
+ * Lower an array literal or packed call tail using the same storage rules.
  *
- * @param self Backend state to update.
- * @param expr_id Array literal expression.
- * @param expected Contextual array type.
- * @param pending Owners shared across nested rows.
- * @param capture_row Whether later rows can affect this row.
- * @return Brace initializer for the array data.
+ * @param self Active backend.
+ * @param ids Source expressions in evaluation order.
+ * @param offset Start of the array elements.
+ * @param expected Resolved fixed array type.
+ * @return Owning array value.
  */
-func be_emit_array_literal_data_initializer(self: Backend*, expr_id: ExprId, expected: Type*,
-                                            pending: StringVector*, capture_row: bool) -> string {
-    let expr = expr_arena_get(be_current_expr_arena(self), expr_id);
-    with (let sb = sb_create() => sb_free(sb)) {
-        sb_append(sb, "{");
-        let ids = expr.ids as VectorBase*;
+func be_emit_array_values(self: Backend*, ids: VectorBase*, offset: int, expected: Type*) -> string {
+    let elem_ty = expected.inner as Type*;
+    if (ord(elem_ty.kind) == ord(TY_ARRAY)) {
+        return be_emit_row_values(self, ids, offset, expected);
+    }
+    with (let pending = sv_create(2) => be_finish_transfers(self, pending),
+          let sb = sb_create() => sb_free(sb)) {
+        sb_append(sb, "((" + cem_emit_type(expected) + "){.data = {");
         let boundary = be_order_boundary(self, ids);
-        if (vec_size(ids) == 0) {
-            sb_append(sb, "0");
-        }
-        for (let i = 0; i < vec_size(ids); i = i + 1) {
-            if (i > 0) {
-                sb_append(sb, ", ");
-            }
+        if (vec_size(ids) == offset) sb_append(sb, "0");
+        for (let i = offset; i < vec_size(ids); i = i + 1) {
+            if (i > offset) sb_append(sb, ", ");
             let elem_id = id_vec_get(ids, i);
-            let elem_literal_id = be_unwrap_paren_expr_id(self, elem_id);
-            let elem_expr = expr_arena_get(be_current_expr_arena(self), elem_literal_id);
-            let elem_ty = expected.inner as Type*;
-            let capture = (capture_row || i < boundary) && !be_inert_literal(self, elem_id);
-            if (ord(elem_ty.kind) == ord(TY_ARRAY) && ord(elem_expr.kind) == ord(EX_ARRAY_LITERAL)) {
-                sb_append(sb, be_emit_array_literal_data_initializer(self, elem_literal_id, elem_ty, pending, capture));
-            } else {
-                let value = be_emit_owned_expr_with_expected_type(self, elem_id, elem_ty);
-                sb_append(sb, be_finalize_initializer(self, value, elem_ty, capture, pending));
-            }
+            let capture = i < boundary && !be_inert_literal(self, elem_id);
+            let value = be_emit_owned_expr_with_expected_type(self, elem_id, elem_ty);
+            sb_append(sb, be_finalize_initializer(self, value, elem_ty, capture, pending));
         }
-        sb_append(sb, "}");
+        sb_append(sb, "}})");
         return sb_to_string(sb);
     }
 }
@@ -151,12 +164,15 @@ func be_storage_expr(self: Backend*, expr_id: ExprId) -> ExprId {
  *
  * @param self Active backend.
  * @param expr Source without parentheses.
- * @return True for an index into a fixed array.
+ * @return True for a row selected through contiguous array or slice storage.
  */
 func be_raw_array_row(self: Backend*, expr: ExprNode*) -> bool {
     if (ord(expr.kind) != ord(EX_INDEX)) return false;
     with (let base = be_expr_type(self, expr.expr_a) => type_free_opt(base)) {
-        return base != null && ord((base as Type*).kind) == ord(TY_ARRAY);
+        if (base == null) return false;
+        let kind = ord((base as Type*).kind);
+        return (kind == ord(TY_ARRAY) || kind == ord(TY_SLICE)) &&
+            ord(((base as Type*).inner as Type*).kind) == ord(TY_ARRAY);
     }
 }
 
@@ -812,36 +828,15 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
             let arg_count = 0;
             if (expr.ids != null) arg_count = vec_size(expr.ids as VectorBase*);
 
-            let expected_names: StringVector*? = null;
             let boundary = be_order_boundary(self, expr.ids);
-            let is_out_of_order = false;
-            if (expr.arg_labels != null) {
-                expected_names = sv_create(arg_count);
-                for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                    sv_push(expected_names as StringVector*, (ptr_vec_get(struct_info.fields, p_idx) as StructFieldInfo*).name);
-                }
-                for (let k = 0; k < arg_count; k = k + 1) {
-                    if (sv_get(expected_names as StringVector*, k) != sv_get(expr.arg_labels as StringVector*, k)) {
-                        is_out_of_order = true;
-                        break;
-                    }
-                }
-            }
+            let order = be_argument_order(self, expr_id, expr);
+            let is_out_of_order = order != null && (order as ArgumentOrder*).reordered;
 
             with (let c_arg_tmps = sv_create(arg_count) => sv_free(c_arg_tmps),
                   let pending = sv_create(2) => be_finish_transfers(self, pending)) {
                 for (let i = 0; i < arg_count; i = i + 1) {
                     let arg_id = id_vec_get(expr.ids as VectorBase*, i);
-                    let param_index = i;
-                    if (expected_names != null) {
-                        let label = sv_get(expr.arg_labels as StringVector*, i);
-                        for (let j = 0; j < arg_count; j = j + 1) {
-                            if (sv_get(expected_names as StringVector*, j) == label) {
-                                param_index = j;
-                                break;
-                            }
-                        }
-                    }
+                    let param_index = argument_slot(order, i);
 
                     let field = ptr_vec_get(struct_info.fields, param_index) as StructFieldInfo*;
                     let c_arg = be_emit_owned_expr_with_expected_type(self, arg_id, field.field_type);
@@ -851,22 +846,12 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
                 }
 
                 for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                    let source_index = p_idx;
-                    if (expected_names != null) {
-                        let expected_label = sv_get(expected_names as StringVector*, p_idx);
-                        for (let i = 0; i < arg_count; i = i + 1) {
-                            if (sv_get(expr.arg_labels as StringVector*, i) == expected_label) {
-                                source_index = i;
-                                break;
-                            }
-                        }
-                    }
+                    let source_index = argument_source(order, p_idx);
                     let field = ptr_vec_get(struct_info.fields, p_idx) as StructFieldInfo*;
                     sv_push(field_inits, field.name);
                     sv_push(field_inits, sv_get(c_arg_tmps, source_index));
                 }
             }
-            if (expected_names != null) sv_free(expected_names as StringVector*);
             return cem_emit_struct_constructor_for_type(result_ty, field_inits);
         }
     }
@@ -886,36 +871,15 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
             let arg_count = 0;
             if (expr.ids != null) arg_count = vec_size(expr.ids as VectorBase*);
 
-            let expected_names: StringVector*? = null;
             let boundary = be_order_boundary(self, expr.ids);
-            let is_out_of_order = false;
-            if (expr.arg_labels != null) {
-                expected_names = sv_create(arg_count);
-                for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                    sv_push(expected_names as StringVector*, sv_get(info2.field_names, p_idx));
-                }
-                for (let k = 0; k < arg_count; k = k + 1) {
-                    if (sv_get(expected_names as StringVector*, k) != sv_get(expr.arg_labels as StringVector*, k)) {
-                        is_out_of_order = true;
-                        break;
-                    }
-                }
-            }
+            let order = be_argument_order(self, expr_id, expr);
+            let is_out_of_order = order != null && (order as ArgumentOrder*).reordered;
 
             with (let c_arg_tmps = sv_create(arg_count) => sv_free(c_arg_tmps),
                   let pending = sv_create(2) => be_finish_transfers(self, pending)) {
                 for (let i = 0; i < arg_count; i = i + 1) {
                     let arg_id = id_vec_get(expr.ids as VectorBase*, i);
-                    let param_index = i;
-                    if (expected_names != null) {
-                        let label = sv_get(expr.arg_labels as StringVector*, i);
-                        for (let j = 0; j < arg_count; j = j + 1) {
-                            if (sv_get(expected_names as StringVector*, j) == label) {
-                                param_index = j;
-                                break;
-                            }
-                        }
-                    }
+                    let param_index = argument_slot(order, i);
 
                     let field_ty = ptr_vec_get(info2.field_types, param_index) as Type*;
                     let c_arg = be_emit_owned_expr_with_expected_type(self, arg_id, field_ty);
@@ -925,21 +889,11 @@ func be_emit_constructor_call(self: Backend*, expr_id: ExprId, sym: Symbol*, res
                 }
 
                 for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                    let source_index = p_idx;
-                    if (expected_names != null) {
-                        let expected_label = sv_get(expected_names as StringVector*, p_idx);
-                        for (let i = 0; i < arg_count; i = i + 1) {
-                            if (sv_get(expr.arg_labels as StringVector*, i) == expected_label) {
-                                source_index = i;
-                                break;
-                            }
-                        }
-                    }
+                    let source_index = argument_source(order, p_idx);
                     sv_push(payload_inits, sv_get(info2.field_names, p_idx));
                     sv_push(payload_inits, sv_get(c_arg_tmps, source_index));
                 }
             }
-            if (expected_names != null) sv_free(expected_names as StringVector*);
             return cem_emit_variant_constructor_for_type(result_ty, variant_name, payload_inits);
         }
     }
@@ -1013,7 +967,7 @@ func be_emit_slice_descriptor(self: Backend*, expr: ExprNode*, expr_id: ExprId, 
         if (!src_is_array && ord((src_ty as Type*).kind) != ord(TY_SLICE)) {
             return be_ice_string("[ICE-2274] slice source is neither array nor slice");
         }
-        let elem_c = cem_emit_type((src_ty as Type*).inner as Type*);
+        let elem_c = cem_element_storage_type((src_ty as Type*).inner as Type*);
 
         let delayed = (argc >= 2 && !be_preserves_backing(self, id_vec_get(args, 1))) ||
                       (argc == 3 && !be_preserves_backing(self, id_vec_get(args, 2)));
@@ -1187,23 +1141,10 @@ func be_emit_positional_call_args(self: Backend*, expr: ExprNode*, func_ty: Type
             return sb_to_string(sb);
         }
 
-        with (let pack_ty = type_new_array(type_clone(elem_ty), variadic_count) => type_free(pack_ty),
-              let init = sb_create() => sb_free(init),
-              let pending = sv_create(2) => be_finish_transfers(self, pending)) {
-            sb_append(init, "((" + cem_emit_type(pack_ty) + "){ .data = {");
-            for (let j = 0; j < variadic_count; j = j + 1) {
-                if (j > 0) {
-                    sb_append(init, ", ");
-                }
-                let value_id = id_vec_get(args as VectorBase*, fixed_count + j);
-                let value = be_emit_owned_expr_with_expected_type(self, value_id, elem_ty);
-                sb_append(init, be_finalize_initializer(self, value, elem_ty,
-                    fixed_count + j < boundary && !be_inert_literal(self, value_id), pending));
-            }
-            sb_append(init, "} })");
-
+        with (let pack_ty = type_new_array(type_clone(elem_ty), variadic_count) => type_free(pack_ty)) {
+            let init = be_emit_array_values(self, args as VectorBase*, fixed_count, pack_ty);
             let pack_name = cem_fresh_tmp(self.emitter, "varargs");
-            cem_emit_temp_decl(self.emitter, cem_emit_type(pack_ty), pack_name, sb_to_string(init));
+            cem_emit_temp_decl(self.emitter, cem_emit_type(pack_ty), pack_name, init);
             if (self.current_scope == null) {
                 be_ice("[ICE-1313] variadic pack materialization requires an active scope");
             }
@@ -1376,36 +1317,15 @@ func be_emit_call(self: Backend*, expr_id: ExprId, pending: string) -> string {
                     if (expr.ids != null) {
                         arg_count = vec_size(expr.ids as VectorBase*);
                     }
-                    let expected_names: StringVector*? = null;
                     let boundary = be_order_boundary(self, expr.ids);
-                    let is_out_of_order = false;
-                    if (expr.arg_labels != null) {
-                        expected_names = be_clone_function_param_names(self, callee_sym as Symbol*);
-                        if (expected_names == null) {
-                            return be_ice_string("[ICE-2270] regular function call is missing parameter names");
-                        }
-                        for (let k = 0; k < arg_count; k = k + 1) {
-                            if (sv_get(expected_names as StringVector*, k) != sv_get(expr.arg_labels as StringVector*, k)) {
-                                is_out_of_order = true;
-                                break;
-                            }
-                        }
-                    }
+                    let order = be_argument_order(self, expr_id, expr);
+                    let is_out_of_order = order != null && (order as ArgumentOrder*).reordered;
 
                     with (let c_arg_tmps = sv_create(arg_count) => sv_free(c_arg_tmps)) {
                         for (let i = 0; i < arg_count; i = i + 1) {
                             let arg_id = id_vec_get(expr.ids as VectorBase*, i);
 
-                            let param_index = i;
-                            if (expected_names != null) {
-                                let label = sv_get(expr.arg_labels as StringVector*, i);
-                                for (let j = 0; j < arg_count; j = j + 1) {
-                                    if (sv_get(expected_names as StringVector*, j) == label) {
-                                        param_index = j;
-                                        break;
-                                    }
-                                }
-                            }
+                            let param_index = argument_slot(order, i);
 
                             let param_ty: Type*? = null;
                             if (func_ty != null && vec_size((func_ty as Type*).params as VectorBase*) == arg_count) {
@@ -1434,20 +1354,10 @@ func be_emit_call(self: Backend*, expr_id: ExprId, pending: string) -> string {
 
                         for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
                             if (p_idx > 0) sb_append(sb, ", ");
-                            let source_index = p_idx;
-                            if (expected_names != null) {
-                                let expected_label = sv_get(expected_names as StringVector*, p_idx);
-                                for (let i = 0; i < arg_count; i = i + 1) {
-                                    if (sv_get(expr.arg_labels as StringVector*, i) == expected_label) {
-                                        source_index = i;
-                                        break;
-                                    }
-                                }
-                            }
+                            let source_index = argument_source(order, p_idx);
                             sb_append(sb, sv_get(c_arg_tmps, source_index));
                         }
                     }
-                    if (expected_names != null) sv_free(expected_names as StringVector*);
                     return be_emit_direct_function_call(self, c_func_name, sb_to_string(sb));
                 }
             }
@@ -1551,36 +1461,15 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
                 return be_ice_string("[ICE-1210] missing StructInfo for " + base_ty.module_name + "." + base_ty.name);
             }
             with (let field_inits = sv_create(8) => sv_free(field_inits)) {
-                let expected_names: StringVector*? = null;
                 let boundary = be_order_boundary(self, expr.ids);
-                let is_out_of_order = false;
-                if (expr.arg_labels != null) {
-                    expected_names = sv_create(arg_count);
-                    for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                        sv_push(expected_names as StringVector*, (ptr_vec_get((info as StructInfo*).fields, p_idx) as StructFieldInfo*).name);
-                    }
-                    for (let k = 0; k < arg_count; k = k + 1) {
-                        if (sv_get(expected_names as StringVector*, k) != sv_get(expr.arg_labels as StringVector*, k)) {
-                            is_out_of_order = true;
-                            break;
-                        }
-                    }
-                }
+                let order = be_argument_order(self, expr_id, expr);
+                let is_out_of_order = order != null && (order as ArgumentOrder*).reordered;
 
                 with (let c_arg_tmps = sv_create(arg_count) => sv_free(c_arg_tmps),
                       let pending = sv_create(2) => be_finish_transfers(self, pending)) {
                     for (let i = 0; i < arg_count; i = i + 1) {
                         let arg_id = id_vec_get(expr.ids as VectorBase*, i);
-                        let param_index = i;
-                        if (expected_names != null) {
-                            let label = sv_get(expr.arg_labels as StringVector*, i);
-                            for (let j = 0; j < arg_count; j = j + 1) {
-                                if (sv_get(expected_names as StringVector*, j) == label) {
-                                    param_index = j;
-                                    break;
-                                }
-                            }
-                        }
+                        let param_index = argument_slot(order, i);
 
                         let field = ptr_vec_get((info as StructInfo*).fields, param_index) as StructFieldInfo*;
                         let c_arg = be_emit_owned_expr_with_expected_type(self, arg_id, field.field_type);
@@ -1590,23 +1479,13 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
                     }
 
                     for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                        let source_index = p_idx;
-                        if (expected_names != null) {
-                            let expected_label = sv_get(expected_names as StringVector*, p_idx);
-                            for (let i = 0; i < arg_count; i = i + 1) {
-                                if (sv_get(expr.arg_labels as StringVector*, i) == expected_label) {
-                                    source_index = i;
-                                    break;
-                                }
-                            }
-                        }
+                        let source_index = argument_source(order, p_idx);
 
                         let field = ptr_vec_get((info as StructInfo*).fields, p_idx) as StructFieldInfo*;
                         sv_push(field_inits, field.name);
                         sv_push(field_inits, sv_get(c_arg_tmps, source_index));
                     }
                 }
-                if (expected_names != null) sv_free(expected_names as StringVector*);
                 cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
                 cem_emit_struct_init_from_fields(self.emitter, tmp, base_ty, field_inits);
                 return tmp;
@@ -1628,36 +1507,15 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
             }
             with (let payload_inits = sv_create(8) => sv_free(payload_inits)) {
                 let info2 = variant_info as EnumVariantInfo*;
-                let expected_names: StringVector*? = null;
                 let boundary = be_order_boundary(self, expr.ids);
-                let is_out_of_order = false;
-                if (expr.arg_labels != null) {
-                    expected_names = sv_create(arg_count);
-                    for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                        sv_push(expected_names as StringVector*, sv_get(info2.field_names, p_idx));
-                    }
-                    for (let k = 0; k < arg_count; k = k + 1) {
-                        if (sv_get(expected_names as StringVector*, k) != sv_get(expr.arg_labels as StringVector*, k)) {
-                            is_out_of_order = true;
-                            break;
-                        }
-                    }
-                }
+                let order = be_argument_order(self, expr_id, expr);
+                let is_out_of_order = order != null && (order as ArgumentOrder*).reordered;
 
                 with (let c_arg_tmps = sv_create(arg_count) => sv_free(c_arg_tmps),
                       let pending = sv_create(2) => be_finish_transfers(self, pending)) {
                     for (let i = 0; i < arg_count; i = i + 1) {
                         let arg_id = id_vec_get(expr.ids as VectorBase*, i);
-                        let param_index = i;
-                        if (expected_names != null) {
-                            let label = sv_get(expr.arg_labels as StringVector*, i);
-                            for (let j = 0; j < arg_count; j = j + 1) {
-                                if (sv_get(expected_names as StringVector*, j) == label) {
-                                    param_index = j;
-                                    break;
-                                }
-                            }
-                        }
+                        let param_index = argument_slot(order, i);
 
                         let field_ty = ptr_vec_get(info2.field_types, param_index) as Type*;
                         let c_arg = be_emit_owned_expr_with_expected_type(self, arg_id, field_ty);
@@ -1667,22 +1525,12 @@ func be_emit_new_expr(self: Backend*, expr_id: ExprId) -> string {
                     }
 
                     for (let p_idx = 0; p_idx < arg_count; p_idx = p_idx + 1) {
-                        let source_index = p_idx;
-                        if (expected_names != null) {
-                            let expected_label = sv_get(expected_names as StringVector*, p_idx);
-                            for (let i = 0; i < arg_count; i = i + 1) {
-                                if (sv_get(expr.arg_labels as StringVector*, i) == expected_label) {
-                                    source_index = i;
-                                    break;
-                                }
-                            }
-                        }
+                        let source_index = argument_source(order, p_idx);
 
                         sv_push(payload_inits, sv_get(info2.field_names, p_idx));
                         sv_push(payload_inits, sv_get(c_arg_tmps, source_index));
                     }
                 }
-                if (expected_names != null) sv_free(expected_names as StringVector*);
 
                 cem_emit_alloc_obj(self.emitter, c_ptr_ty, c_base, tmp);
                 cem_emit_enum_variant_init(self.emitter, tmp, base_ty, variant_name, payload_inits);

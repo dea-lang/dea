@@ -42,12 +42,18 @@ Condition-false exit and body `break` leave through the initialization-scope cle
 only the iteration scope before update. A `continue` executed by the update itself targets an enclosing loop rather than
 the `for` whose update is running.
 
-Flow analysis follows that runtime order and treats the loop as possibly executing zero times. A binding is live at a
-use only if it is live on every path reaching that use. Returns in initialization are definite, but returns in a body or
-update that may execute zero times do not prove that the enclosing function returns. Assignment validates the right-hand
-side before reviving a dropped bare target. Only body fallthrough or a `continue` that survives cleanup reaches the
-update. An unreachable update is still checked for type errors. Its reads and transfers have no effect on liveness,
-startup dependencies or slice lifetimes.
+A binding is live at a use only if it is live on every path reaching that use. For both `while` and `for`, meet entry
+and surviving backedges at the loop head. At exit, meet surviving breaks with the settled head only when the condition
+can fail. A continue or completed update reaches the head, never the exit directly. An omitted condition is true. L0
+recognizes literal true through parentheses. L1 uses the statement condition proof.
+
+With a guaranteed true condition and a surviving break, L0 still includes the entry state as a conservative floor. L1
+meets just the breaks. With no feasible exit, retain the settled head for conservative checking of subsequent
+statements. Only initialization can establish a definite return for the whole loop.
+
+Assignment validates the right-hand side before reviving a dropped bare target. Only body fallthrough or a `continue`
+that survives cleanup reaches the update. An unreachable update is still checked for type errors. Its reads and
+transfers have no effect on liveness, startup dependencies or slice lifetimes.
 
 `with` cleanup remains LIFO. Only fallthrough reaches the next inline cleanup or resumes the pending exit. A `return`,
 `break`, `continue` or failed propagation from cleanup ends the sequence and replaces that exit, even when the
@@ -89,8 +95,7 @@ observable control-flow, liveness, and cleanup contract.
   enclosing context.
 - Body `continue`, body `break`, condition-false exit, and header abrupt control take deliberately different cleanup
   paths.
-- A loop body or update return cannot by itself satisfy definite-return checking because the condition may initially be
-  false.
+- Definite-return checking remains conservative even for a loop whose condition cannot fail.
 - Invalid exits and impossible paths must not mutate later reachability or ownership state.
 - The checker reports `TYP-0156` for reads, assignments and drops of unavailable header bindings. Lowering stops
   emitting an inline sequence at its first unconditional transfer.
@@ -99,6 +104,7 @@ observable control-flow, liveness, and cleanup contract.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md][cleanup-flow]
 - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md][cleanup-branches]
 - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md][cleanup-operands]
@@ -119,6 +125,7 @@ observable control-flow, liveness, and cleanup contract.
 - [l0/docs/reference/grammar.md](../../l0/docs/reference/grammar.md): L0 `for` header grammar
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md): L1 `for` header grammar
 
+[array-trials]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
 [cleanup-branches]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md
 [cleanup-flow]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md

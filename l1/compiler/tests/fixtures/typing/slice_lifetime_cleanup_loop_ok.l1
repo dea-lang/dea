@@ -53,9 +53,26 @@ func initialized(shared: int[][]) -> int? {
 }
 
 /**
+ * Only the break after rebinding can reach the escaping store.
+ *
+ * @param shared Caller-owned descriptors.
+ */
+func omitted_condition(shared: int[][]) {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    let i = 0;
+    for (;; i = i + 1) {
+        if (i == 0) with (let g = 0 => continue) { break; }
+        view = stable;
+        break;
+    }
+    shared[0] = view;
+}
+
+/**
  * Check that the only calls are the evaluated prefix and the loop condition.
  *
- * @return Zero when both cleanup stores select stable backing.
+ * @return Zero when all stores select stable backing.
  */
 func main() -> int {
     let original: int[1] = [3];
@@ -63,6 +80,9 @@ func main() -> int {
     if ((skipped(slots) as int) != 0 || calls != 1 || slots[0][0] != 9) return 1;
     slots[0] = original;
     if (initialized(slots) != null || calls != 2 || slots[0][0] != 9) return 2;
+    slots[0] = original;
+    omitted_condition(slots);
+    if (slots[0][0] != 9) return 3;
     return 0;
 }
 

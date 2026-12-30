@@ -432,6 +432,172 @@ def _depths(l1: bool):
         yield _case(f"depth_{form}_{depth}", "    " + body, depth=depth, impossible=depth if form == "case" else 0)
 
 
+def _loop_exits():
+    """Distinguish a dropped state at the head from a dropped state at the exit."""
+    for loop, form, pending, jump, test in product(
+            ("while", "for"), ("inline", "block"), ("break", "continue"),
+            ("break", "continue"), ("true", "dynamic")):
+        name = f"exit_{loop}_{form}_{pending}_{jump}_{test}"
+        cond = "true" if test == "true" else "i < 2"
+        head = f"while ({cond})" if loop == "while" else f"for (; {cond}; steps = steps + 1)"
+        transfer = _with(form, pending + ";", jump)
+        reject = test == "dynamic" or jump == "break"
+        marker = "@" if reject else ""
+        yield _case(name, f"""    let p: int*? = null;
+    let i = 0;
+    let steps = 0;
+    {head} {{
+        i = i + 1;
+        (p) = new int(7);
+        if (i < 2) {{
+            drop p;
+            {transfer}
+        }}
+        break;
+    }}
+    {marker}drop p;
+    if (i != 2 || steps != {int(loop == 'for')}) return 1;
+    return 0;""", "TYP-0062" if reject else "")
+    yield _case("exit_live", """    let p = new int(7);
+    for (;;) { with (let g = 0 => break) { continue; } }
+    drop p;
+    return 0;""")
+    yield _case("exit_early_read", """    let p = new int(0);
+    let i = 0;
+    while (true) {
+        i = i + *@p;
+        p = new int(1);
+        if (i > 0) break;
+        drop p;
+        with (let g = 0 => continue) { break; }
+    }
+    return 0;""", "TYP-0150")
+
+
+def _boolean_routes():
+    """Check observable prefix effects before cleanup replaces a return."""
+    gates = (("event_bool() && false", False, "1"), ("event_bool() || true", True, "1"),
+             ("!(false == true)", True, ""), ("!(false != true)", False, ""))
+    for index, op, jump, form in product(range(len(gates)), ("and", "or"), ("break", "continue"), ("inline", "block")):
+        name = f"proof_{index}_{op}_{jump}_{form}"
+        gate, value, prefix = gates[index]
+        propagates = value == (op == "and")
+        assign = f"flag = ({gate}) {'&&' if op == 'and' else '||'} absent_bool()?"
+        if form == "inline":
+            inner = f"with (let g = 0 => {jump}, let z = 1 => {assign}) {{ return 3; }}"
+        else:
+            inner = f"with (let g = 0) {{ return 3; }} cleanup {{ {assign}; {jump}; }}"
+        helper = f"""func try_{name}() -> int? {{
+    let flag = false;
+    let count = 0;
+    with (let h = 0 => event(2)) {{
+        for (let i = 0; i < 1; count = count + 1) {{ i = 1; {inner} }}
+    }}
+    return count;
+}}
+"""
+        wrong = "result != null" if propagates else f"result == null || (result as int) != {int(jump == 'continue')}"
+        yield _case(name, f"""    seen = 0;
+    let result = try_{name}();
+    if ({wrong}) return 1;
+    return seen - {prefix}{'8' if propagates else ''}2;""", helpers=helper)
+
+
+def _query_routes():
+    """Check both shape interpretations under each evaluation and reachability rule."""
+    for shape, build, use, route, leaf in product(
+            ("outer", "row"), ("ctor", "heap"), ("size", "fixed", "view"),
+            ("normal", "continue", "break"), ("live", "dropped")):
+        name = f"query_{shape}_{build}_{use}_{route}_{leaf}"
+        reached = route != "break"
+        evaluated = use == "view" and reached
+        reject = leaf == "dropped" and evaluated
+        item = ("*@p" if reject else "*p") if leaf == "dropped" else "event(1)"
+        arg = f"[[{item}]]" if shape == "outer" else f"[{item}]"
+        array = f"int[2][1]({arg})"
+        helper = ""
+        if build == "heap":
+            if leaf == "dropped":
+                array = "*new " + array
+            else:
+                helper = f"""func make_{name}() -> int[2][1] {{
+    with (let ptr = new {array} => drop ptr) {{ return *ptr; }}
+}}
+"""
+                array = f"make_{name}()"
+        query = {"size": f"sizeof({array})", "fixed": f"len({array})", "view": f"len(slice({array}))"}[use]
+        statement = f"n = {query}"
+        if route == "normal":
+            action = _with("block", "", statement)
+        else:
+            action = f"for (let i = 0; i < 1; {statement}) {{ i = 1; {_with('inline', '', route)} }}"
+        expect = ("sizeof(int[2][1])" if use == "size" else "2") if reached else "0"
+        yield _case(name, f"""    seen = 0;
+    let n = 0;
+    let p = new int(7);
+    drop p;
+    {action}
+    if (n != {expect}) return 1;
+    return seen - {int(evaluated)};""", "TYP-0150" if reject else "", helper)
+
+
+def _branch_routes():
+    """Compare cleanup event traces with a table of surviving destinations."""
+    bodies = {"return": "return text_event(1);", "continue": "continue;", "break": "break;",
+              "store": "s = text_event(1);", "try": "s = opt?;"}
+    actions = {"break": "break;", "continue": "continue;", "return": "return text_event(3);",
+               "resume": "s = text_event(4);"}
+    tails = {"break": "8", "continue": "68", "return": "3"}
+    resumed = {"return": "", "break": "8", "continue": "68", "store": "68", "try": "68"}
+    for kind, body, action in product(("if", "case", "match", "gate"), bodies, actions):
+        name = f"branch_{kind}_{body}_{action}"
+        statement = f"if (true || event_bool()) {{ s = text_event(2); {actions[action]} }} else return text_event(9);"
+        ty, high = ("byte", 256) if action in ("break", "continue") else ("int", 4294967296)
+        dispatch = {
+            "if": statement,
+            "case": f"case (x) {{ {high} => {{ return text_event(9); }} _ => {{ {statement} }} }}",
+            "match": f"match (Got(text_event(5))) {{ Got(v) => {{ {statement} }} Empty => return text_event(9); }}",
+            "gate": f"if (event_bool() && false && event_bool()) return text_event(9); else {{ {statement} }}",
+        }[kind]
+        helper = f"""func try_{name}(opt: string?) -> string? {{
+    let s = "a" + "b";
+    for (let i = 0; i < 1; s = text_event(6)) {{
+        i = 1;
+        with (let x: {ty} = 0) {{ {bodies[body]} }} cleanup {{ {dispatch} }}
+    }}
+    return text_event(8);
+}}
+"""
+        prefix = ("1" if body in ("store", "return") else "") + {"gate": "1", "match": "5"}.get(kind, "") + "2"
+        checks = []
+        for absent in ([False, True] if body == "try" else [False]):
+            argument = "null" if absent else '"init"'
+            null = absent and action == "resume"
+            tail = tails.get(action, "4" + ("" if absent else resumed[body]))
+            checks.append(f"""    seen = 0;
+    if ((try_{name}({argument}) == null) != {str(null).lower()} || seen != {prefix}{tail}) return 1;""")
+        yield _case(name, "\n".join(checks) + "\n    return 0;", helpers=helper, impossible=int(kind == "case"))
+
+
+def _named_row_routes():
+    """Vary the use and destination of one nested named constructor."""
+    for use, jump in product(("fixed", "view"), ("continue", "break")):
+        name = f"named_rows_{use}_{jump}"
+        row = "EventPair[2][1]([[EventPair(y: event(2), x: event(1))]])"
+        arg = f"slice({row})" if use == "view" else row
+        yield _case(name, f"""    seen = 0;
+    let n = 0;
+    for (let i = 0; i < 1; n = len({arg})) {{
+        i = 1;
+        with (let g = 0 => {jump}) {{ break; }}
+    }}
+    if (seen != {21 if use == 'view' and jump == 'continue' else 0} || n != {2 if jump == 'continue' else 0}) return 1;
+    seen = 0;
+    let value = slice({row})[0][0];
+    if (seen != 21 || value.x != 1 || value.y != 2) return 2;
+    return 0;""")
+
+
 def cleanup_cases(*, l1: bool) -> list[CleanupCase]:
     """Build the common matrix with only the selected level's language extensions.
 
@@ -444,10 +610,15 @@ def cleanup_cases(*, l1: bool) -> list[CleanupCase]:
     cases = [*_loops(l1), *_bindings(l1), *_prefixes(), *_replacements(l1), *_depths(l1)]
     cases.extend(_assignment_routes(l1))
     cases.append(_projected_store())
+    cases.extend(_loop_exits())
+    cases.extend(_boolean_routes())
     if l1:
         cases.extend(_dispatch())
         cases.extend(_startup_routes())
         cases.extend(_case_updates())
+        cases.extend(_query_routes())
+        cases.extend(_branch_routes())
+        cases.extend(_named_row_routes())
     return cases
 
 
@@ -473,6 +644,17 @@ func mark(i: int) -> int {
     return i;
 }
 """]
+    if any(case.name.startswith(("proof_", "query_", "branch_", "named_rows_")) for case in cases):
+        parts.append("""func event(i: int) -> int { seen = seen * 10 + i; return i; }
+func event_bool() -> bool { event(1); return true; }
+func absent_bool() -> bool? { event(8); return null; }
+""")
+    if any(case.name.startswith("branch_") for case in cases):
+        parts.append("""enum EventChoice { Got(s: string); Empty; }
+func text_event(i: int) -> string { event(i); return "a" + "b"; }
+""")
+    if any(case.name.startswith("named_rows_") for case in cases):
+        parts.append("struct EventPair { x: int; y: int; }")
     parts.extend(case.source for case in cases)
     parts.append("func main() -> int {")
     for index, case in enumerate(cases, 1):

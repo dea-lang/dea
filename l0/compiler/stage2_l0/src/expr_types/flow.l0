@@ -191,6 +191,34 @@ func etc_check_loop_iteration(self: ExpressionTypeChecker*, body: StmtId,
 }
 
 /**
+ * Meet surviving breaks with the possible condition-false state. L0 keeps
+ * the entry floor for unconditional loops, and the conservative head when
+ * there is no break. Operand proofs have a separate, wider domain.
+ *
+ * @param self Active checker.
+ * @param condition Loop test or negative for an omitted condition.
+ * @param entry State after initialization.
+ * @param head Settled head including successful backedges.
+ * @param breaks States leaving the loop after cleanup.
+ */
+func etc_merge_loop_exits(self: ExpressionTypeChecker*, condition: ExprId, entry: VectorBase*,
+                          head: VectorBase*, breaks: VectorBase*) {
+    let unconditional = condition < 0;
+    if (condition >= 0) {
+        let arena = (self.current_unit as DriverUnit*).parse_result.expr_arena;
+        let test = expr_arena_get(arena, condition);
+        while (ord(test.kind) == ord(EX_PAREN)) {
+            test = expr_arena_get(arena, test.expr_a);
+        }
+        unconditional = ord(test.kind) == ord(EX_BOOL) && test.bool_value;
+    }
+    let base = head;
+    if (unconditional && vec_size(breaks) > 0) base = entry;
+    etc_alive_scope_stack_free(self.alive_scopes);
+    self.alive_scopes = etc_alive_scope_stack_meet_many(base, breaks);
+}
+
+/**
  * Converge one loop's head state, then diagnose uses under the settled state.
  *
  * `body` is checked in the inner loop context. `update` is checked after that
@@ -580,21 +608,8 @@ func etc_check_stmt_from(self: ExpressionTypeChecker*, stmt_id: StmtId, reachabl
                     next_head = fixed.head;
                     drop fixed;
                 }
-                let after_states = ptr_vec_create(1 + vec_size(iteration.capture.break_states) +
-                    vec_size(iteration.backedge_states));
-                etc_alive_state_vec_push_clone(after_states, pre_alive_loop as VectorBase*);
-                for (let bi = 0; bi < vec_size(iteration.capture.break_states); bi = bi + 1) {
-                    etc_alive_state_vec_push_clone(after_states,
-                        ptr_vec_get(iteration.capture.break_states, bi) as VectorBase*);
-                }
-                for (let ci = 0; ci < vec_size(iteration.backedge_states); ci = ci + 1) {
-                    etc_alive_state_vec_push_clone(after_states,
-                        ptr_vec_get(iteration.backedge_states, ci) as VectorBase*);
-                }
-                let after_loop = etc_alive_scope_stack_meet_many(ptr_vec_get(after_states, 0) as VectorBase*, after_states);
-                etc_alive_scope_stack_free(self.alive_scopes);
-                self.alive_scopes = after_loop;
-                etc_alive_state_vec_free(after_states);
+                etc_merge_loop_exits(self, stmt.expr_a, pre_alive_loop as VectorBase*, next_head,
+                    iteration.capture.break_states);
                 etc_alive_scope_stack_free(next_head);
                 etc_loop_flow_capture_free(iteration.capture);
                 etc_alive_state_vec_free(iteration.backedge_states);
@@ -636,21 +651,8 @@ func etc_check_stmt_from(self: ExpressionTypeChecker*, stmt_id: StmtId, reachabl
                         next_head2 = fixed2.head;
                         drop fixed2;
                     }
-                    let after_states2 = ptr_vec_create(1 + vec_size(iteration2.capture.break_states) +
-                        vec_size(iteration2.backedge_states));
-                    etc_alive_state_vec_push_clone(after_states2, pre_alive_for as VectorBase*);
-                    for (let bj = 0; bj < vec_size(iteration2.capture.break_states); bj = bj + 1) {
-                        etc_alive_state_vec_push_clone(after_states2,
-                            ptr_vec_get(iteration2.capture.break_states, bj) as VectorBase*);
-                    }
-                    for (let cj = 0; cj < vec_size(iteration2.backedge_states); cj = cj + 1) {
-                        etc_alive_state_vec_push_clone(after_states2,
-                            ptr_vec_get(iteration2.backedge_states, cj) as VectorBase*);
-                    }
-                    let after_for = etc_alive_scope_stack_meet_many(ptr_vec_get(after_states2, 0) as VectorBase*, after_states2);
-                    etc_alive_scope_stack_free(self.alive_scopes);
-                    self.alive_scopes = after_for;
-                    etc_alive_state_vec_free(after_states2);
+                    etc_merge_loop_exits(self, stmt.expr_a, pre_alive_for as VectorBase*, next_head2,
+                        iteration2.capture.break_states);
                     etc_alive_scope_stack_free(next_head2);
                     etc_loop_flow_capture_free(iteration2.capture);
                     etc_alive_state_vec_free(iteration2.backedge_states);

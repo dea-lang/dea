@@ -19,6 +19,82 @@ func make_strings() -> string[2] {
     return arr;
 }
 
+struct Cell { word: string; }
+
+/**
+ * Change a row through its borrowed view.
+ *
+ * @param rows Slice with at least one row.
+ */
+func put(rows: int[2][]) { rows[0][1] = 9; }
+
+/**
+ * Distinguish a copied pack from a forwarded slice.
+ *
+ * @param rows At least two rows.
+ * @return Last element of the second row.
+ */
+func pack(rows: int[2]...) -> int {
+    rows[0][0] = 42;
+    return rows[1][1];
+}
+
+/**
+ * Propagate before the row can be replaced.
+ *
+ * @param rows Mutable rows.
+ * @param value Incoming row or absence.
+ * @return Presence on a completed store.
+ */
+func replace_if_present(rows: int[2][], value: int[2]?) -> int? {
+    rows[0] = value?;
+    return 0;
+}
+
+/**
+ * Exercise row views over local, owned and temporary backing.
+ *
+ * @return Zero for correct stride, borrowing, copying and mutation.
+ */
+func row_views() -> int {
+    let a: int[3][2] = [[1, 2], [3, 4], [5, 6]];
+    let view: int[2][] = a;
+    let tail = slice(view, 1, 2);
+    put(tail);
+    if (a[1][1] != 9) return 1;
+    let copied = tail[0];
+    a[1][1] = 7;
+    if (replace_if_present(tail, null) != null) return 13;
+    if (copied[1] != 9 || tail[0][1] != 7) return 2;
+    tail[1] = tail[0];
+    if (a[2][0] != 3 || a[2][1] != 7) return 3;
+    if (pack(a[0], a[1]) != 7 || a[0][0] != 1) return 4;
+    if (pack(a...) != 7 || a[0][0] != 42) return 5;
+    let t: Cell[2][1] = [[Cell("ab" + "c")], [Cell("de" + "f")]];
+    let u = slice(t);
+    u[0] = u[1];
+    u[1][0].word = "xyz";
+    if (t[0][0].word != "def" || t[1][0].word != "xyz") return 6;
+    let cube: int[2][3][2] = [[[2, 3]], [[5, 7]]];
+    let plane = slice(cube, 1)[0];
+    if (plane[0][0] != 5 || len(slice(cube, 2, 0)) != 0) return 7;
+    let tmp = slice(int[2][1]([5]));
+    if (tmp[1][0] != 5) return 8;
+    let n = 0;
+    for (let i = 0; i < 1; n = len(slice(a))) {
+        i = 1;
+        with (let g = 0 => continue) {}
+    }
+    if (n != 3 || len(int[2]([1, 2])) != 2 || sizeof(int[2]([1, 2])) != sizeof(int[2])) return 9;
+    if (len(slice(int[2]([1, 2]))) != 2) return 10;
+    let flat = slice((tail[1] as int[2]));
+    flat[0] = 31;
+    if (a[2][0] != 31) return 11;
+    let from_rows: int[2][2] = [tail[1], a[0]];
+    if (from_rows[0][0] != 31 || from_rows[1][0] != 42) return 12;
+    return 0;
+}
+
 func main() -> int {
     let arr: string[2] = [concat_s("a", "1"), concat_s("b", "2")];
     let view: string[] = arr;
@@ -53,5 +129,5 @@ func main() -> int {
     let unwrapped_value = optional as string[2];
     let unwrapped = slice(unwrapped_value);
     if (first_len(part) != 2 || first_len(unwrapped) != 2) return 5;
-    return 0;
+    return row_views();
 }

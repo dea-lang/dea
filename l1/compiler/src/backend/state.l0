@@ -379,22 +379,18 @@ func be_function_c_name(self: Backend*, sym: Symbol*, func_ty: Type*) -> string 
 }
 
 /**
- * Clone function parameter names for source-backed or interface-backed functions.
+ * Borrow the permutation selected by typing in the active cleanup context.
  *
- * @param self Backend state to inspect.
- * @param sym Function symbol.
- * @return Cloned parameter names, or `null`.
+ * @param self Active backend.
+ * @param id Call or allocation identity.
+ * @param expr Call or allocation node.
+ * @return Borrowed mapping, or null for positional arguments.
  */
-func be_clone_function_param_names(self: Backend*, sym: Symbol*) -> StringVector*? {
-    if (sym.decl_ptr != null) {
-        let decl = sym.decl_ptr as FuncDecl*;
-        let names = sv_create(vec_size(decl.params));
-        for (let i = 0; i < vec_size(decl.params); i = i + 1) {
-            sv_push(names, (ptr_vec_get(decl.params, i) as Param*).name);
-        }
-        return names;
-    }
-    return driver_clone_interface_func_param_names(self.result.driver_state, sym.module_name, sym.name);
+func be_argument_order(self: Backend*, id: ExprId, expr: ExprNode*) -> ArgumentOrder*? {
+    if (expr.arg_labels == null) return null;
+    let order = analysis_context_ptr(self.result, self.result.argument_orders, self.current_module as string, id);
+    if (order == null) be_ice("[ICE-2270] missing named argument order");
+    return order as ArgumentOrder*;
 }
 
 /**

@@ -19,8 +19,13 @@ Keep structured traversal in each compiler. Share the following decisions among 
 - Resolve the binding and the operand's use in the same context. A type query requires a valid type. A whole-slot store
   requires writable storage. A value read also requires liveness. When an operand's type determines its use, infer it
   once and defer the value checks until the type is known.
-- Isolate tentative expression checks. A trial can read enclosing declarations and maintain private facts and deferred
-  uses. Only its decision escapes. Check the selected interpretation in the enclosing context once.
+- Isolate tentative expression checks. Share immutable natural types and compatibility answers within one analysis. Key
+  each by expression, resolution context (including the completed cleanup prefix) and operation. Include the target type
+  for compatibility. Cache failure separately from a missing result. A nested trial may consume an established answer
+  without descending again.
+- Check the selected interpretation in the enclosing context once. Only that check publishes resolutions, types,
+  argument mappings, diagnostics and deferred uses. Replay those uses against the incoming state on each path. A type or
+  compatibility answer says nothing about the liveness of a value.
 - Compute each Boolean proof once per analysis, expression, resolution context and proof kind. An unknown result permits
   both outcomes and is reusable. A missing result requires computation. Keep statement flow distinct from logical
   operand selection when their proof rules differ. Preserve evaluated effects and recheck path-specific liveness on
@@ -59,6 +64,7 @@ leave runtime results and ownership traces unchanged.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md][cleanup]
 - [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md][branches]
 
@@ -70,5 +76,6 @@ leave runtime results and ownership traces unchanged.
 - [l1/docs/reference/ownership.md](../../l1/docs/reference/ownership.md)
 - [CONTRIBUTING.md](../../CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1)
 
+[array-trials]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md
 [branches]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md
 [cleanup]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md

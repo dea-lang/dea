@@ -435,7 +435,8 @@ func sl_append(self: SliceChecker*, flow: SliceFlow*, stmt_id: StmtId) {
  */
 func sl_loop(self: SliceChecker*, input: SliceState*, condition: ExprId, body: StmtId, step: StmtId) -> SliceFlow* {
     let result = sl_flow(self);
-    let known = sl_condition(self, condition);
+    let known = 1;
+    if (condition >= 0) known = sl_condition(self, condition);
     let head = sl_clone(input);
     // A false result still evaluates the condition's first reachable operands.
     let changed = known != 0;

@@ -369,7 +369,11 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
     if (ss_has(self.wrapper_emitted, name)) {
         return;
     }
-    if (!by_value && cem_storage_nominal(typ) != null) {
+    // A pointer to an array needs the complete element, even in a callback
+    // parameter. Forward the descriptor until nominal layouts are available.
+    let row_view = ord(typ.kind) == ord(TY_SLICE) && ord((typ.inner as Type*).kind) == ord(TY_ARRAY);
+    if (!by_value && (cem_storage_nominal(typ) != null ||
+        (row_view && cem_storage_nominal(typ.inner as Type*) != null))) {
         if (ss_add(self.wrapper_forwards, name)) {
             ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
             ccb_emit(self.out, "typedef struct " + name + " " + name + ";");
@@ -386,8 +390,14 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, by_value: bool) {
         cem_emit_array_wrapper(self, name, typ);
     } else if (ord(typ.kind) == ord(TY_SLICE)) {
         let element = typ.inner as Type*;
-        cem_emit_type_dependency(self, element, false);
-        cem_emit_wrapper_struct(self, name, true, "dea_int len; " + cem_emit_type(element) + " *data;");
+        cem_emit_type_dependency(self, element, row_view);
+        let storage = cem_element_storage_type(element);
+        if (row_view) {
+            ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
+            ccb_emit(self.out, "typedef " + cem_raw_array_declaration(element, storage) + ";");
+            ccb_emit(self.out, "#endif");
+        }
+        cem_emit_wrapper_struct(self, name, true, "dea_int len; " + storage + " *data;");
     } else {
         let inner = typ.inner as Type*;
         cem_emit_type_dependency(self, inner, true);

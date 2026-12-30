@@ -155,6 +155,28 @@ func failed_call(n: int*, cleaned: int*) -> int? {
 }
 
 /**
+ * Detect any call that survives a failed named argument.
+ *
+ * @param n Live counter.
+ * @param value Propagated value.
+ * @param text Earlier owned argument.
+ * @return Updated counter.
+ */
+func reversed(n: int*, value: int, text: string) -> int {
+    return tick(n);
+}
+
+/**
+ * Acquire a string, propagate absence, then skip the first declaration slot.
+ *
+ * @param n Live counter.
+ * @return Absence.
+ */
+func failed_named(n: int*) -> int? {
+    return reversed(text: first(n), value: fail(n)?, n: later(n));
+}
+
+/**
  * Abandon either a value or a heap constructor after acquiring its first field.
  *
  * @param n Live counter.
@@ -396,6 +418,8 @@ func main() -> int {
     }
     with (let n = new int(0) => drop n, let cleaned = new int(0) => drop cleaned) {
         if (failed_call(n, cleaned) != null || *n != 2 || *cleaned != 1) return 3;
+        *n = 0;
+        if (failed_named(n) != null || *n != 2) return 26;
         *n = 0;
         if (failed_init(n, false) != null || *n != 2) return 4;
         *n = 0;

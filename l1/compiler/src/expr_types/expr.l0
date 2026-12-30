@@ -746,7 +746,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             return null;
         }
 
-        let resolved_args: VectorBase*? = null;
+        let resolved_args: ArgumentOrder*? = null;
         if (expr.arg_labels != null && args != null) {
             let expected_names = etc_get_call_param_names(self, callee);
             if (expected_names == null) {
@@ -755,13 +755,12 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                 type_free(c_ty);
                 return null;
             }
-            resolved_args = etc_resolve_named_args(self, expr.span, expected_names as StringVector*, expr.arg_labels as StringVector*, args);
+            resolved_args = etc_resolve_named_args(self, expr_id, expr, expected_names as StringVector*);
             sv_free_opt(expected_names);
             if (resolved_args == null) {
                 type_free(c_ty);
                 return null;
             }
-            args = resolved_args as VectorBase*;
         }
 
         if (c_ty.is_variadic) {
@@ -818,7 +817,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
         } else {
             for (let i = 0; i < arg_count; i = i + 1) {
                 let arg_id = id_vec_get(args as VectorBase*, i);
-                let p_ty = *(vec_get(params, i) as Type**);
+                let p_ty = ptr_vec_get(params, argument_slot(resolved_args, i)) as Type*;
                 if (ord(etc_check_expr_against_expected(self, p_ty, arg_id,
                     (self.current_unit as DriverUnit*).path, expr.span)) == ord(ASSIGN_REJECT)) {
                     etc_diag_error(self, "TYP-0312", "function call argument type mismatch",
@@ -826,7 +825,6 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                 }
             }
         }
-        if (resolved_args != null) id_vec_free(resolved_args as VectorBase*);
         let res = type_clone(c_ty.result as Type*);
         type_free(c_ty);
         return res;
@@ -845,7 +843,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             let arg_count2 = 0;
             if (args2 != null) arg_count2 = vec_size(args2);
 
-            let resolved_args2: VectorBase*? = null;
+            let resolved_args2: ArgumentOrder*? = null;
             if (expr.arg_labels != null && args2 != null) {
                 let expected_names2 = etc_get_struct_field_names(self, c_ty);
                 if (expected_names2 == null) {
@@ -854,13 +852,12 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     type_free(c_ty);
                     return null;
                 }
-                resolved_args2 = etc_resolve_named_args(self, expr.span, expected_names2 as StringVector*, expr.arg_labels as StringVector*, args2);
+                resolved_args2 = etc_resolve_named_args(self, expr_id, expr, expected_names2 as StringVector*);
                 sv_free_opt(expected_names2);
                 if (resolved_args2 == null) {
                     type_free(c_ty);
                     return null;
                 }
-                args2 = resolved_args2 as VectorBase*;
             }
 
             if (arg_count2 != vec_size(fields)) {
@@ -869,7 +866,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
             } else {
                 for (let i = 0; i < arg_count2; i = i + 1) {
                     let arg_id2 = id_vec_get(args2 as VectorBase*, i);
-                    let f_info = ptr_vec_get(fields, i) as StructFieldInfo*;
+                    let f_info = ptr_vec_get(fields, argument_slot(resolved_args2, i)) as StructFieldInfo*;
                     if (ord(etc_check_expr_against_expected(self, f_info.field_type, arg_id2,
                         (self.current_unit as DriverUnit*).path, expr.span)) == ord(ASSIGN_REJECT)) {
                         etc_diag_error(self, "TYP-0313", "struct constructor field type mismatch",
@@ -877,7 +874,6 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     }
                 }
             }
-            analysis_commit_field_args(self.result, expr, resolved_args2);
         }
         return c_ty;
     }
@@ -901,7 +897,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     let arg_count3 = 0;
                     if (args3 != null) arg_count3 = vec_size(args3);
 
-                    let resolved_args3: VectorBase*? = null;
+                    let resolved_args3: ArgumentOrder*? = null;
                     if (expr.arg_labels != null && args3 != null) {
                         let expected_names3 = etc_get_enum_variant_field_names_for_symbol(self, s);
                         if (expected_names3 == null) {
@@ -910,13 +906,12 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                             type_free(c_ty);
                             return null;
                         }
-                        resolved_args3 = etc_resolve_named_args(self, expr.span, expected_names3 as StringVector*, expr.arg_labels as StringVector*, args3);
+                        resolved_args3 = etc_resolve_named_args(self, expr_id, expr, expected_names3 as StringVector*);
                         sv_free(expected_names3 as StringVector*);
                         if (resolved_args3 == null) {
                             type_free(c_ty);
                             return null;
                         }
-                        args3 = resolved_args3 as VectorBase*;
                     }
 
                     if (arg_count3 != vec_size(fields2)) {
@@ -925,7 +920,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     } else {
                         for (let j = 0; j < arg_count3; j = j + 1) {
                             let arg_id3 = id_vec_get(args3 as VectorBase*, j);
-                            let f_ty = ptr_vec_get(fields2, j) as Type*;
+                            let f_ty = ptr_vec_get(fields2, argument_slot(resolved_args3, j)) as Type*;
                             if (ord(etc_check_expr_against_expected(self, f_ty, arg_id3,
                                 (self.current_unit as DriverUnit*).path, expr.span)) == ord(ASSIGN_REJECT)) {
                                 etc_diag_error(self, "TYP-0314", "enum variant constructor field type mismatch",
@@ -933,7 +928,6 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                             }
                         }
                     }
-                    analysis_commit_field_args(self.result, expr, resolved_args3);
                     break;
                 }
             }
@@ -1158,6 +1152,32 @@ func etc_check_expr_against_expected(self: ExpressionTypeChecker*, expected: Typ
 }
 
 /**
+ * Synthesize a non-contextual element once across private shape probes.
+ * Only the natural type crosses trials. Conversion, including large integer
+ * fitting, still uses the current candidate. An invalid leaf has no type.
+ *
+ * @param self Active checker.
+ * @param id Element expression in the current module and cleanup prefix.
+ * @return Owned natural type, or null on failure.
+ */
+func etc_array_element_type(self: ExpressionTypeChecker*, id: ExprId) -> Type*? {
+    if (self.result.trial_parent == null) return etc_infer_expr(self, id);
+    let facts = self.result.arrays;
+    let key = analysis_context_expr_key(self.result, self.current_module, id);
+    let value = spm_get(facts.natural, key);
+    if (value != null) return type_clone(value as Type*);
+    if (sim_has(facts.decisions, key + "::invalid")) return null;
+    facts.syntheses = facts.syntheses + 1;
+    let natural = etc_infer_expr(self, id);
+    if (natural == null) {
+        sim_put(facts.decisions, key + "::invalid", 1);
+    } else {
+        analysis_owned_type_map_put(facts.natural, key, natural as Type*);
+    }
+    return natural;
+}
+
+/**
  * Check an array literal against a contextual array target.
  *
  * @param self Expression checker state.
@@ -1175,6 +1195,7 @@ func etc_check_array_literal_expr(self: ExpressionTypeChecker*, dst: Type*, expr
         return ASSIGN_REJECT;
     }
     let ids = expr.ids as VectorBase*;
+    self.result.arrays.literals = self.result.arrays.literals + 1;
     if (vec_size(ids) > dst.array_len) {
         etc_diag_error(self, "TYP-0802",
             "array literal has " + int_to_string(vec_size(ids)) + " element(s), but target " + type_format(dst) +
@@ -1184,6 +1205,7 @@ func etc_check_array_literal_expr(self: ExpressionTypeChecker*, dst: Type*, expr
     }
     let elem_ty = dst.inner as Type*;
     for (let i = 0; i < vec_size(ids); i = i + 1) {
+        self.result.arrays.elements = self.result.arrays.elements + 1;
         let elem_id = id_vec_get(ids, i);
         let elem_expr = expr_arena_get(unit.parse_result.expr_arena, elem_id);
         let elem_literal_id = etc_unwrap_paren_expr_id(self, elem_id);
@@ -1196,7 +1218,7 @@ func etc_check_array_literal_expr(self: ExpressionTypeChecker*, dst: Type*, expr
             }
             continue;
         }
-        let actual = etc_infer_expr(self, elem_id);
+        let actual = etc_array_element_type(self, elem_id);
         if (actual != null) {
             if (ord(etc_check_assign_expr(self, elem_ty, actual as Type*, elem_id, filename, elem_expr.span)) ==
                 ord(ASSIGN_REJECT)) {
@@ -1258,13 +1280,22 @@ func etc_check_initializer_expr(self: ExpressionTypeChecker*, expected: Type*, e
  */
 func etc_accepts_outer_shape(self: ExpressionTypeChecker*, target: Type*, literal_id: ExprId,
                             filename: string, span: Span) -> bool {
+    let facts = self.result.arrays;
+    let key = analysis_context_expr_key(self.result, self.current_module, literal_id) + "::outer:" + type_format(target);
+    let cached = sim_get(facts.decisions, key);
+    if (cached != null) return (cached as int) == 1;
+    facts.probes = facts.probes + 1;
     with (let trial = analysis_expression_trial(self.result) => analysis_result_free(trial),
           let uses = ptr_vec_create(2) => vec_free(uses),
           let parent = self.result => self.result = parent,
           let pending = self.pending_value_uses => self.pending_value_uses = pending) {
         self.result = trial;
         self.pending_value_uses = uses;
-        return ord(etc_check_array_literal_expr(self, target, literal_id, filename, span)) == ord(ASSIGN_ACCEPT);
+        let fits = ord(etc_check_array_literal_expr(self, target, literal_id, filename, span)) == ord(ASSIGN_ACCEPT);
+        let answer = 0;
+        if (fits) answer = 1;
+        sim_put(facts.decisions, key, answer);
+        return fits;
     }
 }
 
@@ -1288,9 +1319,13 @@ func etc_check_array_constructor_arg(self: ExpressionTypeChecker*, target: Type*
     let arg_expr = expr_arena_get(unit.parse_result.expr_arena, literal_id);
     if (ord(arg_expr.kind) == ord(EX_ARRAY_LITERAL)) {
         let selected = target;
-        if (ord((target.inner as Type*).kind) == ord(TY_ARRAY) &&
-            !etc_accepts_outer_shape(self, target, literal_id, filename, arg_expr.span)) {
-            selected = target.inner as Type*;
+        if (ord((target.inner as Type*).kind) == ord(TY_ARRAY)) {
+            if (!etc_accepts_outer_shape(self, target, literal_id, filename, arg_expr.span)) {
+                selected = target.inner as Type*;
+            } else if (self.result.trial_parent != null) {
+                // A surrounding candidate only needs the compatibility answer.
+                return true;
+            }
         }
         let checked = etc_check_array_literal_expr(self, selected, literal_id, filename, arg_expr.span);
         return ord(checked) == ord(ASSIGN_ACCEPT);
@@ -1572,7 +1607,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                             let field_count = vec_size(variant.field_types);
 
                             let args = expr.ids as VectorBase*;
-                            let resolved_args: VectorBase*? = null;
+                            let resolved_args: ArgumentOrder*? = null;
                             if (expr.arg_labels != null && args != null) {
                                 let expected_names = etc_get_enum_variant_field_names(self, target_ref);
                                 if (expected_names == null) {
@@ -1580,12 +1615,11 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                         unit.path, expr.span);
                                     return null;
                                 }
-                                resolved_args = etc_resolve_named_args(self, expr.span, expected_names as StringVector*, expr.arg_labels as StringVector*, args);
+                                resolved_args = etc_resolve_named_args(self, expr_id, expr, expected_names as StringVector*);
                                 sv_free_opt(expected_names);
                                 if (resolved_args == null) {
                                     return null;
                                 }
-                                args = resolved_args as VectorBase*;
                             }
 
                             if (arg_count != field_count) {
@@ -1596,7 +1630,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                             for (let j = 0; j < arg_count; j = j + 1) {
                                 let arg_id = id_vec_get(args as VectorBase*, j);
                                 if (j < field_count) {
-                                    let field_ty = ptr_vec_get(variant.field_types, j) as Type*;
+                                    let field_ty = ptr_vec_get(variant.field_types, argument_slot(resolved_args, j)) as Type*;
                                     if (ord(etc_check_expr_against_expected(self, field_ty, arg_id,
                                         unit.path, expr.span)) == ord(ASSIGN_REJECT)) {
                                         etc_diag_error(self, "TYP-0314",
@@ -1605,7 +1639,6 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                     }
                                 }
                             }
-                            if (resolved_args != null) id_vec_free(resolved_args as VectorBase*);
                             break;
                         }
                     }
@@ -1659,7 +1692,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                 let field_count = vec_size(fields);
 
                                 let args2 = expr.ids as VectorBase*;
-                                let resolved_args2: VectorBase*? = null;
+                                let resolved_args2: ArgumentOrder*? = null;
                                 if (expr.arg_labels != null && args2 != null) {
                                     let expected_names2 = etc_get_struct_field_names(self, base);
                                     if (expected_names2 == null) {
@@ -1668,13 +1701,12 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                         type_free(base);
                                         return null;
                                     }
-                                    resolved_args2 = etc_resolve_named_args(self, expr.span, expected_names2 as StringVector*, expr.arg_labels as StringVector*, args2);
+                                    resolved_args2 = etc_resolve_named_args(self, expr_id, expr, expected_names2 as StringVector*);
                                     sv_free_opt(expected_names2);
                                     if (resolved_args2 == null) {
                                         type_free(base);
                                         return null;
                                     }
-                                    args2 = resolved_args2 as VectorBase*;
                                 }
 
                                 if (arg_count > 0 && arg_count != field_count) {
@@ -1685,7 +1717,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                 for (let i = 0; i < arg_count; i = i + 1) {
                                     let arg_id2 = id_vec_get(args2 as VectorBase*, i);
                                     if (i < field_count) {
-                                        let field = ptr_vec_get(fields, i) as StructFieldInfo*;
+                                        let field = ptr_vec_get(fields, argument_slot(resolved_args2, i)) as StructFieldInfo*;
                                         if (ord(etc_check_expr_against_expected(self, field.field_type, arg_id2,
                                             unit.path, expr.span)) == ord(ASSIGN_REJECT)) {
                                             etc_diag_error(self, "TYP-0316",
@@ -1694,7 +1726,6 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                         }
                                     }
                                 }
-                                if (resolved_args2 != null) id_vec_free(resolved_args2 as VectorBase*);
                             }
                         } else {
                             if (arg_count > 1) {

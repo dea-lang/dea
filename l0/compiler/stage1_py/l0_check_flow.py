@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass
 from l0_ast import Stmt, Block, LetStmt, AssignStmt, ExprStmt, IfStmt, WhileStmt, ReturnStmt, MatchArm, MatchStmt, CaseStmt, Expr, VarRef, VariantPattern, DropStmt, WildcardPattern, BreakStmt, ContinueStmt, ForStmt, WithStmt
-from l0_ast import FieldAccessExpr, ParenExpr, UnaryOp
+from l0_ast import BoolLiteral, FieldAccessExpr, ParenExpr, UnaryOp
 from l0_analysis import CleanupExpressionContext, VarRefResolution
 from l0_locals import FunctionEnv
 from l0_resolve import resolve_symbol
@@ -274,6 +274,29 @@ class StatementFlow:
             backedge_states.append(self.state._clone_alive_scopes())
         backedge_states = self._check_update_from_backedge_states(update, backedge_states)
         return capture, backedge_states, body_flow
+
+    def _merge_loop_exits(
+        self,
+        condition: Expr | None,
+        entry: list[dict[str, bool]],
+        head: list[dict[str, bool]],
+        capture: LoopFlowCapture,
+    ) -> None:
+        """Meet surviving breaks with the state that can reach the loop exit.
+
+        Args:
+            condition: Loop test, absent for an unconditional for loop.
+            entry: Conservative zero-iteration floor for L0.
+            head: Settled loop head including successful backedges.
+            capture: Transfers targeting this loop after cleanup.
+        """
+        while isinstance(condition, ParenExpr):
+            condition = condition.inner
+        unconditional = condition is None or (isinstance(condition, BoolLiteral) and condition.value)
+        # With no surviving break keep the conservative continuation used for
+        # subsequent checking. Loop execution alone never proves a return.
+        base = entry if unconditional and capture.break_states else head
+        self.state._alive_scopes = self.state._meet_alive_state(base, *capture.break_states)
 
     def _loop_liveness_fixed_point(
         self,
@@ -605,13 +628,12 @@ class StatementFlow:
             )
             next_head = self.state._meet_alive_state(pre_alive, *backedge_states)
             if next_head != pre_alive:
-                _, capture, backedge_states = self._loop_liveness_fixed_point(
+                next_head, capture, _ = self._loop_liveness_fixed_point(
                     pre_alive,
                     stmt.body,
                     cond=stmt.cond,
                 )
-            after_states = [pre_alive, *capture.break_states, *backedge_states]
-            self.state._alive_scopes = self.state._meet_alive_state(*after_states)
+            self._merge_loop_exits(stmt.cond, pre_alive, next_head, capture)
             if check_return_paths:
                 self.state._return_paths = False
             return StmtFlow.FALLTHROUGH
@@ -666,14 +688,13 @@ class StatementFlow:
                 )
                 next_head = self.state._meet_alive_state(pre_loop_alive, *backedge_states)
                 if next_head != pre_loop_alive:
-                    _, capture, backedge_states = self._loop_liveness_fixed_point(
+                    next_head, capture, _ = self._loop_liveness_fixed_point(
                         pre_loop_alive,
                         stmt.body,
                         cond=stmt.cond,
                         update=stmt.update,
                     )
-                after_states = [pre_loop_alive, *capture.break_states, *backedge_states]
-                self.state._alive_scopes = self.state._meet_alive_state(*after_states)
+                self._merge_loop_exits(stmt.cond, pre_loop_alive, next_head, capture)
                 if check_return_paths:
                     self.state._return_paths = init_returns
                 return StmtFlow.FALLTHROUGH

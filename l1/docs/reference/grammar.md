@@ -609,8 +609,8 @@ the next. An earlier read keeps its value even if a later call changes its sourc
 a counter from zero and returns the new count, `tick(n) - tick(n)` yields `-1` and leaves the counter at two.
 
 Evaluate an indirect callee before its arguments. Named arguments follow written order even when their labels match
-declaration order. Labels determine where each result goes. Array literal elements and packed variadic arguments also
-follow written order.
+declaration order. Each label selects the expected type and destination slot. Argument checking, cleanup replay and
+evaluation all follow written order. Array literal elements and packed variadic arguments also follow written order.
 
 Select an assignment target once, from left to right, before evaluating the right-hand side. Finish the required
 destination checks first. In `holder.child.value = redirect(holder, other)`, the selected child receives the value even
@@ -768,6 +768,9 @@ Notes:
 - Array constructors are restricted to array type calls such as `int[3]([1, 2])`, `int[N]([1, 2])`, or
   `byte[1024](0xFF)`. Fill arguments have the outer array's element type, so `int[10][20]([1, 2, 3])` broadcasts one
   contextually-built `int[20]` row.
+- In argument position, an array type followed by a constructor argument list starts a complete expression.
+  `len(int[2]([1, 2]))` and `f(x: int[2]([1, 2])[0])` need no extra grouping. A bare type in `sizeof(int[2])` remains a
+  type argument.
 - A `TypeExpr` is syntactically unambiguous in call arguments: either a builtin type name, or an identifier (including a
   qualified name) followed by one or more `*`/`?` suffixes that end at an argument boundary (`,` or `)`).
 - Builtin type expressions may include array suffixes, such as `sizeof(int[4])`. Qualified identifier array suffixes are

@@ -177,6 +177,19 @@ func cem_emit_zero_initializer(let_type: Type*) -> string {
 }
 
 /**
+ * Name the C object stored at each index of a fixed array or slice.
+ * Adjacent array dimensions are raw rows, even when borrowed by a slice.
+ *
+ * @param element Resolved element type.
+ * @return Raw row typedef or ordinary element type.
+ */
+func cem_element_storage_type(element: Type*) -> string {
+    let name = cem_emit_type(element);
+    if (ord(element.kind) == ord(TY_ARRAY)) return name + "_row";
+    return name;
+}
+
+/**
  * Declare fixed array storage with every adjacent dimension in C order.
  *
  * @param typ Fixed array type.

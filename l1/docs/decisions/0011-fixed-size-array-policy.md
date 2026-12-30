@@ -1,7 +1,7 @@
 # ADR-0011: Fixed-Size Array Policy
 
 - Decision date: 2026-05-10
-- Last edited: 2026-12-28
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -47,6 +47,7 @@ expression:
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [l1/work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md][arrays]
 - [l1/work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md][const-contexts]
@@ -60,6 +61,7 @@ expression:
 - [l1/docs/reference/grammar.md][grammar]: fixed-size array suffix grammar
 
 [adr-unsafe]: 0010-unsafe-marker-and-raw-pointer-indexing.md
+[array-trials]: ../../../work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md
 [arrays]: ../../work/plans/features/closed/2026-05-10-fixed-size-array-primitive-noref.md
 [assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [const-contexts]: ../../work/plans/features/closed/2026-06-17-stage1-const-value-grammar-contexts-noref.md

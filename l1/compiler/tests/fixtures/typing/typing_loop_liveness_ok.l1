@@ -27,3 +27,44 @@ func for_header_break_skips_body_drop() -> int {
     }
     return p.value;
 }
+
+/**
+ * Return from the second pass with a fresh slot after cleanup cancels a break.
+ *
+ * @return Number of completed updates.
+ */
+func replaced_break() -> int {
+    let p: int*? = null;
+    let i = 0;
+    for (; true; i = i + 1) {
+        (p) = new int(7);
+        if (i < 1) {
+            drop p;
+            with (let g = 0 => continue) { break; }
+        }
+        break;
+    }
+    drop p;
+    return i;
+}
+
+/**
+ * Check that a suppressed break never contributes a dropped exit.
+ *
+ * @return Number of iterations.
+ */
+func backedge_revival() -> int {
+    let p: int*? = null;
+    let i = 0;
+    while ((true)) {
+        i = i + 1;
+        p = new int(7);
+        if (i < 2) {
+            drop p;
+            with (let g = 0) { break; } cleanup { continue; }
+        }
+        break;
+    }
+    drop p;
+    return i;
+}

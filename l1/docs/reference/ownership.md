@@ -380,10 +380,13 @@ Current compiler behavior:
 - normal `for` condition-false and body-break exits clean initialization-scope ARC values exactly once
 - a `for` update needs a body fallthrough or `continue` that survives cleanup. An unreachable update is still type
   checked. It contributes no dropped reads, startup dependencies or slice transfers
-- drop liveness is definite across loop fixed points; `if`, `match`, and `case` alternatives start from the same
-  incoming state and meet only reachable fallthrough states. A whole local assignment, including `(p) = value`, revives
-  only the selected binding after a successful store. A qualified store cannot revive a same-named local. If either
-  operand propagates absence, the registered `with` cleanups observe the state before replacement
+- loop entry and surviving backedges determine liveness at the head. The exit meets surviving breaks and the settled
+  head when the condition can fail. For an omitted or proven true condition with a surviving break, only the breaks
+  contribute. With no feasible exit the checker conservatively retains the head. A loop alone never proves a return
+- `if`, `match`, and `case` alternatives start from the same incoming state and meet only reachable fallthrough states.
+  A whole local assignment, including `(p) = value`, revives only the selected binding after a successful store. A
+  qualified store cannot revive a same-named local. If either operand propagates absence, the registered `with` cleanups
+  observe the state before replacement
 - declarations in inline cleanup share a child scope in LIFO execution order. Each exit checks that scope independently.
   Bindings and expression types reflect only the registered prefix; an unregistered declaration cannot shadow a binding.
   A shadow declared there cannot revive or drop the outer binding. Only settled loop states contribute exits to
@@ -417,7 +420,8 @@ Current compiler behavior:
 - a type query leaves liveness unchanged. After `drop p`, intrinsic `sizeof(*p)` and fixed-array `len(*p)` require only
   the type. Reading a string or slice length through `p` still requires a live pointer. When an array constructor can
   take either an outer literal or a broadcast row, only the selected initializer contributes reads. Two source uses in
-  that initializer are checked independently
+  that initializer are checked independently in written order, even when named fields occupy different declaration
+  slots. Each cleanup path checks those reads against its own incoming state
 - a statically impossible `case` arm is type-checked but contributes no reads, slice transfers or loop jumps at runtime.
   Only a feasible fallthrough can resume the pending exit after dispatch
 - a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after

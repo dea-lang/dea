@@ -371,7 +371,7 @@ def test_runtime_modes_share_inputs_and_isolate_outputs(tree: Path, target: nati
     assert len(set(directories.values())) == 4
 
 
-@pytest.mark.parametrize(("l1", "total", "negative"), [(False, 107, 8), (True, 278, 28)])
+@pytest.mark.parametrize(("l1", "total", "negative"), [(False, 173, 33), (True, 500, 61)])
 def test_generated_selection(l1, total, negative):
     """Check the complete level-specific set and exact, bounded selectors."""
     cases = cleanup_cases(l1=l1)
@@ -380,6 +380,9 @@ def test_generated_selection(l1, total, negative):
     assert all(case.source.count("@") == bool(case.error) for case in cases)
     assert any("direct" in case.name for case in cases) == l1
     assert sum(case.name.startswith("assign_") for case in cases) == (96 if l1 else 48)
+    for prefix, count in (("exit_", 34), ("proof_", 32), ("branch_", 80 if l1 else 0),
+                          ("query_", 72 if l1 else 0), ("named_rows_", 4 if l1 else 0)):
+        assert sum(case.name.startswith(prefix) for case in cases) == count
     assert sum(case.check_only for case in cases) == (102 if l1 else 0)
     assert sum(case.error == "TYP-0055" for case in cases) == (13 if l1 else 0)
     assert native.select_cleanup(cases, False, None) == []
@@ -402,19 +405,25 @@ def test_generated_isolation(tree, target, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["native", "--fixture", "cleanup_matrix"])
     monkeypatch.setattr(native, "check_cleanup", record)
     targets = [replace(target, cc=sys.executable, label=label) for label in ("one", "two")]
-    assert native.run(targets, tree, ".l1", generated=controls) == 0
+    assert native.run(targets, tree, ".l1", generated=controls, jobs=4) == 0
     assert len({path for _, path, _ in calls}) == 2
     for tool in targets:
         groups = [names for label, _, names in calls if label == tool.label]
-        assert [len(names) for names in groups] == [1] * 115 + [163]
+        assert sorted(map(len, groups)) == [1] * 148 + [52, 100, 100, 100]
+        assert len({group[0] for group in groups}) == len(groups)
         assert sorted(name for group in groups for name in group) == sorted(case.name for case in controls)
 
 
 def test_generated_failure_identifies_control(tree, target, monkeypatch, tmp_path):
     """A failed executable names the matching control and includes reproducible source."""
-    cases = cleanup_cases(l1=False)[:2]
+    accepted = [c for c in cleanup_cases(l1=True) if not c.error and not c.check_only]
+    cases = accepted[300:400]
 
     def fail_run(tool, key, phase, cwd, args, **kwargs):
+        if phase == "gen":
+            (cwd / "matrix.c").write_text("", encoding="utf-8")
+            warnings = b"[TYP-0111]" * sum(case.impossible for case in cases)
+            return subprocess.CompletedProcess(args, 0, b"", warnings)
         if phase == "run":
             raise native.fail_phase(tool, key, phase, subprocess.CompletedProcess(["run"], 2, b"", b""), "expected 0")
 
