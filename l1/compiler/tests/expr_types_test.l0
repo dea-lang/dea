@@ -14,6 +14,7 @@ import std.vector;
 
 import analysis;
 import ast;
+import expr_types.liveness;
 import locals;
 import sem_context;
 import signatures.tables;
@@ -1331,12 +1332,14 @@ func test_cleanup_loop_paths() {
         assert(has_diag_start(slices, "TYP-0818", 33, 28), "update continue reaches the enclosing loop");
         assert(has_diag_start(slices, "TYP-0818", 50, 28), "the first operand can still fail");
         assert(has_diag_start(slices, "TYP-0818", 67, 28), "condition sees the next iteration");
-        assert(analysis_diag_count(slices) == 4, "expected four unsafe stores");
+        assert(has_diag_start(slices, "TYP-0818", 82, 28), "an inner header continue reaches the outer store");
+        assert(analysis_diag_count(slices) == 5, "expected five unsafe stores");
         analysis_result_free(slices);
         let startup = analysis_analyze_entry(sp, "typing_startup_update_err", cfg);
         assert(has_diag_start(startup, "TYP-0055", 25, 32), "a surviving continue reaches the startup read");
-        assert(has_diag_start(startup, "TYP-0055", 38, 36), "cleanup replay retains live updates");
-        assert(analysis_diag_count(startup) == 2, "expected both startup reads");
+        assert(has_diag_start(startup, "TYP-0055", 28, 32), "an inner header continue reaches the outer read");
+        assert(has_diag_start(startup, "TYP-0055", 43, 36), "cleanup replay retains live updates");
+        assert(analysis_diag_count(startup) == 3, "expected three startup reads");
         analysis_result_free(startup);
         let ok = analysis_analyze_entry(sp, "typing_startup_update_ok", cfg);
         assert(!analysis_has_errors(ok), "unreachable updates introduce no startup dependencies");
@@ -1380,6 +1383,23 @@ func test_typing_with_paths() {
           let cfg = log_config_create(LL_SILENT, false) => drop cfg) {
         let ok = analysis_analyze_entry(sp, "typing_with_paths_ok", cfg);
         assert(!analysis_has_errors(ok), "valid cleanup paths");
+        // Distinct prefixes can disagree about a statement's successors.
+        let module_name = "test_prefix";
+        ok.expression_context = analysis_cleanup_key(module_name, 0, 1);
+        analysis_record_reach(ok, module_name, 1, REACH_TRANSFER);
+        analysis_record_reach(ok, module_name, 1, REACH_DEAD);
+        assert(ord(analysis_statement_reach(ok, module_name, 1)) == ord(REACH_TRANSFER),
+            "a dead replay cannot erase a transfer");
+        ok.expression_context = analysis_cleanup_key(module_name, 0, 2);
+        analysis_record_reach(ok, module_name, 1, REACH_DEAD);
+        analysis_record_reach(ok, module_name, 1, REACH_NEXT);
+        analysis_record_reach(ok, module_name, 1, REACH_TRANSFER);
+        assert(ord(analysis_statement_reach(ok, module_name, 1)) == ord(REACH_NEXT),
+            "a surviving successor remains possible on replay");
+        ok.expression_context = analysis_cleanup_key(module_name, 0, 1);
+        assert(ord(analysis_statement_reach(ok, module_name, 1)) == ord(REACH_TRANSFER),
+            "replaying another registration prefix cannot change this one");
+        ok.expression_context = "";
         assert(count_diag_code(ok, "TYP-0030") == 1, "preserve unreachable warning after break");
         assert(count_diag_code(ok, "TYP-0031") == 1, "preserve unreachable warning after return");
         analysis_result_free(ok);
@@ -2200,6 +2220,33 @@ func test_typing_toplet_diagnostic_recovery_err() {
 }
 
 /**
+ * Check that a join is order independent and stable on a repeated backedge.
+ */
+func test_liveness_join() {
+    with (let left = ptr_vec_create(1) => etc_alive_scope_stack_free(left),
+          let right = ptr_vec_create(1) => etc_alive_scope_stack_free(right)) {
+        let a = sim_create();
+        let b = sim_create();
+        sim_put(a, "p", 1);
+        sim_put(a, "q", 0);
+        sim_put(b, "p", 0);
+        sim_put(b, "q", 1);
+        ptr_vec_push(left, a as void*);
+        ptr_vec_push(right, b as void*);
+        with (let ab = etc_alive_scope_stack_meet(left, right) => etc_alive_scope_stack_free(ab),
+              let ba = etc_alive_scope_stack_meet(right, left) => etc_alive_scope_stack_free(ba),
+              let repeated = etc_alive_scope_stack_meet(ab, left) => etc_alive_scope_stack_free(repeated)) {
+            assert(etc_alive_scope_stack_equal(ab, ba), "arm order cannot change the join");
+            assert(etc_alive_scope_stack_equal(ab, repeated), "a settled join survives replay");
+            let joined = ptr_vec_get(ab, 0) as StringIntMap*;
+            assert((sim_get(joined, "p") as int) == 0 && (sim_get(joined, "q") as int) == 0,
+                "neither binding is live on every path");
+            assert((sim_get(a, "p") as int) == 1 && (sim_get(b, "q") as int) == 1, "preserve input states");
+        }
+    }
+}
+
+/**
  * Tests slice escape diagnostics in long-lived positions.
  */
 func test_typing_slice_escape_err() {
@@ -2217,6 +2264,7 @@ func test_typing_slice_escape_err() {
 }
 
 func main() {
+    test_liveness_join();
     test_typing_ok();
     test_typing_binding_identity();
     test_typing_err();

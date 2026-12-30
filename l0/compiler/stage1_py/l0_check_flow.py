@@ -34,7 +34,7 @@ class StatementFlow:
         Args:
             kind: Pending control transfer. Propagation also returns.
         """
-        if self.state._next_stmt_unreachable or self.state._suppress_liveness_diagnostics:
+        if self.state._suppress_liveness_diagnostics:
             return
         # Only loops inside the innermost active with are visible here.
         if kind is not ExitKind.RETURN and self.state._loop_flow_capture_stack:
@@ -88,7 +88,6 @@ class StatementFlow:
                     dead = flow is not StmtFlow.FALLTHROUGH
                     self.state._suppress_liveness_diagnostics = suppress or dead
                     self.state._loop_flow_capture_stack = [] if dead else capture
-                    self.state._next_stmt_unreachable = False
                     if skipped and not dead:
                         self.state._cleanup_header_ref_guard_stack.append((header_scope, skipped))
                     try:
@@ -119,13 +118,11 @@ class StatementFlow:
             exits: Control transfers and their saved binding states.
         """
         normal = self.state._alive_scopes
-        unreachable = self.state._next_stmt_unreachable
         replay = self.state._liveness_diagnostics_only
         self.state._liveness_diagnostics_only = True
         try:
             for edge in exits:
                 self.state._alive_scopes = edge.scopes[:len(normal)]
-                self.state._next_stmt_unreachable = False
                 override = StmtFlow.FALLTHROUGH
                 # Skipped declarations still shadow outer locals. Only nullable
                 # block slots have storage. TYP-0156 guards the other bindings.
@@ -138,11 +135,9 @@ class StatementFlow:
                     override = self._check_inline_cleanup(stmt, edge.registered)
                 # Overrides have already recorded their own exit in the enclosing context.
                 if override is StmtFlow.FALLTHROUGH:
-                    self.state._next_stmt_unreachable = False
                     self._capture_exit(edge.kind)
         finally:
             self.state._alive_scopes = normal
-            self.state._next_stmt_unreachable = unreachable
             self.state._liveness_diagnostics_only = replay
 
     def _storage_root(self, expr: Expr) -> Expr | None:
@@ -193,7 +188,6 @@ class StatementFlow:
         self.state._return_paths = False
         self._check_block(func_env.func.body, check_return_paths=True, push_new_scope=False)
         self.state._breakable_loop_depth = 0
-        self.state._next_stmt_unreachable = False
         guarantees_return = self.state._return_paths
 
         # Only require guaranteed return when result type is non-void.
@@ -212,18 +206,15 @@ class StatementFlow:
     def _check_dead_liveness_block(self, block: Block, *, check_return_paths: bool) -> StmtFlow:
         """Type-check an unreachable branch without exporting liveness or loop exits."""
         saved_alive = self.state._clone_alive_scopes()
-        saved_unreachable = self.state._next_stmt_unreachable
         saved_return_paths = self.state._return_paths
         saved_capture_stack = self.state._loop_flow_capture_stack
         saved_suppress_liveness = self.state._suppress_liveness_diagnostics
-        self.state._next_stmt_unreachable = False
         self.state._loop_flow_capture_stack = []
         self.state._suppress_liveness_diagnostics = True
         try:
             return self._check_block(block, check_return_paths=check_return_paths, push_new_scope=False)
         finally:
             self.state._alive_scopes = saved_alive
-            self.state._next_stmt_unreachable = saved_unreachable
             self.state._return_paths = saved_return_paths
             self.state._loop_flow_capture_stack = saved_capture_stack
             self.state._suppress_liveness_diagnostics = saved_suppress_liveness
@@ -237,13 +228,11 @@ class StatementFlow:
         if not states:
             if update is not None:
                 saved_alive = self.state._clone_alive_scopes()
-                saved_unreachable = self.state._next_stmt_unreachable
                 saved_exits = self.state._cleanup_exits
                 saved_capture = self.state._loop_flow_capture_stack
                 saved_suppress = self.state._suppress_liveness_diagnostics
                 self.state._cleanup_exits = None
                 self.state._loop_flow_capture_stack = []
-                self.state._next_stmt_unreachable = False
                 self.state._suppress_liveness_diagnostics = True
                 try:
                     self._check_stmt(update)
@@ -251,7 +240,6 @@ class StatementFlow:
                     self.state._cleanup_exits = saved_exits
                     self.state._loop_flow_capture_stack = saved_capture
                     self.state._alive_scopes = saved_alive
-                    self.state._next_stmt_unreachable = saved_unreachable
                     self.state._suppress_liveness_diagnostics = saved_suppress
             return []
         if update is None:
@@ -259,9 +247,7 @@ class StatementFlow:
 
         # A continue can carry body-local shadows that are out of scope here.
         self.state._alive_scopes = self.state._meet_alive_state(*states)[:len(self.state._alive_scopes)]
-        saved_unreachable = self.state._next_stmt_unreachable
         update_flow = self._check_stmt(update)
-        self.state._next_stmt_unreachable = saved_unreachable
         if update_flow is StmtFlow.FALLTHROUGH:
             return [self.state._clone_alive_scopes()]
         return []
@@ -299,7 +285,6 @@ class StatementFlow:
     ) -> tuple[list[dict[str, bool]], LoopFlowCapture, list[list[dict[str, bool]]]]:
         """Converge loop-head liveness and diagnose later-iteration uses."""
         head = [dict(scope) for scope in pre_loop]
-        saved_unreachable = self.state._next_stmt_unreachable
         exits = self.state._cleanup_exits
         capture_stack = self.state._loop_flow_capture_stack
         # Intermediate states must not escape to enclosing cleanups or loops.
@@ -321,7 +306,6 @@ class StatementFlow:
                 finally:
                     self.state._liveness_diagnostics_only = old_liveness_only
                     self.state._suppress_diagnostics = old_suppress
-                    self.state._next_stmt_unreachable = saved_unreachable
                 next_head = self.state._meet_alive_state(pre_loop, *backedge_states)
                 self.state._cleanup_exits.clear()
                 if next_head == head:
@@ -347,7 +331,6 @@ class StatementFlow:
             )
         finally:
             self.state._liveness_diagnostics_only = old_liveness_only
-            self.state._next_stmt_unreachable = saved_unreachable
         self.state._alive_scopes = head
         return head, capture, backedge_states
 
@@ -357,6 +340,7 @@ class StatementFlow:
         *,
         check_return_paths: bool = False,
         push_new_scope: bool = True,
+        reachable: bool = True,
     ) -> StmtFlow:
         """Check a block of statements.
 
@@ -364,58 +348,38 @@ class StatementFlow:
             block: The Block node.
             check_return_paths: Whether to track return paths in this block.
             push_new_scope: Whether to push a new lexical scope for this block.
+            reachable: Whether control can enter the first statement.
         """
         if push_new_scope:
             self.state._push_scope()
         try:
             unreachable_warning_issued = False
             guarantees_return = False
-            block_flow = StmtFlow.FALLTHROUGH
-            check_or_not = check_return_paths
+            block_flow = StmtFlow.FALLTHROUGH if reachable else StmtFlow.STOPS
             for stmt in block.stmts:
-                unreachable_before_stmt = guarantees_return or self.state._next_stmt_unreachable
-                pre_unreachable_alive = self.state._clone_alive_scopes()
-                active_capture = self.state._loop_flow_capture_stack[-1] if self.state._loop_flow_capture_stack else None
-                pre_break_count = len(active_capture.break_states) if active_capture is not None else 0
-                pre_continue_count = len(active_capture.continue_states) if active_capture is not None else 0
-                # Check for unreachable code after a guaranteed return
-                if guarantees_return and not unreachable_warning_issued:
-                    self.state._warn(stmt, "[TYP-0031] unreachable code after 'return'")
-                    unreachable_warning_issued = True
-                if self.state._next_stmt_unreachable and not unreachable_warning_issued:
-                    self.state._warn(stmt, "[TYP-0030] unreachable code")
-                    unreachable_warning_issued = True
-                # Nested statements can reset reachability. Keep exits from
-                # this dead subtree out of the enclosing cleanup.
-                saved_exits = self.state._cleanup_exits
-                if unreachable_before_stmt:
-                    self.state._cleanup_exits = None
-                stmt_flow = self._check_stmt(stmt, check_return_paths=check_or_not)
-                if unreachable_before_stmt:
-                    self.state._cleanup_exits = saved_exits
-                    self.state._next_stmt_unreachable = True
-                    self.state._alive_scopes = pre_unreachable_alive
-                    if active_capture is not None:
-                        del active_capture.break_states[pre_break_count:]
-                        del active_capture.continue_states[pre_continue_count:]
+                if block_flow is not StmtFlow.FALLTHROUGH:
+                    if not unreachable_warning_issued:
+                        if guarantees_return:
+                            self.state._warn(stmt, "[TYP-0031] unreachable code after 'return'")
+                        else:
+                            self.state._warn(stmt, "[TYP-0030] unreachable code")
+                        unreachable_warning_issued = True
+                    alive = self.state._clone_alive_scopes()
+                    suppressed = self.state._suppress_liveness_diagnostics
+                    self.state._suppress_liveness_diagnostics = True
+                    try:
+                        self._check_stmt(stmt, check_return_paths=False)
+                    finally:
+                        self.state._suppress_liveness_diagnostics = suppressed
+                        self.state._alive_scopes = alive
                     continue
-                # Update return path tracking
+                block_flow = self._check_stmt(stmt, check_return_paths=check_return_paths)
                 if check_return_paths:
-                    guarantees_return = guarantees_return or self.state._return_paths
-                    if guarantees_return:
-                        check_or_not = False  # no need to check further statements
-                if stmt_flow is StmtFlow.RETURNS:
-                    block_flow = StmtFlow.RETURNS
-                elif stmt_flow is StmtFlow.STOPS:
-                    block_flow = StmtFlow.STOPS
-                if stmt_flow is not StmtFlow.FALLTHROUGH:
-                    self.state._next_stmt_unreachable = True
-
+                    guarantees_return = self.state._return_paths
             if check_return_paths:
                 self.state._return_paths = guarantees_return
             return block_flow
         finally:
-            self.state._next_stmt_unreachable = False  # reset for outer scope
             if push_new_scope:
                 self.state._pop_scope()
 
@@ -587,19 +551,15 @@ class StatementFlow:
             if cond_ty is not None and not self.compat._is_bool(cond_ty):
                 self.state._error(stmt, "[TYP-0070] if condition must have type 'bool'")
 
-            pre_unreachable = self.state._next_stmt_unreachable
             pre_alive = [dict(scope) for scope in self.state._alive_scopes]
 
             # then branch
-            self.state._next_stmt_unreachable = False
             then_flow = self._check_stmt(stmt.then_stmt, check_return_paths=check_return_paths)
             then_alive = [dict(scope) for scope in self.state._alive_scopes]
             then_returns = self.state._return_paths
-            then_unreachable = self.state._next_stmt_unreachable
 
             # else branch
             else_returns = False
-            else_unreachable = False
             else_flow = StmtFlow.FALLTHROUGH
             fallthrough_states: list[list[dict[str, bool]]] = []
             if then_flow is StmtFlow.FALLTHROUGH:
@@ -607,11 +567,9 @@ class StatementFlow:
             if stmt.else_stmt is not None:
                 # Restore pre-if liveness
                 self.state._alive_scopes = [dict(scope) for scope in pre_alive]
-                self.state._next_stmt_unreachable = False
                 else_flow = self._check_stmt(stmt.else_stmt, check_return_paths=check_return_paths)
                 else_alive = [dict(scope) for scope in self.state._alive_scopes]
                 else_returns = self.state._return_paths
-                else_unreachable = self.state._next_stmt_unreachable
                 if else_flow is StmtFlow.FALLTHROUGH:
                     fallthrough_states.append(else_alive)
             else:
@@ -632,13 +590,6 @@ class StatementFlow:
                 # An if-else guarantees a return only if BOTH branches do.
                 # An if without an else never guarantees a return.
                 self.state._return_paths = then_returns and else_returns
-
-            if pre_unreachable:
-                self.state._next_stmt_unreachable = True
-            elif stmt.else_stmt is not None:
-                self.state._next_stmt_unreachable = then_unreachable and else_unreachable
-            else:
-                self.state._next_stmt_unreachable = False
 
             return stmt_flow
 
@@ -690,11 +641,9 @@ class StatementFlow:
                     active_capture = self.state._loop_flow_capture_stack[-1] if self.state._loop_flow_capture_stack else None
                     pre_break_count = len(active_capture.break_states) if active_capture is not None else 0
                     pre_continue_count = len(active_capture.continue_states) if active_capture is not None else 0
-                    saved_unreachable = self.state._next_stmt_unreachable
                     saved_exits = self.state._cleanup_exits
                     try:
                         self.state._cleanup_exits = None
-                        self.state._next_stmt_unreachable = False
                         self._check_loop_iteration(
                             stmt.body,
                             update=stmt.update,
@@ -703,7 +652,6 @@ class StatementFlow:
                     finally:
                         self.state._cleanup_exits = saved_exits
                         self.state._alive_scopes = [dict(scope) for scope in pre_loop_alive]
-                        self.state._next_stmt_unreachable = saved_unreachable
                         if active_capture is not None:
                             del active_capture.break_states[pre_break_count:]
                             del active_capture.continue_states[pre_continue_count:]
@@ -748,7 +696,6 @@ class StatementFlow:
             seen_literals: dict[object, Expr] = {}
             all_arms_return = len(stmt.arms) + (1 if stmt.else_arm is not None else 0) > 0
             pre_case_alive = self.state._clone_alive_scopes()
-            pre_case_unreachable = self.state._next_stmt_unreachable
             pre_case_return_paths = self.state._return_paths
             fallthrough_states: list[list[dict[str, bool]]] = []
 
@@ -774,7 +721,6 @@ class StatementFlow:
                             seen_literals[literal_value] = arm.literal
 
                 self.state._alive_scopes = [dict(scope) for scope in pre_case_alive]
-                self.state._next_stmt_unreachable = False
                 self.state._return_paths = False
                 arm_flow = StmtFlow.FALLTHROUGH
                 self.state._push_scope()
@@ -794,7 +740,6 @@ class StatementFlow:
             else_arm_flow = StmtFlow.FALLTHROUGH
             if stmt.else_arm is not None:
                 self.state._alive_scopes = [dict(scope) for scope in pre_case_alive]
-                self.state._next_stmt_unreachable = False
                 self.state._return_paths = False
                 else_arm_flow = StmtFlow.FALLTHROUGH
                 self.state._push_scope()
@@ -824,14 +769,11 @@ class StatementFlow:
 
             if stmt.else_arm is not None and all_arms_return:
                 self.state._alive_scopes = [dict(scope) for scope in pre_case_alive]
-                self.state._next_stmt_unreachable = pre_case_unreachable
                 return StmtFlow.RETURNS
             if fallthrough_states:
                 self.state._alive_scopes = self.state._meet_alive_state(*fallthrough_states)
-                self.state._next_stmt_unreachable = pre_case_unreachable
                 return StmtFlow.FALLTHROUGH
             self.state._alive_scopes = [dict(scope) for scope in pre_case_alive]
-            self.state._next_stmt_unreachable = pre_case_unreachable
             return StmtFlow.STOPS
 
         if isinstance(stmt, MatchStmt):
@@ -846,7 +788,6 @@ class StatementFlow:
             coverage = self.patterns._match_coverage(stmt, scrutinee_ty, enum_info)
             all_arms_return = coverage.reachable_arm_count > 0
             pre_match_alive = self.state._clone_alive_scopes()
-            pre_match_unreachable = self.state._next_stmt_unreachable
             fallthrough_states: list[list[dict[str, bool]]] = []
 
             # Check each arm with pattern variables in scope
@@ -854,7 +795,6 @@ class StatementFlow:
                 assert isinstance(arm, MatchArm)
 
                 self.state._alive_scopes = [dict(scope) for scope in pre_match_alive]
-                self.state._next_stmt_unreachable = False
                 self.state._return_paths = False
 
                 # Push a new scope for this arm
@@ -891,7 +831,6 @@ class StatementFlow:
             if not enum_info:
                 self.state._error(stmt, f"[TYP-0103] no type information for enum '{format_type(scrutinee_ty)}'")
                 self.state._alive_scopes = [dict(scope) for scope in pre_match_alive]
-                self.state._next_stmt_unreachable = pre_match_unreachable
                 return StmtFlow.FALLTHROUGH
 
             is_exhaustive = self.patterns._check_exhaustiveness(stmt, scrutinee_ty, coverage)
@@ -905,7 +844,6 @@ class StatementFlow:
 
             if is_exhaustive and all_arms_return:
                 self.state._alive_scopes = [dict(scope) for scope in pre_match_alive]
-                self.state._next_stmt_unreachable = pre_match_unreachable
                 return StmtFlow.RETURNS
             if fallthrough_states:
                 self.state._alive_scopes = self.state._meet_alive_state(*fallthrough_states)
@@ -913,7 +851,6 @@ class StatementFlow:
             else:
                 self.state._alive_scopes = [dict(scope) for scope in pre_match_alive]
                 stmt_flow = StmtFlow.STOPS
-            self.state._next_stmt_unreachable = pre_match_unreachable
             return stmt_flow
 
         if isinstance(stmt, WithStmt):
@@ -950,7 +887,7 @@ class StatementFlow:
                     if header_flow is StmtFlow.FALLTHROUGH and init_flow is not StmtFlow.FALLTHROUGH:
                         header_flow = init_flow
                         registered = item_index + 1
-                        self.state._next_stmt_unreachable = True
+                        self.state._suppress_liveness_diagnostics = True
 
                     if init_has_try or init_flow is not StmtFlow.FALLTHROUGH:
                         header_can_exit = True
@@ -959,8 +896,9 @@ class StatementFlow:
                         if let_ty is not None and not isinstance(let_ty, NullableType):
                             maybe_uninit_nonnullable.add(item.init.name)
 
-                # Body in a nested scope
-                body_flow = self._check_block(stmt.body, check_return_paths=check_return_paths)
+                body_flow = self._check_block(
+                    stmt.body, check_return_paths=check_return_paths, reachable=header_flow is StmtFlow.FALLTHROUGH
+                )
                 pending = body_flow if header_flow is StmtFlow.FALLTHROUGH else header_flow
 
                 # An exit from either form of cleanup targets the enclosing context.
@@ -1016,7 +954,6 @@ class StatementFlow:
                 return StmtFlow.FALLTHROUGH
             else:
                 self._capture_exit(ExitKind.BREAK)
-                self.state._next_stmt_unreachable = True
             return StmtFlow.STOPS
 
         if isinstance(stmt, ContinueStmt):
@@ -1025,7 +962,6 @@ class StatementFlow:
                 return StmtFlow.FALLTHROUGH
             else:
                 self._capture_exit(ExitKind.CONTINUE)
-                self.state._next_stmt_unreachable = True
             return StmtFlow.STOPS
 
         # Unknown (should not happen if AST is well-formed)

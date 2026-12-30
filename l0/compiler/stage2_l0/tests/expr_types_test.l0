@@ -14,6 +14,7 @@ import std.vector;
 
 import analysis;
 import ast;
+import expr_types.state;
 import locals;
 import sem_context;
 import source_paths;
@@ -1134,9 +1135,37 @@ func test_typing_with_return_flow_override() {
 }
 
 /**
+ * Check that a join is order independent and stable on a repeated backedge.
+ */
+func test_liveness_join() {
+    with (let left = ptr_vec_create(1) => etc_alive_scope_stack_free(left),
+          let right = ptr_vec_create(1) => etc_alive_scope_stack_free(right)) {
+        let a = sim_create();
+        let b = sim_create();
+        sim_put(a, "p", 1);
+        sim_put(a, "q", 0);
+        sim_put(b, "p", 0);
+        sim_put(b, "q", 1);
+        ptr_vec_push(left, a as void*);
+        ptr_vec_push(right, b as void*);
+        with (let ab = etc_alive_scope_stack_meet(left, right) => etc_alive_scope_stack_free(ab),
+              let ba = etc_alive_scope_stack_meet(right, left) => etc_alive_scope_stack_free(ba),
+              let repeated = etc_alive_scope_stack_meet(ab, left) => etc_alive_scope_stack_free(repeated)) {
+            assert(etc_alive_scope_stack_equal(ab, ba), "arm order cannot change the join");
+            assert(etc_alive_scope_stack_equal(ab, repeated), "a settled join survives replay");
+            let joined = ptr_vec_get(ab, 0) as StringIntMap*;
+            assert((sim_get(joined, "p") as int) == 0 && (sim_get(joined, "q") as int) == 0,
+                "neither binding is live on every path");
+            assert((sim_get(a, "p") as int) == 1 && (sim_get(b, "q") as int) == 1, "preserve input states");
+        }
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
+    test_liveness_join();
     test_typing_ok();
     test_typing_for_loop_scope();
     test_typing_binding_identity();

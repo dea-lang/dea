@@ -158,6 +158,7 @@ func header_return(run: bool) -> int {
                 with (return 1 => null) {
                     drop p;
                     return 2;
+                    return 3;
                 }
             }
         }

@@ -385,53 +385,17 @@ func sl_check_store(self: SliceChecker*, stmt_id: StmtId, source: int, destinati
 }
 
 /**
- * Evaluate compile-time boolean reachability without interpreting local values.
+ * Read the statement checker's proof in this cleanup context.
  *
  * @param self Function checker.
  * @param expr_id Condition expression.
  * @return One for true, zero for false, or -1 for dynamic.
  */
 func sl_condition(self: SliceChecker*, expr_id: ExprId) -> int {
-    if (expr_id < 0) return -1;
-    let expr = expr_arena_get(self.unit.parse_result.expr_arena, expr_id);
-    if (ord(expr.kind) == ord(EX_BOOL)) {
-        if (expr.bool_value) return 1;
-        return 0;
-    }
-    if (ord(expr.kind) == ord(EX_PAREN)) return sl_condition(self, expr.expr_a);
-    if (ord(expr.kind) == ord(EX_UNARY) && expr.text_value == "!") {
-        let inner = sl_condition(self, expr.expr_a);
-        if (inner >= 0) return 1 - inner;
-    }
-    if (ord(expr.kind) == ord(EX_BINARY)) {
-        let left = sl_condition(self, expr.expr_a);
-        if (expr.text_value == "&&") {
-            if (left == 0) return 0;
-            if (left == 1) return sl_condition(self, expr.expr_b);
-        }
-        if (expr.text_value == "||") {
-            if (left == 1) return 1;
-            if (left == 0) return sl_condition(self, expr.expr_b);
-        }
-    }
-    if (ord(expr.kind) == ord(EX_VAR_REF) && sl_expr_binding(self, expr_id) < 0) {
-        with (let ctx = tr_const_eval_context_create(self.result.driver_state,
-            self.result.signatures as SignatureTables*, self.result.names as NameResolution*, self.result.diags) =>
-            tr_const_eval_context_free(ctx)) {
-            let value = tr_const_eval_expr(ctx, self.module_env, expr_id);
-            if (value != null) {
-                let known = value as ConstValue*;
-                let answer = -1;
-                if (ord(known.kind) == ord(CV_BOOL)) {
-                    answer = 0;
-                    if (known.bool_value) answer = 1;
-                }
-                tr_const_value_free(known);
-                return answer;
-            }
-        }
-    }
-    return -1;
+    let known = analysis_get_known_bool(self.result, self.env.module_name, expr_id);
+    if (known == null) return -1;
+    if (known as bool) return 1;
+    return 0;
 }
 
 /**
@@ -442,28 +406,7 @@ func sl_condition(self: SliceChecker*, expr_id: ExprId) -> int {
  * @return Whether evaluation can propagate a failed `?`.
  */
 func sl_has_try(self: SliceChecker*, expr_id: ExprId) -> bool {
-    if (expr_id < 0) return false;
-    let expr = expr_arena_get(self.unit.parse_result.expr_arena, expr_id);
-    if (ord(expr.kind) == ord(EX_TRY)) return true;
-    if (ord(expr.kind) == ord(EX_CALL) &&
-        analysis_is_unevaluated_call(self.result, self.env.module_name, expr_id)) return false;
-    if (sl_has_try(self, expr.expr_a)) return true;
-    if (ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
-        let gate = analysis_get_known_bool(self.result, self.env.module_name, expr.expr_a);
-        if (gate != null) {
-            if ((gate as bool) == (expr.text_value == "||")) return false;
-        } else {
-            let left = sl_condition(self, expr.expr_a);
-            if ((expr.text_value == "&&" && left == 0) || (expr.text_value == "||" && left == 1)) return false;
-        }
-    }
-    if (sl_has_try(self, expr.expr_b) || sl_has_try(self, expr.expr_c)) return true;
-    if (expr.ids != null) {
-        for (let i = 0; i < vec_size(expr.ids as VectorBase*); i = i + 1) {
-            if (sl_has_try(self, id_vec_get(expr.ids as VectorBase*, i))) return true;
-        }
-    }
-    return false;
+    return analysis_contains_try(self.result, self.env.module_name, self.unit.parse_result.expr_arena, expr_id, true);
 }
 
 /**
@@ -538,7 +481,7 @@ func sl_cleanup(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kin
     self.result.expression_context = "";
     if (stmt.stmt_b < 0) {
         let key = analysis_cleanup_key(self.env.module_name, owner, initialized);
-        if (sim_has(self.result.var_ref_resolution, key)) self.result.expression_context = key;
+        self.result.expression_context = analysis_cleanup_context(self.result, key);
     }
     // Keep the pending exit outside the sequence. A transfer from cleanup
     // bypasses the rest even when it has the same kind as the pending exit.
@@ -572,8 +515,7 @@ func sl_cleanup(self: SliceChecker*, output: SliceFlow*, state: SliceState*, kin
 func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceFlow* {
     let output = sl_flow(self);
     if (!input.reachable) return output;
-    if (sim_has((self.result.locals_result as LocalsResult*).dead_statements,
-        analysis_expr_key(self.env.module_name, stmt_id))) return output;
+    if (ord(analysis_statement_reach(self.result, self.env.module_name, stmt_id)) == ord(REACH_DEAD)) return output;
     if (stmt_id < 0) {
         sl_merge(self, output.next, input);
         return output;
@@ -695,7 +637,7 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
                     }
                     sl_cleanup(self, output, header.returns, 1, stmt_id, stmt, return_cleanups);
                     let failure_key = analysis_cleanup_key(self.env.module_name, stmt_id, initialized);
-                    if (return_cleanups != initialized && sim_has(self.result.var_ref_resolution, failure_key)) {
+                    if (return_cleanups != initialized && analysis_reaches_cleanup(self.result, failure_key)) {
                         sl_cleanup(self, output, header.returns, 1, stmt_id, stmt, initialized);
                     }
                     sl_cleanup(self, output, header.breaks, 2, stmt_id, stmt, initialized + 1);

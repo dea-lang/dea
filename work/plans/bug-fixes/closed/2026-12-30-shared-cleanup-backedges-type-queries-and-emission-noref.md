@@ -3,7 +3,7 @@
 ## Preserve loop backedges, type-only cleanup queries and bounded emission
 
 - Date: 2026-12-30
-- Status: Draft
+- Status: Completed
 - Title: Repair reachable loop updates, unevaluated operand liveness and repeated cleanup emission
 - Kind: Bug Fix
 - Severity: Critical
@@ -16,9 +16,9 @@
 - Porting rule: Repair the L1-only unbraced loop regression first. For each shared contract, establish behavior in L0
   Stage 1, then match it in L0 Stage 2 and L1. Retain L0's block-only loop grammar.
 - Target status:
-  - L0 Stage 1: Pending
-  - L0 Stage 2: Pending
-  - L1 canonical compiler: Pending
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Subsystem: Loop flow, cleanup reachability, intrinsic operand liveness, C emission and ARC
 - Modules:
   - `l0/compiler/stage1_py/l0_check_expr.py`, `l0/compiler/stage1_py/l0_check_liveness.py`
@@ -39,7 +39,9 @@
   - `l1/compiler/tests/slice_lifetimes_test.l0`, `l1/compiler/tests/l1c_arc_trace_regression_test.py`
   - `l1/compiler/tests/fixtures/typing/`, `l1/compiler/tests/fixtures/native.toml`
   - `l0/compiler/stage2_l0/scripts/run_native_fixtures.py`, `l1/compiler/scripts/run_native_fixtures.py`
-  - `scripts/dea_tooling/native_fixtures.py`, `scripts/tests/test_native_fixtures.py`
+  - `scripts/dea_tooling/native_fixtures.py`, `scripts/dea_tooling/cleanup_cases.py`
+  - `scripts/tests/test_native_fixtures.py`
+  - `l0/compiler/stage2_l0/tests/fixtures/backend_golden/null_forms_and_with/null_forms_and_with.golden.c`
 - Related:
   - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md][cleanup-branches]
   - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md][cleanup-operands]
@@ -51,14 +53,10 @@
 
 ## Summary
 
-Fix three independently reproduced cleanup defects. The L1 update regression silently changes results and can omit a
-required `drop`, which determines Critical severity. The remaining defects reject valid type-only queries in all three
-compilers and generate exponentially repeated unreachable cleanup code. Those two defects also reproduce before the
-cleanup branches and loop updates repair.
-
-**Establish composable contracts across all affected passes.** Audit each producer and consumer in each compiler,
-including paths that currently work. Consolidate duplicate decisions. Test each rule alone and in combination with the
-others. The [implementation sequence](#implementation-sequence-and-gates) keeps every earlier check active.
+An unbraced L1 body lost a reachable update and leaked its allocation. All three compilers treated some type queries as
+reads of dropped bindings and repeatedly emitted outer cleanup after a replacing return. The shared repair makes
+successors, operand use and cleanup fallthrough explicit. Each pass still owns its state. See the
+[verification gates](#implementation-sequence-and-gates) for reproducible checks.
 
 ## In scope
 
@@ -77,7 +75,7 @@ others. The [implementation sequence](#implementation-sequence-and-gates) keeps 
 - Decision: Share semantic facts and composition rules across passes while keeping each pass's state independent.
   - Scope: Shared
   - Disposition: New ADR
-  - ADR: `docs/decisions/`
+  - ADR: `docs/decisions/0036-shared-flow-facts-and-cleanup-composition.md`
   - Rationale: This sets a durable boundary between analysis and its consumers across three compilers. ADR-0012 defines
     the language behavior but leaves the ownership of these decisions open.
 - Decision: Preserve every reachable body backedge and evaluate header updates in their enclosing loop context.
@@ -99,7 +97,7 @@ others. The [implementation sequence](#implementation-sequence-and-gates) keeps 
   - Rationale: The existing fallthrough and replacement rules already require this boundary. Apply it to emission while
     preserving conditional continuations and ownership of saved return values.
 
-## Current state and reproducers
+## Pre-repair behavior and reproducers
 
 The review used independently rebuilt current and preceding compiler trees on macOS x86-64 with Apple Clang 17. The
 reproducers below define the expected behavior without depending on temporary review files.
@@ -126,13 +124,9 @@ func main() -> int {
 ```
 
 The inner cleanup continues its own loop. The inner header update then continues the outer loop, whose update must drop
-`p`. The preceding compiler produces one allocation and one drop. The current compiler exits successfully with a
-four-byte object leak. A counter variant produces one update with the preceding compiler and zero with the current
-compiler. Bracing the inner `with` body restores the expected behavior.
-
-`etc_check_loop_iteration` carries `next_stmt_unreachable` out of a direct body into the update. Exit capture can then
-discard the header's reachable `continue`. The enclosing update receives no recorded backedge and is permanently marked
-in `dead_statements`, which the backend consumes to omit it.
+`p`. Before the repair, the unbraced body leaked four bytes and a counter variant observed zero updates. Bracing the
+inner body restored the update. A warning flag escaped the direct body into the update and prevented capture of the
+header's reachable `continue`. The backend then omitted the outer update.
 
 ### 2. Type-only cleanup still requires a live value
 
@@ -149,12 +143,11 @@ func query(v: int*?) -> int? {
 }
 ```
 
-All three compilers report `TYP-0150` at `sizeof(later)` on the completed-header cleanup path. LIFO cleanup has already
-dropped `later`, but its type remains available and `sizeof` reads no value. The partial-header path also needs only
-that type. L1 reproduces the same liveness error with `v: int[3]*?` and `len(*later)`.
+All three compilers reported `TYP-0150` at `sizeof(later)` on the completed-header cleanup path. LIFO cleanup has
+already dropped `later`, but its type remains available and `sizeof` reads no value. The partial-header path also needs
+only that type. L1 reproduced the same liveness error with `v: int[3]*?` and `len(*later)`.
 
-The intrinsic handlers suppress skipped-header access guards while ordinary inference and liveness-only replay still
-visit the operand as a value use.
+The handlers suppressed skipped-header guards while inference and replay still treated the operand as a read.
 
 ### 3. Replacing returns duplicate cleanup emission
 
@@ -171,13 +164,13 @@ func main() -> int {
 }
 ```
 
-Repeat at depths 3, 6, 9 and 12 and inspect `--gen --no-line-directives` output. Depth 12 contains 13 source returns but
-emits 4,096 function return statements and approximately 1.87 MB of C with each compiler. Both native backends also
-reproduce this growth with cleanup blocks. L0 Stage 1's cleanup-block output already grows linearly and serves as a
+Repeat at depths 3, 6, 9 and 12 and inspect `--gen --no-line-directives` output. Depth 12 has 13 source returns but
+emitted 4,096 function return statements and approximately 1.87 MB of C with each compiler. Both native backends also
+reproduced this growth with cleanup blocks. L0 Stage 1's cleanup-block output already grows linearly and serves as a
 control.
 
-The return-cleanup walker resumes its outer-scope traversal after an inner cleanup has emitted a replacing return and
-recursively emitted those outer cleanups. Ordinary block truncation does not stop that original traversal.
+The return-cleanup walker resumed its outer-scope traversal after an inner cleanup has emitted a replacing return and
+recursively emitted those outer cleanups. Ordinary block truncation did not stop that original traversal.
 
 ## Shared design
 
@@ -193,10 +186,10 @@ checker tracks backing storage and lowering owns C labels, temporaries and ARC v
 | Statement flow             | Feasible successors, lexical jump target and whether control can fall through      | Statement sequences, loops, cleanup replay, startup, slice checks and lowering            |
 | Header and cleanup flow    | Registered prefix on each exit and whether the incoming exit survives              | Liveness, startup, slice checks and lowering                                              |
 
-Use the existing analysis contexts in each compiler. Key facts by module and node, with the owning `with` and registered
-prefix where applicable. A provisional loop iteration can refine its own state. Only settled analysis publishes
-reachability to later passes. A statement is globally dead only if no relevant context reaches it. Keep the state
-carried by each exit separate until the corresponding paths join.
+Each compiler uses its existing analysis context. L1 keys settled statement outcomes by module, node and active cleanup
+prefix. A reachable visit supersedes a dead visit. A fallthrough path survives a join with a transfer. Convergence and
+typing-only checks do not publish reachability. Binding liveness still meets only at the destination of the
+corresponding paths.
 
 ### Loop transfers
 
@@ -208,32 +201,22 @@ The first reproducer shows why the end of a statement sequence and the destinati
 | Inner update executes `continue`         | The inner loop is no longer a target. One continue reaches the outer update. |
 | Outer update executes `drop p`           | Release the allocation once, then test the outer condition again.            |
 
-- Use the sequencing and joining rules illustrated by L1's `sl_append` and `sl_loop`. Start alternatives from the same
-  input. Join only feasible paths to the same destination. A binding is live there only if live on every incoming path.
-- Derive update entry from body fallthrough and surviving continues. Restore the enclosing loop context before checking
-  header jumps. Confine unreachable warnings to their statement sequence. Keep type checking active on dead paths
-  without exporting liveness changes or transfers.
-- Keep startup checks, slice checks and C emission consistent with the settled flow. Add controls where a reachable
-  update reads an unfinished module binding or stores a local slice into caller storage, plus truly dead counterparts.
-- Pair braced and unbraced L1 bodies, including header `break` and `continue`. Check a dynamic `while` and a `for`
-  without an update followed by an outer transfer for state escaping the body. These are inspection risks. Use braced
-  controls in both L0 stages.
+The three checkers derive unreachable warnings from the local sequence. A header can enter its body with no incoming
+edge, so even multiple dead returns produce just one warning. A dead statement retains ordinary type checks. Loop
+updates join body fallthrough with surviving continues after the body loop has ceased to be a target. L1 startup, slice
+checks and lowering read the recorded reachability. The fixtures pair braced and direct bodies, a dynamic `while`, and a
+`for` without an update with controls for reachable and dead updates.
 
 ### Operand evaluation
 
-- Classify operand use during typing. Preserve resolution, type errors and layout checks. L0 recognizes bare `sizeof`.
-  L1 resolves the callee and records the decision for the exact cleanup prefix. Propagation, startup and slice analysis
-  already consult `analysis_is_unevaluated_call`. Liveness replay currently descends into every call. Use the same
-  decision in replay and lowering, including outside cleanup. L0's early propagation scan must use the same
-  bare-intrinsic rule as typing before the declaration, assignment or registration takes effect.
-- In L1, infer a `len` operand once. Defer storage and liveness checks until its type is known. Discard these uses for
-  fixed arrays. For runtime lengths, forward them to any enclosing query or check them once. In `sizeof(p) + *p` after
-  `drop p`, only the second use reads the dropped pointer.
-- Keep short-circuit decisions separate from type-only operands. Record each relevant Boolean result, including unknown,
-  in its own context even when a propagation search stops at an earlier `?`. Reuse it in startup and slice checks. In
-  `(touch() && false) && maybe()?`, evaluate `touch()` once and skip `maybe()?`.
-- Keep string and slice lengths, evaluated call arguments and calls through shadowing locals subject to ordinary
-  liveness and skipped-header checks. Restore all checking state after nested queries.
+L0 uses the same bare `sizeof` rule for early propagation discovery, typing, liveness replay and emission. L1 resolves
+the callee per prefix. Inference collects deferred local reads during a query. Fixed-array `len` and `sizeof` discard
+them. A runtime length forwards them to an enclosing query or checks them once. Type and layout diagnostics remain
+active. Liveness replay, propagation, startup, slice analysis and lowering respect the same unevaluated operands.
+
+Each logical expression records its gate independently of the search for propagation. L1 shares that search with slice
+analysis. Statement conditions retain the existing conservative proofs. The left operand of
+`(touch() && false) && maybe()?` runs once and the final call never runs.
 
 ### Registration and replacement
 
@@ -245,42 +228,28 @@ assigns 7 to `value`. A later header item is `return maybe(gate)? => let value: 
 | `?` propagates absence  | Only the earlier assignment runs.                                    | 7                    |
 | Return operand succeeds | The new declaration shadows the outer binding before the assignment. | 3                    |
 
-- Record registration at completion of each header item. Expose both return edges to replay, startup and slice checks
-  even though they have the same transfer kind. Use explicit reachability instead of inferring it from a type or
-  name-resolution entry. A cleanup block also runs on failure of the first initializer.
-- Keep the check for available header storage separate from execution. Preserve the existing conservative guard for
-  non-nullable block slots even when short-circuiting prevents a propagation exit. Only block cleanup may use a skipped
-  nullable slot initialized to `null`. Both forms can query the type.
-- Apply the rule illustrated by L1's `sl_cleanup`. Keep the pending exit outside the sequence. Run registered cleanups
-  in reverse order while reachable. Route any replacement from its own lexical site.
-- Return whether the original path survives from both cleanup forms to every caller. If it ends, stop the original
-  traversal before emitting further releases, outer cleanups or the original return or jump. Apply this to normal scope
-  exit, value and void returns, propagation failure and both loop jumps. Always restore compiler state and close emitted
-  C scopes.
-- Preserve the success continuation of `?` and fallthrough from conditional cleanup. A transfer emitted in one branch
-  must not suppress another reachable branch. In L1, distinguish `if (true) return 1;` from a dynamic condition. Only
-  the latter has a feasible implicit fallthrough path.
-- Release abandoned ARC return values and exited-scope owners exactly once. Preserve lexical loop boundaries, LIFO
-  registration order, partial-header metadata and owners outside the selected loop target.
+Each completed header item registers its cleanup. L1 records prefix reachability separately from the types used to lower
+that prefix. Block cleanup also runs on a failed first initializer. Only block cleanup has initialized nullable slots
+for skipped declarations. Its non-nullable storage guard remains conservative even on short-circuited branches.
+
+Both forms report whether cleanup can fall through. A replacement unwinds from its own lexical site, releasing any
+abandoned result. The original walker closes its C scope and restores the enclosing context. It emits remaining
+releases, outer cleanups and a terminal transfer only on surviving paths. This includes normal exit, void and value
+returns, both loop jumps and the failure arm of `?`. The success arm remains independent.
 
 ## Diagnostics and documentation
 
-Reuse the live catalog assignments for `TYP-0062`, `TYP-0150`, `TYP-0156`, `TYP-0055`, `TYP-0311` and `TYP-0818`.
-Preserve `TYP-0030` and `TYP-0031` source warnings where applicable. These repairs require no new codes or reserved
-ranges. Recheck the catalog during implementation and keep real type errors visible in unreachable updates and
-unevaluated operands.
-
-Update both levels' grammar, ownership and C-backend references alongside the affected rules. Document the full sweep
-and focused reproduction in [CONTRIBUTING.md](../../../CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1). At
-closure, amend ADR-0012 for type-only uses of dropped bindings and link this closed plan. Record the shared analysis
-boundary in the next available shared ADR, index it and link it to the closed plan and current references.
+The [diagnostic catalog][diagnostics] retains `TYP-0062`, `TYP-0150`, `TYP-0156`, `TYP-0055`, `TYP-0311` and `TYP-0818`,
+plus `TYP-0030` and `TYP-0031` warnings. No new code is required. The grammar, ownership and C-backend references
+describe the affected rules in both levels. The native sweep is documented in
+[CONTRIBUTING.md](../../../../CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1).
 
 ## Regression coverage
 
 ### Focused cases
 
-Keep the three reproducers. Combine their rules in a loop with a dropped `p: int*`, an integer `seen` and a body that
-continues through cleanup. Allow one iteration. Change only the cleanup transfer and the update.
+The six update controls share a dropped `p: int*`, an integer `seen` and a body that continues through cleanup. They
+allow one iteration and vary only the cleanup transfer and the update.
 
 | Update              | Cleanup continues the loop     | Cleanup breaks out of the loop   |
 | ------------------- | ------------------------------ | -------------------------------- |
@@ -300,10 +269,10 @@ exit even if both have the same kind.
 
 ### Generated combinations
 
-The previous reviews ran 36 and 80 combinations per compiler but missed the interaction between an unbraced L1 body and
-a jump from its update. Generate small families with explicit expectations. Cross the choices within each row where
-legal. Include a case combining all three rules, with a dropped binding queried in an outer update reached through
-nested cleanup. Change the inner header's `continue` to `break` and verify that the outer update no longer executes.
+The matrix crosses legal choices within each family. In the combined control a dropped binding is queried in an outer
+update reached through nested cleanup. Changing the inner header's `continue` to `break` bypasses the update.
+Conditional inline cleanup uses propagation, since the inline grammar accepts simple statements. Cleanup blocks also
+cover dynamic and statically true conditions.
 
 | Family              | Vary together                                                                         | Check                                                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -325,41 +294,17 @@ Report a stable case name, compiler, source, expected and actual outcome, and a 
 
 ## Implementation sequence and gates
 
-**Advance one rule at a time.** Add each failing test and its passing control before changing the compiler. For a shared
-rule, take the producer and its consumers through L0 Stage 1, L0 Stage 2 and L1 before starting the next rule. Remove
-the superseded decision at each consumer. Keep each compiler's representation local.
+The checks cover the original failures and their controls, startup and slice diagnostics, prefix-specific binding
+identity, typed operands during replay, and the final emitted C. The Stage 2 `null_forms_and_with` golden changed by one
+line. The unreachable return of the saved result after `return 2` disappeared. At depth 12 all three compilers now emit
+about 9 KB for either reproducer. The marked programs check 13 evaluations in order and one function return. ADR-0012
+clarifies the type-only operand rule.
+[docs/decisions/0036-shared-flow-facts-and-cleanup-composition.md](../../../../docs/decisions/0036-shared-flow-facts-and-cleanup-composition.md)
+records the shared analysis boundary.
 
-**Each gate is cumulative.** Run the new cases, earlier passing cases and relevant assignment controls on rebuilt
-targets. Compare diagnostics, ordered effects, results and ownership against explicit expectations. Investigate any new
-difference before continuing. Reduce a failing generated case to a permanent focused test. Keep outstanding baseline
-failures visible until their step fixes them.
-
-1. **Establish the baseline.** Rebuild all targets. Trace each fact in the shared design from its producer to every
-   consumer. Reproduce the three failures and record the passing counterparts, including braced loops, evaluated reads,
-   whole-slot revival, propagation before a store and borrowed ARC values. Confirm that each new assertion detects its
-   intended failure. Check depth growth on generated C before compiling large cases. Set up deterministic case selection
-   and reporting here, then add each family alongside the rule it exercises.
-2. **Restore the missing L1 update.** Isolate statement-sequence warnings from transfer capture. Route loop edges
-   through the settled successor decisions and migrate startup, slice checks and lowering together. The original loop
-   and braced control must each update once and release one allocation. A replacement break must bypass the update.
-   Reachable unsafe startup reads and slice stores must report `TYP-0055` and `TYP-0818` at the expected sites. Dead
-   counterparts contribute neither diagnostic nor transfer. Verify shared loop behavior against both L0 stages.
-3. **Separate operand use from value liveness.** Use the resolved operand classification in typing, replay and each
-   consumer of expression effects. Both cleanup forms must accept dropped and skipped operands of `sizeof` and L1
-   fixed-array `len` without executing calls or `?`. The evaluated sibling, shadowing callable and runtime-length
-   controls must retain their errors. Check the six update cases above, including `TYP-0311` on a dead update.
-4. **Share registration and cleanup outcomes.** Derive reachable prefixes from completed items and evaluated exits.
-   Migrate replay, startup, slice checks and lowering to the same registration facts. Verify 7 and 3 in the shadowing
-   case, the correct binding on each path, `TYP-0156` for unavailable storage and `TYP-0150` or `TYP-0062` for dropped
-   reads. Check return replacing return, both outcomes of a dynamic cleanup and propagation during a pending assignment.
-5. **Bound cleanup emission.** Change the walkers and all callers that emit the final transfer together. In a marked
-   variant of the depth-`d` reproducer, count exactly `d + 1` marker calls and one final return inside the generated
-   function. Compile as C99 and observe markers `0, d, d - 1, ..., 1` and result 1 for both cleanup forms. Check
-   conditional and mixed exits separately. Require balanced traces for abandoned heap strings, loop exits and both
-   nullable representations.
-6. **Verify the combinations.** Exercise the complete set through the full fixture runners. Check the mixed nested-loop
-   case on all applicable targets. Compare the final consumers with the baseline inventory. Confirm that no pass still
-   derives the same decision independently. Run the final suites and record per-target evidence before closure.
+The full fixture runs include the generated programs. Use `make test-native-fixtures FIXTURE=cleanup_matrix` to repeat
+only these controls or append a case name such as `/depth_block_12`. An unfiltered sample or unrelated fixture selection
+excludes the generated group.
 
 ### Focused checks
 
@@ -376,28 +321,45 @@ Stage 2 launcher and run `make build`. Rebuild affected downstream targets when 
   Validate program traces with that level's `check_trace_log.py`. Use the native virtual environment's
   `Scripts/python.exe` on Windows and GNU Make 4.3 or newer for L1 integration (`gmake` on macOS).
 
-### Final validation
+### Validation evidence
 
-- From `l0/`, run `make test-stage1`, `make test-stage2`, `make test-stage2-trace`, `make check-examples` and
-  `make test-native-fixtures FULL=1`. Stage 2 validation includes triple bootstrap.
-- From `l1/`, run `make test-compiler`, `make test-native-fixtures FULL=1`, `make check-examples` and
-  `make test-compiler-trace TESTS="expr_types_test slice_lifetimes_test backend_test slice_trace_test"`. Include
-  `make test-compiler TESTS="l1c_arc_trace_regression_test"` on the final build.
-- From the root, run `.venv/bin/python -m pytest -n 0 -q scripts/tests` for shared runner changes. Cover full, sample
-  and focused selection, reproducible failure reports and per-target isolation. Record generated case counts and elapsed
-  time per compiler.
-- Exercise native Linux, macOS and Windows validation through the existing level workflows and record any unavailable
-  platform coverage explicitly. From the root, run `python3 scripts/check_adr_impact.py --all-active` while maintaining
-  the plan and the required staged document checks before a separately requested commit.
+Validation ran on macOS x86-64 with GNU Make 4.4.1. The initial builds and generated C checks used `/usr/bin/clang`
+(Apple Clang 17.0.0). Subsequent bootstrap and implementation harness runs also used `/usr/local/bin/tcc` (0.9.28rc) as
+`L0_CC`. The external L1 bootstrap was the repository's `l0/build/dea/bin/l0c-stage2`. The final focused L1 checks used
+a separate `L1_BUILD_DIR=build/cleanup` with `L1_CC` and `L1_RUNTIME_CC` set to Clang. The refreshed default build also
+passed the warning and query controls. Commands below use the existing build when its inputs are unchanged.
+
+Each level ran `make test-native-fixtures FULL=1`. The two-worker rerun includes the skipped-body warning controls at
+both levels. Times cover the generated group only and include contention from concurrent suites.
+
+| Target     | Checked-in inventory | Generated cases | Accepted | Rejected | Elapsed |
+| ---------- | -------------------: | --------------: | -------: | -------: | ------: |
+| L0 Stage 1 |                   94 |              58 |       50 |        8 | 24.29 s |
+| L0 Stage 2 |                   94 |              58 |       50 |        8 | 26.40 s |
+| L1         |                  234 |              68 |       56 |       12 | 29.87 s |
+
+- `l0/` ran `make test-stage1` (1,849 passed), `make test-stage2` (60 passed, including triple bootstrap),
+  `make test-stage2-trace` (34 passed) and `make check-examples` (8 passed). The workflow tests passed, including
+  distribution and installation checks. Both L0 compilers accept the dropped-pointer query.
+- `l1/` ran `make test-compiler` (105 passed), `make check-examples` (4 passed),
+  `make test-compiler-trace TESTS="expr_types_test slice_lifetimes_test backend_test slice_trace_test"` (4 passed) and
+  `make test-compiler TESTS=l1c_arc_trace_regression_test` (passed). The checker and its trace passed again with the
+  final warning and join tests. The original direct and braced loops each executed one update and released one
+  allocation. The checker reported `TYP-0055` and `TYP-0818` only for reachable unsafe updates.
+- L1 `test-docgen`, `test-tooling`, `test-docker-wine-runner` and `test-productization` passed. The productization suite
+  skipped 14 cases.
+- The root command `.venv/bin/python -m pytest -n 0 -q scripts/tests` passed 718 checks with one skip.
+  `python3 scripts/check_c_docs.py` found no errors. Linux and Windows native execution remain unverified locally. No L2
+  validation or workflow dispatch was performed.
 
 ## Scope boundaries
 
 Preserve source syntax, nullable representation, ABI, cleanup ordering and compiler CLI behavior. Keep the emission
 repair focused on cleanup traversal and branch reachability. L2 catch-up, runtime API changes, unrelated optimizations,
-remote operations and publication remain outside this plan. This draft records future implementation and validation.
+remote operations and publication remain outside this plan.
 
-[cleanup-adr]: ../../../docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md
-[cleanup-branches]: closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md
-[cleanup-operands]: closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md
-[diagnostics]: ../../../docs/specs/compiler/diagnostic-code-catalog.md
-[storage-adr]: ../../../docs/decisions/0035-writable-storage.md
+[cleanup-adr]: ../../../../docs/decisions/0012-shared-for-header-control-flow-liveness-and-cleanup-semantics.md
+[cleanup-branches]: 2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md
+[cleanup-operands]: 2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md
+[diagnostics]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
+[storage-adr]: ../../../../docs/decisions/0035-writable-storage.md

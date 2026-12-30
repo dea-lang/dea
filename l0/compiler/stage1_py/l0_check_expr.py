@@ -138,10 +138,9 @@ class ExpressionInference:
                     self.state._unavailable_uses += 1
                     return None
                 self.state._store_var_resolution(expr, VarRefResolution.LOCAL)
-                self.state._check_cleanup_header_ref(expr, expr.name, local_scope_idx)
-                alive = self.state._lookup_alive(expr.name)
-                if alive is False:
-                    self.state._error(expr, f"[TYP-0150] use of dropped variable '{expr.name}'")
+                if not self.state._type_only_operand:
+                    self.state._check_cleanup_header_ref(expr, expr.name, local_scope_idx)
+                    self.liveness._check_local_read(expr)
                 return local_ty
 
         # 2. Module-level symbols
@@ -260,6 +259,8 @@ class ExpressionInference:
         op = expr.op
         left_ty = self._infer_expr(expr.left)
         right_ty = self._infer_expr(expr.right)
+        if op in {"&&", "||"}:
+            self.liveness._known_bool(expr.left)
 
         # string + string -> string
         if op == "+" and self.compat._is_string(left_ty) and self.compat._is_string(right_ty):
@@ -394,12 +395,12 @@ class ExpressionInference:
             # Fall through to treat as expression
 
         # The operand needs a type even when its header slot has no storage.
-        guards = self.state._cleanup_header_ref_guard_stack
-        self.state._cleanup_header_ref_guard_stack = []
+        outer = self.state._type_only_operand
+        self.state._type_only_operand = True
         try:
             arg_ty = self._infer_expr(arg)
         finally:
-            self.state._cleanup_header_ref_guard_stack = guards
+            self.state._type_only_operand = outer
         if arg_ty is None:
             return self.state.int_type
         if self.compat._is_void(arg_ty):

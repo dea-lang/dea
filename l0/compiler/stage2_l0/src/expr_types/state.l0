@@ -34,7 +34,7 @@ struct ExpressionTypeChecker {
     unavailable_uses: int; // Compare across an initializer to suppress only dependent failures.
     decl_scope_defs: VectorBase*?; // Scope*
     loop_depth: int;
-    next_stmt_unreachable: bool;
+    type_only_operand: bool;
     suppress_diagnostics: bool;
     suppress_liveness_diagnostics: bool;
     liveness_diagnostics_only: bool;

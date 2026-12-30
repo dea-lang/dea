@@ -21,6 +21,8 @@ import tempfile
 from time import perf_counter
 import tomllib
 
+from .cleanup_cases import CleanupCase, program
+
 CODE = re.compile(r"[A-Z]+-\d{4}")
 DIAGNOSTIC = re.compile(r"^(?:.+:\d+:\d+(?:\([^)]*\))?: )?(warning|error): (?:\[([A-Z]+-\d{4})\])?", re.M)
 MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
@@ -211,12 +213,18 @@ class Target:
 class Failure(RuntimeError):
     """A validation phase failed for one fixture."""
 
+    def __init__(self, message: str, *, phase: str = "", status: int | None = None):
+        super().__init__(message)
+        self.phase = phase
+        self.status = status
+
 
 def fail_phase(target: Target, key: str, phase: str, proc: subprocess.CompletedProcess, reason: str) -> Failure:
     """Include the original command and diagnostics when a result violates its contract."""
     return Failure(
         f"{target.label} {key} [{phase}]\n$ {shlex.join(proc.args)}\nstatus {proc.returncode}: {reason}\n"
-        f"{proc.stderr.decode('utf-8', 'replace')}\n{proc.stdout[:1024].decode('utf-8', 'replace')}"
+        f"{proc.stderr.decode('utf-8', 'replace')}\n{proc.stdout[:1024].decode('utf-8', 'replace')}",
+        phase=phase, status=proc.returncode,
     )
 
 
@@ -489,7 +497,114 @@ def sweep(pool: ThreadPoolExecutor, target: Target, cases: list[Case], scratch: 
     return results
 
 
-def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1) -> int:
+def select_cleanup(cases: list[CleanupCase], full: bool, fixture: str | None) -> list[CleanupCase]:
+    """Include the generated groups only in a full sweep or an explicit reproduction."""
+    if not fixture:
+        return cases if full else []
+    if fixture == "cleanup_matrix":
+        return cases
+    if not fixture.startswith("cleanup_matrix/"):
+        return []
+    for case in cases:
+        if fixture == "cleanup_matrix/" + case.name:
+            return [case]
+    raise ValueError(f"unknown generated case {fixture}")
+
+
+def check_growth(code: str, cases: list[CleanupCase]) -> None:
+    """Check individual generated C bodies before invoking the host compiler.
+
+    Args:
+        code: Generated translation unit without line directives.
+        cases: Controls in this batch.
+
+    Raises:
+        Failure: Missing function, duplicated operands or multiple terminal transfers.
+    """
+    for case in cases:
+        if not case.depth:
+            continue
+        match = re.search(rf"\b\w*{case.name}\w*\(void\)\s*\{{(.*?)^\}}", code, re.S | re.M)
+        if not match:
+            raise Failure(f"{case.name}: missing generated definition")
+        calls = len(re.findall(r"\b\w*mark\w*\(", match[1]))
+        returns = len(re.findall(r"\breturn\b", match[1]))
+        if calls != case.depth + 1 or returns != 1:
+            raise Failure(f"{case.name}: expected {case.depth + 1} marks and 1 return, got {calls} and {returns}")
+
+
+def check_cleanup(target: Target, fixtures: Path, scratch: Path, suffix: str, cases: list[CleanupCase]) -> int:
+    """Check a batch of positive controls or a single marked diagnostic in isolation.
+
+    Args:
+        target: Level-specific toolchain and environment.
+        fixtures: Fixture directory identifying the owning trace checker.
+        scratch: Temporary directory private to this compiler.
+        suffix: Language extension.
+        cases: Compatible generated cases.
+
+    Returns:
+        Number of controls executed.
+
+    Raises:
+        Failure: A semantic, lowering, runtime or ownership assertion failed.
+    """
+    name = cases[0].name if len(cases) == 1 else "accepted"
+    work = scratch / "cleanup_matrix" / name
+    work.mkdir(parents=True)
+    source = program(cases)
+    (work / ("matrix" + suffix)).write_text(source.replace("@", ""), encoding="utf-8")
+    inputs = ["-Rp", work, "matrix"]
+    key = "cleanup_matrix/" + name
+    rerun = key if len(cases) == 1 else "cleanup_matrix"
+    try:
+        if cases[0].error:
+            before, _ = source.split("@")
+            site = (before.count("\n") + 1, len(before.rsplit("\n", 1)[-1]) + 1)
+            proc = invoke(target, key, "check", work, [*target.compiler, "--check", *inputs], status=1)
+            errors = re.findall(r":(\d+):(\d+)(?:\([^)]*\))?: error: \[([A-Z]+-\d{4})\]",
+                                proc.stderr.decode("utf-8", "replace"))
+            expected = [(str(site[0]), str(site[1]), cases[0].error)]
+            diagnostics = DIAGNOSTIC.findall(proc.stderr.decode("utf-8", "replace"))
+            if errors != expected or [code for level, code in diagnostics if level == "error"] != [cases[0].error]:
+                raise fail_phase(target, key, "check", proc, f"expected {expected}, got {errors}")
+            return 0
+        if any(case.depth for case in cases):
+            path = work / "matrix.c"
+            invoke(target, key, "gen", work, [
+                *target.compiler, "--gen", "--no-line-directives", "-o", path, *inputs,
+            ], outputs=(path,))
+            check_growth(path.read_text(encoding="utf-8"), cases)
+            obj = work / "matrix.o"
+            invoke(target, key, "C99", work, [
+                target.cc, *target.cflags, "-std=c99", "-I", target.include, "-c", path, "-o", obj,
+            ], outputs=(obj,))
+        exe = work / ("run.exe" if os.name == "nt" else "run")
+        invoke(target, key, "build", work, [
+            *target.compiler, "--build", *target.build_args, "--c-compiler", target.cc,
+            "--trace-arc", "--trace-memory", "-o", exe, *inputs,
+        ], outputs=(exe,))
+        proc = invoke(target, key, "run", work, [exe], stdout=b"")
+        trace = work / "matrix.log"
+        trace.write_bytes(proc.stderr)
+        checker = fixtures.parent.parent / "scripts/check_trace_log.py"
+        report = invoke(target, key, "triage", work, [sys.executable, checker, "--triage", trace])
+        if not all(token in report.stdout for token in (b"errors=0", b"leaked_string_ptrs=0", b"leaked_object_ptrs=0")):
+            raise fail_phase(target, key, "triage", report, "expected balanced ownership")
+        return len(cases)
+    except Failure as exc:
+        # Positive programs report the first failing control by its one-based index.
+        if exc.phase == "run" and exc.status is not None and 1 <= exc.status <= len(cases):
+            rerun = "cleanup_matrix/" + cases[exc.status - 1].name
+        for case in cases:
+            if str(exc).startswith(case.name + ":"):
+                rerun = "cleanup_matrix/" + case.name
+        raise Failure(f"{target.label} {rerun}\n{exc}\n{source.replace('@', '')}\n"
+                      f"Rerun with --target {target.label} --fixture {rerun}") from exc
+
+
+def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1,
+        generated: list[CleanupCase] | None = None) -> int:
     """Drive fast, full and focused selections without sharing target artifacts.
 
     Args:
@@ -497,6 +612,7 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1) ->
         fixtures: Owning level's fixture directory.
         suffix: Level's source extension.
         jobs: Owning level's normal test concurrency limit.
+        generated: Optional cleanup controls supplied by the owning level.
 
     Returns:
         Nonzero if the inventory or any selected target fails.
@@ -509,9 +625,14 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1) ->
     try:
         cases = inventory(fixtures, suffix)
         runtime_only = args.fixture in ("runtime_checks", "runtime_checks" + suffix, "native/runtime_checks" + suffix)
-        selected = [] if runtime_only else select(cases, args.full, args.fixture)
+        controls = select_cleanup(generated or [], args.full, args.fixture)
+        selected = [] if runtime_only or (controls and args.fixture) else select(cases, args.full, args.fixture)
+        batches = [[case] for case in controls if case.error]
+        accepted = [case for case in controls if not case.error]
+        if accepted:
+            batches.append(accepted)
         include_runtime = runtime_only or (args.full and not args.fixture)
-        workers = min(jobs, len(selected) + (len(PROBE_MODES) if include_runtime else 0))
+        workers = min(jobs, len(selected) + len(batches) + (len(PROBE_MODES) if include_runtime else 0))
     except (OSError, ValueError) as exc:
         labels = args.target or ", ".join(target.label for target in targets)
         print(f"{labels} [inventory] {exc}", file=sys.stderr)
@@ -536,6 +657,17 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1) ->
             print(f"{target.label} host: {target.cc} ({banner[0] if banner else 'unknown version'}) "
                   f"jobs={workers}", flush=True)
             with ThreadPoolExecutor(max_workers=workers) as pool:
+                if batches:
+                    started = perf_counter()
+                    checks = [pool.submit(check_cleanup, target, fixtures, scratch, suffix, batch) for batch in batches]
+                    for check in checks:
+                        try:
+                            executed += check.result()
+                        except (Failure, OSError, ValueError) as exc:
+                            print(exc, file=sys.stderr)
+                            failed = True
+                    print(f"{target.label} cleanup_matrix: cases={len(controls)} "
+                          f"elapsed={perf_counter() - started:.2f}s", flush=True)
                 runtime = []
                 if include_runtime:
                     try:

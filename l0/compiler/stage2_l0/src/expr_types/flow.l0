@@ -88,7 +88,6 @@ func etc_check_inline_cleanup(self: ExpressionTypeChecker*, owner: StmtId, stmt:
             self.loop_flow_capture_stack = null;
             self.cleanup_header_guard_stack = outer_guards;
         }
-        self.next_stmt_unreachable = false;
         let item_flow = etc_check_stmt(self, item2.cleanup_stmt);
         if (!dead) flow = item_flow;
         if (self.liveness_diagnostics_only && ord(flow) != ord(FLOW_FALLTHROUGH)) break;
@@ -142,16 +141,13 @@ func etc_check_update_from_backedge_states(self: ExpressionTypeChecker*, update:
         if (self.alive_scopes != null) {
             saved_alive_update = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
         }
-        let saved_unreachable_update = self.next_stmt_unreachable;
         let saved_registered = self.registered_items;
         self.registered_items = -1;
-        self.next_stmt_unreachable = false;
         let ignored_update_flow = etc_check_dead_liveness_stmt(self, update);
         if (saved_alive_update != null) {
             etc_alive_scope_stack_restore(self, saved_alive_update as VectorBase*);
             etc_alive_scope_stack_free(saved_alive_update);
         }
-        self.next_stmt_unreachable = saved_unreachable_update;
         self.registered_items = saved_registered;
         return states;
     }
@@ -164,9 +160,7 @@ func etc_check_update_from_backedge_states(self: ExpressionTypeChecker*, update:
     while (vec_size(merged) > scope_count) {
         etc_alive_scope_pop(self);
     }
-    let saved_unreachable = self.next_stmt_unreachable;
     let update_flow = etc_check_stmt(self, update);
-    self.next_stmt_unreachable = saved_unreachable;
     etc_alive_state_vec_free(states);
 
     let result = ptr_vec_create(1);
@@ -206,7 +200,6 @@ func etc_loop_liveness_fixed_point(self: ExpressionTypeChecker*, pre_loop: Vecto
     cond: ExprId, body: StmtId, update: StmtId) -> LoopFixedPointFlow* {
     let head = etc_alive_scope_stack_clone(pre_loop);
     let converged = false;
-    let saved_unreachable = self.next_stmt_unreachable;
     let exits = self.cleanup_exits;
     let capture = self.loop_flow_capture_stack;
     // Intermediate states stay inside the convergence pass. Nested with
@@ -222,7 +215,6 @@ func etc_loop_liveness_fixed_point(self: ExpressionTypeChecker*, pre_loop: Vecto
         let iteration = etc_check_loop_iteration(self, body, update);
         self.liveness_diagnostics_only = old_liveness_only;
         self.suppress_diagnostics = old_suppress;
-        self.next_stmt_unreachable = saved_unreachable;
         etc_discard_cleanup_exits(self);
 
         let next_head = etc_alive_scope_stack_meet_many(pre_loop, iteration.backedge_states);
@@ -252,7 +244,6 @@ func etc_loop_liveness_fixed_point(self: ExpressionTypeChecker*, pre_loop: Vecto
     }
     with (let final_iteration = etc_check_loop_iteration(self, body, update)) {
         self.liveness_diagnostics_only = old_liveness_only;
-        self.next_stmt_unreachable = saved_unreachable;
         etc_alive_scope_stack_restore(self, head);
         return new LoopFixedPointFlow(head, final_iteration.capture, final_iteration.backedge_states);
     } cleanup {
@@ -285,7 +276,7 @@ func etc_check_dead_liveness_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId)
  * @param kind Pending return, break or continue. Propagation also returns.
  */
 func etc_capture_exit(self: ExpressionTypeChecker*, kind: StmtKind) {
-    if (self.alive_scopes == null || self.suppress_liveness_diagnostics || self.next_stmt_unreachable) return;
+    if (self.alive_scopes == null || self.suppress_liveness_diagnostics) return;
     if (ord(kind) != ord(ST_RETURN) && self.loop_flow_capture_stack != null) {
         if (ord(kind) == ord(ST_BREAK)) {
             etc_capture_break_state(self);
@@ -331,7 +322,6 @@ func etc_restore_header_locals(self: ExpressionTypeChecker*, stmt: StmtNode*, re
  */
 func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt: StmtNode*, exits: CleanupExit*?) {
     let normal = self.alive_scopes;
-    let unreachable = self.next_stmt_unreachable;
     let replay = self.liveness_diagnostics_only;
     self.liveness_diagnostics_only = true;
     while (exits != null) {
@@ -341,7 +331,6 @@ func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt:
         while (vec_size(self.alive_scopes as VectorBase*) > vec_size(normal as VectorBase*)) {
             etc_alive_scope_pop(self);
         }
-        self.next_stmt_unreachable = false;
         let override = FLOW_FALLTHROUGH;
         etc_restore_header_locals(self, stmt, edge.registered);
         if (stmt.stmt_b >= 0) {
@@ -350,14 +339,12 @@ func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt:
             override = etc_check_inline_cleanup(self, owner, stmt, edge.registered);
         }
         if (ord(override) == ord(FLOW_FALLTHROUGH)) {
-            self.next_stmt_unreachable = false;
             etc_capture_exit(self, edge.kind);
         }
         etc_alive_scope_stack_free(self.alive_scopes);
         drop edge;
     }
     self.alive_scopes = normal;
-    self.next_stmt_unreachable = unreachable;
     self.liveness_diagnostics_only = replay;
 }
 
@@ -366,9 +353,21 @@ func etc_replay_cleanup_exits(self: ExpressionTypeChecker*, owner: StmtId, stmt:
  *
  * @param self Expression checker state.
  * @param stmt_id Statement id to check.
- * @return Whether the statement definitely returns.
+ * @return Flow at the end of the statement.
  */
 func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKind {
+    return etc_check_stmt_from(self, stmt_id, true);
+}
+
+/**
+ * Check a statement with an explicit entry for its own sequence.
+ *
+ * @param self Active checker.
+ * @param stmt_id Statement identity.
+ * @param reachable Whether a preceding header can enter this block.
+ * @return Flow at the end of the sequence.
+ */
+func etc_check_stmt_from(self: ExpressionTypeChecker*, stmt_id: StmtId, reachable: bool) -> StmtFlowKind {
     if (stmt_id < 0) {
         return FLOW_FALLTHROUGH;
     }
@@ -395,49 +394,36 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
 
     match (stmt.kind) {
         ST_BLOCK => {
+            if (!reachable) flow = FLOW_STOPS;
             let unreachable_warning_issued = false;
             if (stmt.ids != null) {
                 let ids = stmt.ids as VectorBase*;
                 for (let i = 0; i < vec_size(ids); i = i + 1) {
                     let nested_stmt = stmt_arena_get(unit.parse_result.stmt_arena, id_vec_get(ids, i));
-                    let unreachable_before_stmt =
-                        ord(flow) == ord(FLOW_RETURNS) ||
-                        ord(flow) == ord(FLOW_STOPS) ||
-                        self.next_stmt_unreachable;
-                    let saved_alive_for_unreachable: VectorBase*? = null;
-                    let saved_capture = self.loop_flow_capture_stack;
-                    let saved_registered = self.registered_items;
-                    if (unreachable_before_stmt && self.alive_scopes != null) {
-                        self.registered_items = -1;
-                        saved_alive_for_unreachable = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
-                        self.loop_flow_capture_stack = null;
-                    }
+                    let unreachable_before_stmt = ord(flow) != ord(FLOW_FALLTHROUGH);
                     if (ord(flow) == ord(FLOW_RETURNS) && !unreachable_warning_issued) {
                         etc_diag_warn(self, "TYP-0031", "unreachable code after 'return'", unit.path, nested_stmt.span);
                         unreachable_warning_issued = true;
-                    } else if (self.next_stmt_unreachable && !unreachable_warning_issued) {
+                    } else if (unreachable_before_stmt && !unreachable_warning_issued) {
                         etc_diag_warn(self, "TYP-0030", "unreachable code", unit.path, nested_stmt.span);
                         unreachable_warning_issued = true;
                     }
-                    let stmt_flow = etc_check_stmt(self, id_vec_get(ids, i));
+                    let child = id_vec_get(ids, i);
                     if (unreachable_before_stmt) {
-                        if (saved_alive_for_unreachable != null) {
-                            etc_alive_scope_stack_restore(self, saved_alive_for_unreachable as VectorBase*);
-                            etc_alive_scope_stack_free(saved_alive_for_unreachable);
+                        let saved: VectorBase*? = null;
+                        if (self.alive_scopes != null) {
+                            saved = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
                         }
-                        self.loop_flow_capture_stack = saved_capture;
-                        self.registered_items = saved_registered;
-                        self.next_stmt_unreachable = true;
-                    } else if (ord(stmt_flow) == ord(FLOW_RETURNS)) {
-                        flow = FLOW_RETURNS;
-                        self.next_stmt_unreachable = true;
-                    } else if (ord(stmt_flow) == ord(FLOW_STOPS)) {
-                        flow = FLOW_STOPS;
-                        self.next_stmt_unreachable = true;
+                        etc_check_dead_liveness_stmt(self, child);
+                        if (saved != null) {
+                            etc_alive_scope_stack_restore(self, saved as VectorBase*);
+                            etc_alive_scope_stack_free(saved);
+                        }
+                    } else {
+                        flow = etc_check_stmt(self, child);
                     }
                 }
             }
-            self.next_stmt_unreachable = false;
         }
         ST_LET => {
             let rejected_before = self.unavailable_uses;
@@ -521,22 +507,17 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             let pre_alive: VectorBase*? = null;
             let then_alive: VectorBase*? = null;
             let else_alive: VectorBase*? = null;
-            let pre_unreachable = self.next_stmt_unreachable;
             if (self.alive_scopes != null) {
                 pre_alive = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
             }
-            self.next_stmt_unreachable = false;
             let then_flow = etc_check_stmt(self, stmt.stmt_a);
-            let then_unreachable = self.next_stmt_unreachable;
             if (self.alive_scopes != null) {
                 then_alive = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
             }
             if (pre_alive != null) {
                 etc_alive_scope_stack_restore(self, pre_alive as VectorBase*);
             }
-            self.next_stmt_unreachable = false;
             let else_flow = etc_check_stmt(self, stmt.stmt_b);
-            let else_unreachable = self.next_stmt_unreachable;
             if (self.alive_scopes != null) {
                 else_alive = etc_alive_scope_stack_clone(self.alive_scopes as VectorBase*);
             }
@@ -572,13 +553,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             etc_alive_scope_stack_free(pre_alive);
             etc_alive_scope_stack_free(then_alive);
             etc_alive_scope_stack_free(else_alive);
-            if (pre_unreachable) {
-                self.next_stmt_unreachable = true;
-            } else if (stmt.stmt_b >= 0) {
-                self.next_stmt_unreachable = then_unreachable && else_unreachable;
-            } else {
-                self.next_stmt_unreachable = false;
-            }
         }
         ST_WHILE => {
             let cond_ty2 = etc_infer_expr(self, stmt.expr_a);
@@ -682,12 +656,10 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     etc_alive_state_vec_free(iteration2.backedge_states);
                     drop iteration2;
                 } else {
-                    let saved_unreachable_for = self.next_stmt_unreachable;
                     let saved_capture_for = self.loop_flow_capture_stack;
                     let saved_registered_for = self.registered_items;
                     self.registered_items = -1;
                     self.loop_flow_capture_stack = null;
-                    self.next_stmt_unreachable = false;
                     let unreachable_iteration = etc_check_loop_iteration(self, stmt.stmt_c, stmt.stmt_b);
                     etc_loop_flow_capture_free(unreachable_iteration.capture);
                     etc_alive_state_vec_free(unreachable_iteration.backedge_states);
@@ -695,7 +667,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     etc_alive_scope_stack_restore(self, pre_alive_for as VectorBase*);
                     self.loop_flow_capture_stack = saved_capture_for;
                     self.registered_items = saved_registered_for;
-                    self.next_stmt_unreachable = saved_unreachable_for;
                 }
             }
             etc_alive_scope_stack_free(pre_alive_for);
@@ -748,7 +719,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         if (pre_match_alive != null) {
                             etc_alive_scope_stack_restore(self, pre_match_alive as VectorBase*);
                         }
-                        self.next_stmt_unreachable = false;
                         if (iset_has(validated_pattern_ids, arm.pattern)) {
                             etc_bind_pattern_types(self, val_ty2 as Type*, arm);
                         }
@@ -791,7 +761,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     }
                     etc_alive_state_vec_free(fallthrough_states_match);
                     etc_alive_scope_stack_free(pre_match_alive);
-                    self.next_stmt_unreachable = false;
                 }
                 type_free(val_ty2 as Type*);
             }
@@ -853,7 +822,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                             if (pre_case_alive != null) {
                                 etc_alive_scope_stack_restore(self, pre_case_alive as VectorBase*);
                             }
-                            self.next_stmt_unreachable = false;
                             let arm_flow2 = etc_check_stmt(self, arm2.body);
                             if (ord(arm_flow2) != ord(FLOW_RETURNS)) {
                                 all_case_arms_return = false;
@@ -866,7 +834,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                             if (pre_case_alive != null) {
                                 etc_alive_scope_stack_restore(self, pre_case_alive as VectorBase*);
                             }
-                            self.next_stmt_unreachable = false;
                             let else_flow2 = etc_check_stmt(self, (stmt.case_else as CaseElse*).body);
                             if (all_case_arms_return && ord(else_flow2) == ord(FLOW_RETURNS)) {
                                 flow = FLOW_RETURNS;
@@ -894,7 +861,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                         }
                         etc_alive_state_vec_free(fallthrough_states_case);
                         etc_alive_scope_stack_free(pre_case_alive);
-                        self.next_stmt_unreachable = false;
                     }
                 }
                 type_free(val_ty3 as Type*);
@@ -911,6 +877,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
             self.loop_flow_capture_stack = null;
             let cleanup_guards: IntSet*? = null;
             let header_flow = FLOW_FALLTHROUGH;
+            let saved_header_suppress = self.suppress_liveness_diagnostics;
             let header_exit_index = -1;
             if (stmt.with_items != null) {
                 let items = stmt.with_items as VectorBase*;
@@ -934,6 +901,7 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     if (ord(init_flow) != ord(FLOW_FALLTHROUGH) && header_exit_index < 0) {
                         header_exit_index = i;
                         header_flow = init_flow;
+                        self.suppress_liveness_diagnostics = true;
                     }
                     if (init_has_try || ord(init_flow) != ord(FLOW_FALLTHROUGH)) {
                         header_can_exit = true;
@@ -958,7 +926,8 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                     }
                 }
             }
-            let body_flow = etc_check_stmt(self, stmt.stmt_a);
+            let body_flow = etc_check_stmt_from(self, stmt.stmt_a, header_exit_index < 0);
+            self.suppress_liveness_diagnostics = saved_header_suppress;
             // An exit from either form of cleanup targets the enclosing context.
             let exits = self.cleanup_exits;
             self.cleanup_exits = outer_exits;
@@ -1022,7 +991,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 }
             }
             flow = FLOW_RETURNS;
-            self.next_stmt_unreachable = true;
         }
         ST_DROP => {
             if (etc_is_rejected_local(self, stmt.name)) return FLOW_FALLTHROUGH;
@@ -1070,7 +1038,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 etc_diag_error(self, "TYP-0110", "'break' statement not within a loop", unit.path, stmt.span);
             } else {
                 etc_capture_exit(self, ST_BREAK);
-                self.next_stmt_unreachable = true;
                 flow = FLOW_STOPS;
             }
         }
@@ -1079,7 +1046,6 @@ func etc_check_stmt(self: ExpressionTypeChecker*, stmt_id: StmtId) -> StmtFlowKi
                 etc_diag_error(self, "TYP-0120", "'continue' statement not within a loop", unit.path, stmt.span);
             } else {
                 etc_capture_exit(self, ST_CONTINUE);
-                self.next_stmt_unreachable = true;
                 flow = FLOW_STOPS;
             }
         }

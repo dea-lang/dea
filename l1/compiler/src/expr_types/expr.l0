@@ -22,6 +22,7 @@ import sem_context;
 import signatures.tables;
 import symbols;
 import type_resolve.ref;
+import type_resolve.const_value;
 import types;
 import expr_types.convert;
 import expr_types.liveness;
@@ -83,11 +84,7 @@ func etc_infer_sizeof_intrinsic(self: ExpressionTypeChecker*, expr_id: ExprId, e
         return type_builtin_int();
     }
 
-    // Only the type is needed, even for a header slot that has no storage.
-    let guards = self.cleanup_header_guard_stack;
-    self.cleanup_header_guard_stack = null;
-    let arg_ty2 = etc_infer_expr(self, arg_id);
-    self.cleanup_header_guard_stack = guards;
+    let arg_ty2 = etc_infer_query_operand(self, arg_id, false);
     if (arg_ty2 == null) {
         return type_builtin_int();
     }
@@ -192,39 +189,37 @@ func etc_infer_is_intrinsic(self: ExpressionTypeChecker*, expr: ExprNode*) -> Ty
 }
 
 /**
- * Check a local use immediately or defer it until an enclosing length query resolves.
+ * Check an evaluated local read or forward it to the enclosing query.
  *
- * @param self Expression checker state.
+ * @param self Active checker.
  * @param expr Resolved local reference.
  */
-func etc_check_header_operand(self: ExpressionTypeChecker*, expr: ExprNode*) {
-    if (self.cleanup_header_guard_stack == null) return;
-    let pending = (self.cleanup_header_guard_stack as CleanupHeaderGuard*).pending_len_refs;
-    if (pending != null) {
-        ptr_vec_push(pending as VectorBase*, expr as void*);
-    } else {
-        etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
+func etc_check_value_use(self: ExpressionTypeChecker*, expr: ExprNode*) {
+    if (self.pending_value_uses != null) {
+        ptr_vec_push(self.pending_value_uses as VectorBase*, expr as void*);
+        return;
     }
+    etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
+    etc_check_local_read(self, expr);
 }
 
 /**
- * Infer a length operand once, checking header storage only for runtime lengths.
+ * Infer a query operand once and commit its reads only for runtime lengths.
  *
- * @param self Expression checker state.
- * @param arg Operand expression id.
- * @return Owned inferred operand type, or null on error.
+ * @param self Active checker.
+ * @param arg Operand identity.
+ * @param length Whether the result depends on the value for non-array types.
+ * @return Owned operand type, or null on error.
  */
-func etc_infer_len_operand(self: ExpressionTypeChecker*, arg: ExprId) -> Type*? {
-    if (self.cleanup_header_guard_stack == null) return etc_infer_expr(self, arg);
-    let guard = self.cleanup_header_guard_stack as CleanupHeaderGuard*;
-    let outer = guard.pending_len_refs;
+func etc_infer_query_operand(self: ExpressionTypeChecker*, arg: ExprId, length: bool) -> Type*? {
+    let outer = self.pending_value_uses;
     with (let pending = ptr_vec_create(2) => vec_free(pending)) {
-        guard.pending_len_refs = pending;
+        self.pending_value_uses = pending;
         let ty = etc_infer_expr(self, arg);
-        guard.pending_len_refs = outer;
-        if (ty == null || ord((ty as Type*).kind) != ord(TY_ARRAY)) {
+        self.pending_value_uses = outer;
+        if (length && (ty == null || ord((ty as Type*).kind) != ord(TY_ARRAY))) {
             for (let i = 0; i < vec_size(pending); i = i + 1) {
-                etc_check_header_operand(self, ptr_vec_get(pending, i) as ExprNode*);
+                etc_check_value_use(self, ptr_vec_get(pending, i) as ExprNode*);
             }
         }
         return ty;
@@ -249,7 +244,7 @@ func etc_infer_len_intrinsic(self: ExpressionTypeChecker*, expr_id: ExprId, expr
         return type_builtin_int();
     }
 
-    let arg_ty = etc_infer_len_operand(self, id_vec_get(args, 0));
+    let arg_ty = etc_infer_query_operand(self, id_vec_get(args, 0), true);
     if (arg_ty == null) {
         return type_builtin_int();
     }
@@ -378,6 +373,9 @@ func etc_infer_unary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNo
 func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNode*) -> Type*? {
     let left_ty = etc_infer_expr(self, expr.expr_a);
     let right_ty = etc_infer_expr(self, expr.expr_b);
+    if (expr.text_value == "&&" || expr.text_value == "||") {
+        etc_known_bool(self, expr.expr_a);
+    }
     if (left_ty == null || right_ty == null) {
         if (left_ty != null) type_free(left_ty as Type*);
         if (right_ty != null) type_free(right_ty as Type*);
@@ -1371,12 +1369,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
-                etc_check_header_operand(self, expr);
-                let alive = etc_alive_lookup(self, expr.text_value);
-                if (alive != null && (alive as int) == 0) {
-                    etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",
-                        unit.path, expr.span);
-                }
+                etc_check_value_use(self, expr);
                 etc_set_var_res(self, expr_id, VAR_RES_LOCAL);
                 let binding = etc_lookup_visible_local_symbol(self, expr.text_value);
                 if (binding != null && self.result.locals_result != null) {
@@ -1796,4 +1789,181 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
         }
     }
     return ty;
+}
+
+/**
+ * Evaluate a condition expression to a compile-time boolean for flow only.
+ *
+ * This helper follows source short-circuit reachability. A local reference only
+ * makes the condition dynamic when that reference is on an evaluated path.
+ *
+ * @param self Expression checker state.
+ * @param ctx Const-evaluation context.
+ * @param expr_id Condition expression.
+ * @return Known true, known false, or unknown.
+ */
+func etc_const_bool_flow_eval(self: ExpressionTypeChecker*, ctx: ConstEvalContext*, expr_id: ExprId) -> ConstBoolFlowKind {
+    if (expr_id < 0 || self.current_unit == null || self.current_env == null) {
+        return CONST_BOOL_UNKNOWN;
+    }
+    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
+    match (expr.kind) {
+        EX_PAREN => {
+            return etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+        }
+        EX_BOOL => {
+            if (expr.bool_value) return CONST_BOOL_TRUE;
+            return CONST_BOOL_FALSE;
+        }
+        EX_UNARY => {
+            if (expr.text_value != "!") {
+                return CONST_BOOL_UNKNOWN;
+            }
+            let inner = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+            if (ord(inner) == ord(CONST_BOOL_TRUE)) return CONST_BOOL_FALSE;
+            if (ord(inner) == ord(CONST_BOOL_FALSE)) return CONST_BOOL_TRUE;
+            return CONST_BOOL_UNKNOWN;
+        }
+        EX_BINARY => {
+            if (expr.text_value == "&&") {
+                let left = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+                if (ord(left) == ord(CONST_BOOL_FALSE)) return CONST_BOOL_FALSE;
+                if (ord(left) == ord(CONST_BOOL_TRUE)) {
+                    return etc_const_bool_flow_eval(self, ctx, expr.expr_b);
+                }
+                return CONST_BOOL_UNKNOWN;
+            }
+            if (expr.text_value == "||") {
+                let left2 = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+                if (ord(left2) == ord(CONST_BOOL_TRUE)) return CONST_BOOL_TRUE;
+                if (ord(left2) == ord(CONST_BOOL_FALSE)) {
+                    return etc_const_bool_flow_eval(self, ctx, expr.expr_b);
+                }
+                return CONST_BOOL_UNKNOWN;
+            }
+            return CONST_BOOL_UNKNOWN;
+        }
+        EX_VAR_REF => {
+            // A partial cleanup must use the declarations currently visible.
+            if (etc_expr_is_unqualified_local_ref(self, expr)) {
+                return CONST_BOOL_UNKNOWN;
+            }
+            if (etc_decl_scope_current(self) == null) {
+                // Startup revisits typed operands after local scopes have been popped.
+                let resolution = analysis_get_var_ref_resolution(self.result, self.current_module, expr_id);
+                if (resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) {
+                    return CONST_BOOL_UNKNOWN;
+                }
+            }
+        }
+        _ => {
+            return CONST_BOOL_UNKNOWN;
+        }
+    }
+
+    let value: ConstValue*? = null;
+    value = tr_const_eval_expr(ctx, self.current_env as ModuleEnv*, expr_id);
+    if (value == null) {
+        return CONST_BOOL_UNKNOWN;
+    }
+
+    let known = value as ConstValue*;
+    let result = CONST_BOOL_UNKNOWN;
+    if (ord(known.kind) == ord(CV_BOOL)) {
+        if (known.bool_value) {
+            result = CONST_BOOL_TRUE;
+        } else {
+            result = CONST_BOOL_FALSE;
+        }
+    }
+    tr_const_value_free(known);
+    return result;
+}
+
+/**
+ * Evaluate a condition to a compile-time boolean for flow only.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Condition expression.
+ * @return Known true, known false, or unknown.
+ */
+func etc_const_bool_flow(self: ExpressionTypeChecker*, expr_id: ExprId) -> ConstBoolFlowKind {
+    if (expr_id < 0 || self.current_unit == null || self.current_env == null) {
+        return CONST_BOOL_UNKNOWN;
+    }
+
+    with (let ctx = tr_const_eval_context_create(self.result.driver_state,
+          self.result.signatures as SignatureTables*, self.result.names as NameResolution*, self.result.diags) =>
+          tr_const_eval_context_free(ctx)) {
+        return etc_const_bool_flow_eval(self, ctx, expr_id);
+    }
+}
+
+/**
+ * Determine a Boolean gate without assuming a value for dynamic operands.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Operand controlling whether a later expression can run.
+ * @return The known result, or null if either result remains possible.
+ */
+func etc_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    let known = etc_compute_known_bool(self, expr_id);
+    analysis_set_known_bool(self.result, self.current_module, expr_id, known);
+    return known;
+}
+
+/**
+ * Determine a Boolean gate while retaining proofs for its evaluated operands.
+ *
+ * @param self Expression checker state.
+ * @param expr_id Operand controlling whether a later expression can run.
+ * @return Known result, or null when either result remains possible.
+ */
+func etc_compute_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    if (expr_id < 0) return null;
+    let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
+    match (expr.kind) {
+        EX_BOOL => { return expr.bool_value; }
+        EX_PAREN => { return etc_known_bool(self, expr.expr_a); }
+        EX_CAST => {
+            if (expr.type_ref != null) {
+                let target = expr.type_ref as TypeRef*;
+                if (target.name == "bool" && target.pointer_depth == 0 && !target.is_nullable) {
+                    return etc_known_bool(self, expr.expr_a);
+                }
+            }
+        }
+        EX_UNARY => {
+            if (expr.text_value == "!") {
+                let inner = etc_known_bool(self, expr.expr_a);
+                if (inner != null) return !(inner as bool);
+            }
+        }
+        EX_BINARY => {
+            let op = expr.text_value;
+            if (op != "&&" && op != "||" && op != "==" && op != "!=") return null;
+            let left = etc_known_bool(self, expr.expr_a);
+            if (op == "&&" || op == "||") {
+                // Either false operand forces AND, either true operand forces OR.
+                let decisive = op == "||";
+                if (left != null && (left as bool) == decisive) return decisive;
+                let right = etc_known_bool(self, expr.expr_b);
+                if (left != null || (right != null && (right as bool) == decisive)) return right;
+            } else if (left != null) {
+                let right = etc_known_bool(self, expr.expr_b);
+                if (right != null) {
+                    let equal = (left as bool) == (right as bool);
+                    if (op == "==") return equal;
+                    return !equal;
+                }
+            }
+        }
+        EX_VAR_REF => {
+            let known = etc_const_bool_flow(self, expr_id);
+            if (ord(known) == ord(CONST_BOOL_TRUE)) return true;
+            if (ord(known) == ord(CONST_BOOL_FALSE)) return false;
+        }
+        _ => {}
+    }
+    return null;
 }

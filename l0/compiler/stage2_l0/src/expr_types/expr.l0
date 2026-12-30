@@ -77,10 +77,10 @@ func etc_infer_sizeof_intrinsic(self: ExpressionTypeChecker*, expr_id: ExprId, e
     }
 
     // Only the type is needed, even for a header slot that has no storage.
-    let guards = self.cleanup_header_guard_stack;
-    self.cleanup_header_guard_stack = null;
+    let outer = self.type_only_operand;
+    self.type_only_operand = true;
     let arg_ty2 = etc_infer_expr(self, arg_id);
-    self.cleanup_header_guard_stack = guards;
+    self.type_only_operand = outer;
     if (arg_ty2 == null) {
         return type_builtin_int();
     }
@@ -204,6 +204,9 @@ func etc_infer_unary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNo
 func etc_infer_binary(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNode*) -> Type*? {
     let left_ty = etc_infer_expr(self, expr.expr_a);
     let right_ty = etc_infer_expr(self, expr.expr_b);
+    if (expr.text_value == "&&" || expr.text_value == "||") {
+        etc_known_bool(self, expr.expr_a);
+    }
     if (left_ty == null || right_ty == null) {
         if (left_ty != null) type_free(left_ty as Type*);
         if (right_ty != null) type_free(right_ty as Type*);
@@ -613,11 +616,9 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                 local_ty = etc_lookup_local(self, expr.text_value);
             }
             if (local_ty != null) {
-                etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
-                let alive = etc_alive_lookup(self, expr.text_value);
-                if (alive != null && (alive as int) == 0) {
-                    etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",
-                        unit.path, expr.span);
+                if (!self.type_only_operand) {
+                    etc_check_cleanup_header_ref(self, expr.text_value, expr.span);
+                    etc_check_local_read(self, expr);
                 }
                 etc_set_var_res(self, expr_id, VAR_RES_LOCAL);
                 ty = local_ty;

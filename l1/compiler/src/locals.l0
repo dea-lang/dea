@@ -82,7 +82,7 @@ struct LocalsResult {
     envs: VectorBase*;          // FunctionEnv*
     by_name: StringPtrMap*;     // string -> FunctionEnv*
     expr_bindings: StringPtrMap*; // module::ExprId -> borrowed LocalSymbol*
-    dead_statements: StringIntMap*; // module::StmtId -> proven unreachable branch
+    statement_flow: StringIntMap*; // Statement successors and reachable cleanup prefixes.
 }
 
 /**
@@ -209,7 +209,7 @@ func locals_free(self: LocalsResult*) {
     vec_free(self.envs);
     spm_free(self.by_name);
     spm_free(self.expr_bindings);
-    sim_free(self.dead_statements);
+    sim_free(self.statement_flow);
     drop self;
 }
 

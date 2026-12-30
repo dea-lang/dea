@@ -1,6 +1,6 @@
 # L1 Ownership and Memory Management Reference
 
-Version: 2026-12-29
+Version: 2026-12-30
 
 This document describes how ownership works in current Dea/L1 bootstrap builds, covering:
 
@@ -413,11 +413,15 @@ Current compiler behavior:
   (`TYP-0156`). Intrinsic `sizeof` and fixed-array `len` need only the operand type. In block cleanup a skipped nullable
   local starts as `null`. Reserving that slot leaves outer bindings visible to earlier header items and to the
   initializer of the new local
+- a type query leaves liveness unchanged. After `drop p`, intrinsic `sizeof(*p)` and fixed-array `len(*p)` require only
+  the type. Reading a string or slice length through `p` still requires a live pointer
 - a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active
 - a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop
   inside the `with` body. The jump carries the binding state at that return, including any changes made by cleanup. A
   dropped pointer stays dropped until revived
+- a surviving `continue` reaches the update even when the body is a single unbraced statement. A `continue` in that
+  update targets the enclosing loop and runs its update, including any required `drop`
 
 ## 9. Validation and Bug Reporting
 

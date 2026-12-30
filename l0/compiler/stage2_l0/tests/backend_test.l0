@@ -1190,9 +1190,68 @@ func test_backend_generate_ordered_operands() {
 }
 
 /**
+ * Count non-overlapping occurrences of one substring.
+ *
+ * @param text Text to scan.
+ * @param needle Substring to count.
+ * @return Occurrence count.
+ */
+func bt_count_substring(text: string, needle: string) -> int {
+    let count = 0;
+    let pos = 0;
+    while (true) {
+        let found = find_from_s(text, needle, pos);
+        if (found < 0) {
+            return count;
+        }
+        count = count + 1;
+        pos = found + len_s(needle);
+    }
+    return count;
+}
+
+/**
+ * Count marker calls and transfers within a single generated function.
+ *
+ * @param inline Whether to use inline registration instead of a cleanup block.
+ */
+func test_replacing_cleanup(inline: bool) {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources),
+          let cfg = log_config_create(LL_ERROR, false) => drop cfg,
+          let opts = cg_options_create() => cg_options_free(opts)) {
+        opts.emit_line_directives = false;
+        sv_push(filenames, "demo.l0");
+        let body = "return mark(0);";
+        for (let i = 6; i > 0; i = i - 1) {
+            let item = "with (let v" + int_to_string(i) + " = 0";
+            let operand = "return mark(" + int_to_string(i) + ")";
+            if (inline) {
+                body = item + " => " + operand + ") { " + body + " }";
+            } else {
+                body = item + ") { " + body + " } cleanup { " + operand + "; }";
+            }
+        }
+        sv_push(sources, "module demo; func mark(x: int) -> int { return x; } func probe() -> int { " +
+            body + " } func main() -> int { return probe(); }");
+        let result = bt_analyze_sources("demo", filenames, sources);
+        assert(!analysis_has_errors(result), "nested replacing returns must type-check");
+        let generated = backend_generate(result, opts, cfg);
+        let start = find_s(generated, "l0_demo_probe(void)\n{");
+        assert(start >= 0, "missing probe definition");
+        let code = slice_s(generated, start, find_from_s(generated, "\n}", start));
+        assert(bt_count_substring(code, "l0_demo_mark(") == 7, "evaluate each return operand once");
+        assert(bt_count_substring(code, "return ") == 1, "only the final transfer survives");
+        analysis_result_free(result);
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
+    test_replacing_cleanup(true);
+    test_replacing_cleanup(false);
     test_codegen_options_defaults();
     test_backend_generate_ordered_operands();
     test_scope_context_tracks_declared_and_owned_variables();

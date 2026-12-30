@@ -65,3 +65,18 @@ func main() -> int {
     if (initialized(slots) != null || calls != 2 || slots[0][0] != 9) return 2;
     return 0;
 }
+
+/**
+ * Follow the inner header jump to the enclosing loop.
+ *
+ * @param shared Caller-owned descriptors.
+ */
+func nested_update(shared: int[][]) {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    for (let n = 0; n < 1; shared[0] = view) {
+        n = 1;
+        if (n == 1) for (; true; break) with (let g = 0 => continue) {}
+        break;
+    }
+}

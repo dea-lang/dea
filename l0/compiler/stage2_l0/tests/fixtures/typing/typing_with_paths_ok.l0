@@ -136,6 +136,33 @@ func no_update() {
 }
 
 /**
+ * A skipped or already dropped slot still supplies its type during replay.
+ *
+ * @param v Optional pointer consumed on success.
+ * @return The size of the referent on success.
+ */
+func query_after_drop(v: int*?) -> int? {
+    with (let guard = 0 => seen = sizeof(*later), let later = v? => drop later) {}
+    return seen;
+}
+
+/**
+ * Exercise a dropped operand on a loop backedge and in a cleanup block.
+ *
+ * @return The number of bytes observed by the two queries.
+ */
+func query_update() -> int {
+    let p = new int(2);
+    drop p;
+    seen = 0;
+    for (let i = 0; i < 1; seen = seen + sizeof(*p)) {
+        i = 1;
+        with (let g = 0) { continue; } cleanup { seen = sizeof(*p); }
+    }
+    return seen;
+}
+
+/**
  * Verify successful and failed initializers with observable cleanup effects.
  *
  * @return Zero when all checks pass.
@@ -153,5 +180,8 @@ func main() -> int {
     if (query(null) != null || seen != sizeof(int)) return 7;
     if ((dead(null) as int) != 0) return 8;
     no_update();
+    if (query_after_drop(null) != null || seen != sizeof(int)) return 11;
+    if ((query_after_drop(new int(1)) as int) != sizeof(int)) return 12;
+    if (query_update() != 2 * sizeof(int)) return 13;
     return 0;
 }

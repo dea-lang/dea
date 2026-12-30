@@ -1,7 +1,7 @@
 # ADR-0012: Shared For-Header Control Flow, Liveness, and Cleanup Semantics
 
 - Decision date: 2026-06-22
-- Last edited: 2026-12-29
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -58,7 +58,10 @@ A failing header `?` leaves the current inline cleanup unregistered. A completed
 cleanup before leaving. Each initializer sees only the preceding header declarations and outer bindings. Cleanup
 resolves names against the entire header, even when a declaration was skipped. Inline cleanup needs a completed
 declaration to read, assign or drop the variable. Block cleanup can also access a reserved nullable slot, initially
-`null`. A type-only operand needs no initialized storage in either cleanup form.
+`null`. A type-only operand requires a valid type even when storage is unavailable or the binding has been dropped.
+Intrinsic `sizeof` and L1 fixed-array `len` neither read nor revive the binding. The same rule holds in ordinary
+expressions, in both cleanup forms and when rechecking liveness. Runtime lengths and ordinary function arguments still
+evaluate their operands.
 
 L0 Stage 1 is the semantic oracle for this shared behavior. The self-hosted analyzers and backends preserve the same
 observable control-flow, liveness, and cleanup contract.
@@ -96,6 +99,7 @@ observable control-flow, liveness, and cleanup contract.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md][cleanup-flow]
 - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md][cleanup-branches]
 - [work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md][cleanup-operands]
 - [work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md][cleanup-reachability]
@@ -117,6 +121,7 @@ observable control-flow, liveness, and cleanup contract.
 
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
 [cleanup-branches]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-branches-bindings-and-loop-updates-noref.md
+[cleanup-flow]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md
 [cleanup-operands]: ../../work/plans/bug-fixes/closed/2026-12-29-shared-cleanup-operand-and-header-reachability-noref.md
 [cleanup-reachability]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-with-cleanup-reachability-noref.md
 [cleanup-targets]: ../../work/plans/bug-fixes/closed/2026-12-28-shared-cleanup-loop-targets-and-propagation-noref.md

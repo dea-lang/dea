@@ -169,3 +169,26 @@ def test_nested_control_flow_executes(tmp_path, write_l0_file, search_paths, com
     success, stdout, stderr = compile_and_run(c_code, tmp_path)
     assert success, stderr
     assert stdout.strip().splitlines()[-1] == "1"
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_replacing_cleanup_emits_one_exit(analyze_single, inline):
+    """Emit each pending operand once and only the surviving return."""
+    body = "return mark(0);"
+    for index in range(6, 0, -1):
+        operand = f"return mark({index})"
+        if inline:
+            body = f"with (let v{index} = 0 => {operand}) {{ {body} }}"
+        else:
+            body = f"with (let v{index} = 0) {{ {body} }} cleanup {{ {operand}; }}"
+    result = analyze_single("demo", f"""
+        module demo;
+        func mark(x: int) -> int {{ return x; }}
+        func probe() -> int {{ {body} }}
+        func main() -> int {{ return probe(); }}
+    """)
+    assert not result.has_errors(), result.diagnostics
+    generated = Backend(result).generate()
+    probe = generated.split("l0_demo_probe(void)\n{", 1)[1].split("\n}", 1)[0]
+    assert probe.count("l0_demo_mark(") == 7
+    assert probe.count("return ") == 1

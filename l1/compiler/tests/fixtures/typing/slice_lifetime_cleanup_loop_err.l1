@@ -70,3 +70,18 @@ func backedge(shared: int[][], gate: bool?) -> int? {
     }
     return 0;
 }
+
+/**
+ * Follow the inner header jump to the enclosing loop.
+ *
+ * @param shared Caller-owned descriptors.
+ */
+func nested_update(shared: int[][]) {
+    let a: int[1] = [1];
+    let view: int[] = a;
+    for (let n = 0; n < 1; shared[0] = view) {
+        n = 1;
+        if (n == 1) for (; true; continue) with (let g = 0 => continue) {}
+        break;
+    }
+}

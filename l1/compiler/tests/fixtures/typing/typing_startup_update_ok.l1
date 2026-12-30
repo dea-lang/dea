@@ -25,6 +25,11 @@ func init() -> int {
     for (let i = 0; i < 1; i = later) {
         with (let guard = 0 => break) { continue; }
     }
+    for (let n = 0; n < 1; n = later) {
+        n = 1;
+        if (n == 1) for (; true; break) with (let g = 0 => continue) {}
+        break;
+    }
     return 7;
 }
 

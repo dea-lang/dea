@@ -126,13 +126,16 @@ class ExpressionLiveness:
             return stmt.cond is not None and self._expr_contains_try(stmt.cond, reachable_only)
         return False
 
+    def _check_local_read(self, expr: VarRef) -> None:
+        """Check a resolved value read on the current incoming path."""
+        if self.state._lookup_alive(expr.name) is False:
+            self.state._error(expr, f"[TYP-0150] use of dropped variable '{expr.name}'")
+
     def _check_expr_liveness(self, expr: Expr) -> None:
         """Replay only local-variable use checks for an already typed expression."""
         if isinstance(expr, VarRef):
             if self.state.analysis.var_ref_resolution.get(id(expr)) is VarRefResolution.LOCAL:
-                alive = self.state._lookup_alive(expr.name)
-                if alive is False:
-                    self.state._error(expr, f"[TYP-0150] use of dropped variable '{expr.name}'")
+                self._check_local_read(expr)
             return
         if isinstance(expr, UnaryOp):
             self._check_expr_liveness(expr.operand)
@@ -140,6 +143,8 @@ class ExpressionLiveness:
             self._check_expr_liveness(expr.left)
             self._check_expr_liveness(expr.right)
         elif isinstance(expr, CallExpr):
+            if expr.bare_callee_name() == "sizeof":
+                return
             self._check_expr_liveness(expr.callee)
             for arg in expr.args:
                 self._check_expr_liveness(arg)

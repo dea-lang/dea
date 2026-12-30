@@ -153,6 +153,8 @@ same sample runs in `make test`. The complete sweep runs in L0 `make test-extend
 make test-native-fixtures FULL=1
 make test-native-fixtures FIXTURE=ok_main
 make test-native-fixtures FIXTURE=runtime_checks
+make test-native-fixtures FIXTURE=cleanup_matrix
+make test-native-fixtures FIXTURE=cleanup_matrix/depth_inline_12
 make test-native-fixtures FIXTURE=typing/slice_lifetime_ok.l1 FULL=1  # from l1/
 ```
 
@@ -167,6 +169,12 @@ providers. Add `FULL=1` to run a selected executable in all three modes. To repe
 `../.venv/bin/python compiler/stage2_l0/scripts/run_native_fixtures.py --target L0-stage2 --fixture ok_main` from `l0/`
 (use `L0-stage1` for Python). Use `../.venv/Scripts/python.exe` on Windows. Set `L0_CC` or `L1_CC` to choose the C
 compiler. For L1, keep `L1_RUNTIME_CC` compatible with the selected toolchain.
+
+The unfiltered full sweep generates cleanup cases in temporary directories private to each compiler. It batches runnable
+functions, checks the generated C for repeated return operands before compiling it, checks ownership traces and isolates
+programs with expected errors. The sample and named inventory fixtures skip this sweep. Use `FIXTURE=cleanup_matrix` for
+the whole group or append the reported case name after a slash. To repeat a failure on just one compiler, pass the
+printed `--target` and `--fixture` arguments to that level's native fixture script.
 
 When adding or changing a typing or semantics fixture, update the matching inventory in
 [l0/compiler/stage2_l0/tests/fixtures/native.toml](l0/compiler/stage2_l0/tests/fixtures/native.toml) or

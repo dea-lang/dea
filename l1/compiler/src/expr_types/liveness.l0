@@ -498,6 +498,20 @@ func etc_whole_local_target(self: ExpressionTypeChecker*, expr_id: ExprId) -> st
     return expr.text_value;
 }
 
+/**
+ * Check a resolved value read against the incoming path's live bindings.
+ *
+ * @param self Active checker.
+ * @param expr Local reference requiring a value.
+ */
+func etc_check_local_read(self: ExpressionTypeChecker*, expr: ExprNode*) {
+    let alive = etc_alive_lookup(self, expr.text_value);
+    if (alive != null && (alive as int) == 0) {
+        etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",
+            (self.current_unit as DriverUnit*).path, expr.span);
+    }
+}
+
 /** Replay local-variable use checks without repeating expression semantics. */
 func etc_check_expr_liveness(self: ExpressionTypeChecker*, expr_id: ExprId) {
     if (expr_id < 0) {
@@ -505,14 +519,12 @@ func etc_check_expr_liveness(self: ExpressionTypeChecker*, expr_id: ExprId) {
     }
     let unit = self.current_unit as DriverUnit*;
     let expr = expr_arena_get(unit.parse_result.expr_arena, expr_id);
+    if (ord(expr.kind) == ord(EX_CALL) &&
+        analysis_is_unevaluated_call(self.result, self.current_module, expr_id)) return;
     if (ord(expr.kind) == ord(EX_VAR_REF)) {
         let resolution = analysis_get_var_ref_resolution(self.result, self.current_module, expr_id);
         if (resolution != null && (resolution as int) == ord(VAR_RES_LOCAL)) {
-            let alive = etc_alive_lookup(self, expr.text_value);
-            if (alive != null && (alive as int) == 0) {
-                etc_diag_error(self, "TYP-0150", "use of dropped variable '" + expr.text_value + "'",
-                    unit.path, expr.span);
-            }
+            etc_check_local_read(self, expr);
         }
         return;
     }

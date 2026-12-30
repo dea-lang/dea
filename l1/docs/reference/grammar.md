@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-29
+Version: 2026-12-30
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -778,8 +778,8 @@ Notes:
 - Calls to `sizeof`, `ord`, `is`, `len`, and `slice` are parsed as ordinary function calls. Semantic analysis then
   resolves whether the callee is one of the implicit `dea` prelude symbols or an ordinary user-defined function.
 - Intrinsic `sizeof(expr)` and `len(array)` check the operand's type without evaluating it. A nested `?` cannot
-  propagate. Intrinsic `len` evaluates slices and strings. Ordinary calls through a shadowing name evaluate their
-  arguments.
+  propagate. After dropping `p: int[3]*`, both `sizeof(*p)` and `len(*p)` remain valid. The latter is 3. Intrinsic `len`
+  evaluates slices and strings. Ordinary calls through a shadowing name evaluate their arguments.
 - `len(x)` returns the `int` length of a fixed array, slice, or string. `slice(x)`, `slice(x, start)`, and
   `slice(x, start, count)` build a `T[]` view over a fixed array or slice; the third argument is `count`, not an end
   index. Check the original integer values of `start` and `count` against the base length and remaining length,

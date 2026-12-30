@@ -37,3 +37,4 @@
 | [0033](0033-mutable-pointer-invariance.md)                                        | Mutable Pointer Invariance                                          | Accepted               |
 | [0034](0034-optional-unwrap-before-payload-conversion.md)                         | Optional Unwrap Before Payload Conversion                           | Accepted               |
 | [0035](0035-writable-storage.md)                                                  | Writable Storage and Assignment Targets                             | Accepted               |
+| [0036](0036-shared-flow-facts-and-cleanup-composition.md)                         | Shared Flow Facts and Cleanup Composition                           | Accepted               |

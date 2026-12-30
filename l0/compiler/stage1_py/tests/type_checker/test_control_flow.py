@@ -8,6 +8,7 @@ Tests for control flow edge cases: break/continue validation and loop codegen.
 import pytest
 
 from conftest import has_error_code
+from l0_check_state import CheckerState
 
 
 # ============================================================================
@@ -1249,6 +1250,9 @@ def test_cleanup_type_query_needs_no_header_storage(analyze_single, operand, err
     ("null", "seen = *p", "TYP-0150"),
     ("continue", "seen = *p", "TYP-0150"),
     ("break", "seen = true", "TYP-0311"),
+    ("continue", "seen = true", "TYP-0311"),
+    ("continue", "seen = sizeof(*p)", None),
+    ("break", "seen = sizeof(*p)", None),
 ])
 def test_cleanup_controls_update_liveness(analyze_single, cleanup, update, error):
     """A dead update still receives ordinary type checks.
@@ -1335,6 +1339,7 @@ def test_with_header_return_skips_body_exits(analyze_single):
                         with (return 1 => null) {
                             drop p;
                             return 2;
+                            return 3;
                         }
                     }
                 }
@@ -1344,7 +1349,7 @@ def test_with_header_return_skips_body_exits(analyze_single):
         }
     """)
     assert not result.has_errors(), result.diagnostics
-    assert sum("TYP-0030" in d.message for d in result.diagnostics) == 1
+    assert [d.message[:10] for d in result.diagnostics] == ["[TYP-0030]"]
 
 
 @pytest.mark.parametrize(("module", "count"), [
@@ -1366,3 +1371,33 @@ def test_with_cleanup_paths(analyze_single, stage1_root, module, count):
     for diagnostic, (line, code) in zip(sorted(result.diagnostics, key=lambda d: d.line), expected):
         assert diagnostic.line == line and f"[{code}]" in diagnostic.message, diagnostic
         assert diagnostic.kind == ("warning" if code in ("TYP-0021", "TYP-0025") else "error")
+
+
+@pytest.mark.parametrize("operand, errors", [
+    ("sizeof(*p)", []),
+    ("sizeof(sizeof(*p))", []),
+    ("sizeof(*p) + *p", ["TYP-0150"]),
+    ("sizeof(*p + true)", ["TYP-0170"]),
+])
+def test_query_after_drop(analyze_single, operand, errors):
+    """Type-only operands retain type errors and leave sibling value uses intact."""
+    result = analyze_single("main", f"""
+        module main;
+        func probe() -> int {{
+            let p = new int(0);
+            drop p;
+            return {operand};
+        }}
+    """)
+    assert [d.message[1:9] for d in result.diagnostics] == errors
+
+
+def test_liveness_join_is_order_independent_and_stable(analyze_single):
+    """Replay a settled join without changing any input binding state."""
+    state = CheckerState(analyze_single("main", "module main; func f() {}"))
+    left = [{"p": True, "q": False}]
+    right = [{"p": False, "q": True}]
+    joined = state._meet_alive_state(left, right)
+    assert joined == state._meet_alive_state(right, left) == [{"p": False, "q": False}]
+    assert state._meet_alive_state(joined, left, right) == joined
+    assert left[0]["p"] and right[0]["q"]

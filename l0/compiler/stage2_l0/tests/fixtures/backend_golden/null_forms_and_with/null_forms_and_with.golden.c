@@ -63,7 +63,6 @@ l0_int l0_main_helper(void)
             {
                 return 2;
             }
-            return l0_ret_1;
         }
     }
 }

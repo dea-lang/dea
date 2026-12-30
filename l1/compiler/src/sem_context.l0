@@ -295,6 +295,39 @@ func analysis_cleanup_key(module_name: string, stmt_id: StmtId, registered: int)
 }
 
 /**
+ * Select the metadata for an inline prefix. A complete header uses the ordinary context.
+ *
+ * @param self Analysis result containing typed prefixes.
+ * @param key Cleanup identity including the registration count.
+ * @return Expression context used while typing this prefix.
+ */
+func analysis_cleanup_context(self: AnalysisResult*, key: string) -> string {
+    if (sim_has(self.var_ref_resolution, key)) return key;
+    return "";
+}
+
+/**
+ * Record an incoming cleanup edge independently of the presence of type metadata.
+ *
+ * @param self Analysis result.
+ * @param key Cleanup identity including the registration count.
+ */
+func analysis_record_cleanup(self: AnalysisResult*, key: string) {
+    if (self.locals_result != null) sim_put((self.locals_result as LocalsResult*).statement_flow, key, 1);
+}
+
+/**
+ * Check whether any settled path runs cleanup with this many registered items.
+ *
+ * @param self Analysis result.
+ * @param key Cleanup identity including the registration count.
+ * @return Whether this prefix is reachable.
+ */
+func analysis_reaches_cleanup(self: AnalysisResult*, key: string) -> bool {
+    return self.locals_result != null && sim_has((self.locals_result as LocalsResult*).statement_flow, key);
+}
+
+/**
  * Build an expression key in the active cleanup context.
  *
  * @param self Analysis result selecting the context.
@@ -306,6 +339,51 @@ func analysis_context_expr_key(self: AnalysisResult*, module_name: string, expr_
     let key = analysis_expr_key(module_name, expr_id);
     if (self.expression_context != "") return key + "@" + self.expression_context;
     return key;
+}
+
+/**
+ * Successors accumulate across reachable visits in the same source context.
+ */
+enum StatementReach {
+    REACH_DEAD;
+    REACH_TRANSFER;
+    REACH_NEXT;
+}
+
+/**
+ * Join a settled visit with any prior visits to this statement.
+ *
+ * @param self Analysis owning the active cleanup context.
+ * @param module_name Defining module.
+ * @param id Statement identity.
+ * @param reach Whether this visit enters the statement and can reach its successor.
+ */
+func analysis_record_reach(self: AnalysisResult*, module_name: string, id: StmtId, reach: StatementReach) {
+    if (self.locals_result == null || id < 0) return;
+    let facts = (self.locals_result as LocalsResult*).statement_flow;
+    let key = analysis_context_expr_key(self, module_name, id);
+    let previous = sim_get(facts, key);
+    if (previous == null || (previous as int) < ord(reach)) sim_put(facts, key, ord(reach));
+}
+
+/**
+ * Read the settled control flow in the current cleanup prefix.
+ *
+ * @param self Analysis result.
+ * @param module_name Defining module.
+ * @param id Statement identity or a missing optional statement.
+ * @return Fallthrough for absent or unchecked nodes, otherwise the recorded reach.
+ */
+func analysis_statement_reach(self: AnalysisResult*, module_name: string, id: StmtId) -> StatementReach {
+    if (id >= 0 && self.locals_result != null) {
+        let facts = (self.locals_result as LocalsResult*).statement_flow;
+        let reach = sim_get(facts, analysis_context_expr_key(self, module_name, id));
+        if (reach != null) {
+            if ((reach as int) == ord(REACH_DEAD)) return REACH_DEAD;
+            if ((reach as int) == ord(REACH_TRANSFER)) return REACH_TRANSFER;
+        }
+    }
+    return REACH_NEXT;
 }
 
 /**
@@ -375,9 +453,49 @@ func analysis_set_known_bool(self: AnalysisResult*, module_name: string, expr_id
  */
 func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
     let value = sim_get(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool");
-    if (value == null) value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id) + "::bool");
     if (value == null || (value as int) == 2) return null;
     return (value as int) == 1;
+}
+
+/**
+ * Look for propagation after typing has identified unevaluated operands.
+ *
+ * @param self Analysis with the selected cleanup context.
+ * @param module_name Module owning the expression.
+ * @param arena Expression arena.
+ * @param expr_id Expression id to walk.
+ * @param reachable_only Exclude short-circuited operands for exit replay. Header guards cover all emitted branches.
+ * @return Whether a matching propagation operator exists.
+ */
+func analysis_contains_try(self: AnalysisResult*, module_name: string, arena: ExprArena*,
+                           expr_id: ExprId, reachable_only: bool) -> bool {
+    if (expr_id < 0) {
+        return false;
+    }
+    let expr = expr_arena_get(arena, expr_id);
+    if (ord(expr.kind) == ord(EX_TRY)) {
+        return true;
+    }
+    if (ord(expr.kind) == ord(EX_CALL) &&
+        analysis_is_unevaluated_call(self, module_name, expr_id)) return false;
+    if (analysis_contains_try(self, module_name, arena, expr.expr_a, reachable_only)) return true;
+    if (analysis_contains_try(self, module_name, arena, expr.expr_b, reachable_only)) {
+        if (reachable_only && ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
+            let gate = analysis_get_known_bool(self, module_name, expr.expr_a);
+            return gate == null || (gate as bool) == (expr.text_value == "&&");
+        }
+        return true;
+    }
+    if (analysis_contains_try(self, module_name, arena, expr.expr_c, reachable_only)) return true;
+    if (expr.ids != null) {
+        let ids = expr.ids as VectorBase*;
+        for (let i = 0; i < vec_size(ids); i = i + 1) {
+            if (analysis_contains_try(self, module_name, arena, id_vec_get(ids, i), reachable_only)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /**

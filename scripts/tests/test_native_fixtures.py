@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.dea_tooling import native_fixtures as native
+from scripts.dea_tooling.cleanup_cases import cleanup_cases
 
 
 @pytest.fixture
@@ -368,3 +369,69 @@ def test_runtime_modes_share_inputs_and_isolate_outputs(tree: Path, target: nati
         futures = native.submit_runtime(pool, target, tree, tmp_path, ".l1")
     assert [future.result() for future in futures] == [4, 3, 2, 1]
     assert len(set(directories.values())) == 4
+
+
+@pytest.mark.parametrize(("l1", "total", "negative"), [(False, 58, 8), (True, 68, 12)])
+def test_generated_selection(l1, total, negative):
+    """Check the complete level-specific set and exact, bounded selectors."""
+    cases = cleanup_cases(l1=l1)
+    assert len(cases) == len({case.name for case in cases}) == total
+    assert sum(bool(case.error) for case in cases) == negative
+    assert all(case.source.count("@") == bool(case.error) for case in cases)
+    assert any("direct" in case.name for case in cases) == l1
+    assert native.select_cleanup(cases, False, None) == []
+    assert native.select_cleanup(cases, True, "entry") == []
+    assert native.select_cleanup(cases, True, None) == native.select_cleanup(cases, False, "cleanup_matrix") == cases
+    assert native.select_cleanup(cases, True, "cleanup_matrix/" + cases[0].name) == cases[:1]
+    with pytest.raises(ValueError, match="unknown generated case"):
+        native.select_cleanup(cases, False, "cleanup_matrix/missing")
+
+
+def test_generated_isolation(tree, target, monkeypatch):
+    """Batch accepted cases per compiler and keep rejected programs isolated."""
+    controls = cleanup_cases(l1=True)
+    calls = []
+
+    def record(tool, fixtures, scratch, suffix, cases):
+        calls.append((tool.label, scratch, [case.name for case in cases]))
+        return 0
+
+    monkeypatch.setattr(sys, "argv", ["native", "--fixture", "cleanup_matrix"])
+    monkeypatch.setattr(native, "check_cleanup", record)
+    targets = [replace(target, cc=sys.executable, label=label) for label in ("one", "two")]
+    assert native.run(targets, tree, ".l1", generated=controls) == 0
+    assert len({path for _, path, _ in calls}) == 2
+    for tool in targets:
+        groups = [names for label, _, names in calls if label == tool.label]
+        assert [len(names) for names in groups] == [1] * 12 + [56]
+        assert sorted(name for group in groups for name in group) == sorted(case.name for case in controls)
+
+
+def test_generated_failure_identifies_control(tree, target, monkeypatch, tmp_path):
+    """A failed executable names the matching control and includes reproducible source."""
+    cases = cleanup_cases(l1=False)[:2]
+
+    def fail_run(tool, key, phase, cwd, args, **kwargs):
+        if phase == "run":
+            raise native.fail_phase(tool, key, phase, subprocess.CompletedProcess(["run"], 2, b"", b""), "expected 0")
+
+    monkeypatch.setattr(native, "invoke", fail_run)
+    with pytest.raises(native.Failure) as failure:
+        native.check_cleanup(target, tree, tmp_path, ".l0", cases)
+    message = str(failure.value)
+    assert "status 2: expected 0" in message
+    assert cases[1].source in message
+    assert f"--target {target.label} --fixture cleanup_matrix/{cases[1].name}" in message
+
+
+def test_generated_growth_counts_function_body():
+    """Exclude prototypes and unrelated functions and reject duplicated subtrees."""
+    case = next(c for c in cleanup_cases(l1=False) if c.depth)
+    header = f"int demo_{case.name}(void)"
+    body = "\n".join(f"    demo_mark({i});" for i in range(case.depth + 1))
+    code = f"{header};\n{header}\n{{\n{body}\n    return 1;\n}}\nint other(void) {{ return demo_mark(1); }}"
+    native.check_growth(code, [case])
+    with pytest.raises(native.Failure, match="expected 4 marks and 1 return, got 8 and 1"):
+        native.check_growth(code.replace(body, body + body), [case])
+    with pytest.raises(native.Failure, match="got 4 and 2"):
+        native.check_growth(code.replace("return 1;", "return 1; return 2;"), [case])

@@ -15,7 +15,6 @@ import expr_types.convert;
 import expr_types.lookup;
 import expr_types.patterns;
 import expr_types.state;
-import expr_types.stmt;
 import locals;
 import name_resolver.state;
 import sem_context;
@@ -232,7 +231,7 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
     } else {
         startup_expr(self, expr.expr_a, path);
         if (ord(expr.kind) == ord(EX_BINARY) && (expr.text_value == "&&" || expr.text_value == "||")) {
-            let left = etc_known_bool(checker, expr.expr_a);
+            let left = analysis_get_known_bool(checker.result, checker.current_module, expr.expr_a);
             if (left != null && (left as bool) == (expr.text_value == "||")) return;
         }
         startup_expr(self, expr.expr_b, path);
@@ -258,23 +257,20 @@ func startup_expr(self: StartupCheck*, id: ExprId, path: string) {
 func startup_inline_cleanup(self: StartupCheck*, owner: StmtId, items: VectorBase*, registered: int, path: string) {
     let result = self.checker.result;
     let saved = result.expression_context;
-    result.expression_context = "";
     let key = analysis_cleanup_key(self.checker.current_module, owner, registered);
-    if (sim_has(result.var_ref_resolution, key)) result.expression_context = key;
+    result.expression_context = analysis_cleanup_context(result, key);
     for (let i = registered - 1; i >= 0; i = i - 1) {
         let item = ptr_vec_get(items, i) as WithItem*;
         if (!item.has_cleanup) continue;
         startup_stmt(self, item.cleanup_stmt, path);
-        let cleanup_node = stmt_arena_get((self.checker.current_unit as DriverUnit*).parse_result.stmt_arena,
-            item.cleanup_stmt);
-        if (ord(cleanup_node.kind) == ord(ST_RETURN) || ord(cleanup_node.kind) == ord(ST_BREAK) ||
-            ord(cleanup_node.kind) == ord(ST_CONTINUE)) break;
+        let reach = analysis_statement_reach(result, self.checker.current_module, item.cleanup_stmt);
+        if (ord(reach) == ord(REACH_TRANSFER)) break;
     }
     result.expression_context = saved;
 }
 
 /**
- * Visit reachable header statements, the body and every typed cleanup prefix.
+ * Visit reachable header statements, the body and every reachable cleanup prefix.
  *
  * @param self Current startup traversal.
  * @param owner With statement identity.
@@ -292,9 +288,8 @@ func startup_with(self: StartupCheck*, owner: StmtId, stmt: StmtNode*, path: str
         let item = ptr_vec_get(items, i) as WithItem*;
         startup_stmt(self, item.init, path);
         registered = i + 1;
-        let init = stmt_arena_get((self.checker.current_unit as DriverUnit*).parse_result.stmt_arena, item.init);
-        if (ord(init.kind) == ord(ST_RETURN) || ord(init.kind) == ord(ST_BREAK) ||
-            ord(init.kind) == ord(ST_CONTINUE)) {
+        let reach = analysis_statement_reach(result, self.checker.current_module, item.init);
+        if (ord(reach) == ord(REACH_TRANSFER)) {
             stopped = true;
             break;
         }
@@ -303,11 +298,10 @@ func startup_with(self: StartupCheck*, owner: StmtId, stmt: StmtNode*, path: str
     if (stmt.stmt_b >= 0) {
         startup_stmt(self, stmt.stmt_b, path);
     } else {
-        for (let prefix = 0; prefix < registered; prefix = prefix + 1) {
+        for (let prefix = 0; prefix <= registered; prefix = prefix + 1) {
             let key = analysis_cleanup_key(self.checker.current_module, owner, prefix);
-            if (sim_has(result.var_ref_resolution, key)) startup_inline_cleanup(self, owner, items, prefix, path);
+            if (analysis_reaches_cleanup(result, key)) startup_inline_cleanup(self, owner, items, prefix, path);
         }
-        startup_inline_cleanup(self, owner, items, registered, path);
     }
     result.expression_context = saved;
 }
@@ -324,8 +318,7 @@ func startup_with(self: StartupCheck*, owner: StmtId, stmt: StmtNode*, path: str
 func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
     if (id < 0) return;
     let checker = self.checker;
-    let locals = checker.result.locals_result as LocalsResult*;
-    if (sim_has(locals.dead_statements, etc_key(checker.current_module, id))) return;
+    if (ord(analysis_statement_reach(checker.result, checker.current_module, id)) == ord(REACH_DEAD)) return;
     let stmt = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, id);
     if (ord(stmt.kind) == ord(ST_WITH)) {
         startup_with(self, id, stmt, path);
@@ -333,11 +326,7 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
     }
     if (ord(stmt.kind) == ord(ST_FOR)) {
         startup_stmt(self, stmt.stmt_a, path);
-        if (stmt.stmt_a >= 0) {
-            let init = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, stmt.stmt_a);
-            if (ord(init.kind) == ord(ST_RETURN) || ord(init.kind) == ord(ST_BREAK) ||
-                ord(init.kind) == ord(ST_CONTINUE)) return;
-        }
+        if (ord(analysis_statement_reach(checker.result, checker.current_module, stmt.stmt_a)) != ord(REACH_NEXT)) return;
         startup_expr(self, stmt.expr_a, path);
         startup_stmt(self, stmt.stmt_c, path);
         startup_stmt(self, stmt.stmt_b, path);
@@ -353,9 +342,7 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
         for (let i = 0; i < vec_size(ids); i = i + 1) {
             let child_id = id_vec_get(ids, i);
             startup_stmt(self, child_id, path);
-            let child = stmt_arena_get((checker.current_unit as DriverUnit*).parse_result.stmt_arena, child_id);
-            if (ord(child.kind) == ord(ST_RETURN) || ord(child.kind) == ord(ST_BREAK) ||
-                ord(child.kind) == ord(ST_CONTINUE)) break;
+            if (ord(analysis_statement_reach(checker.result, checker.current_module, child_id)) != ord(REACH_NEXT)) break;
         }
     }
     if (stmt.match_arms != null) {

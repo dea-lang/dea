@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-12-29
+Version: 2026-12-30
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -566,7 +566,8 @@ Notes:
 - Plain identifiers like `sizeof(Point)` parse as `Expr`; the type checker resolves whether `Point` refers to a type or
   variable.
 - `sizeof(expr)` checks the operand's type without evaluating it. In `sizeof(maybe()?)`, the call and propagation never
-  run.
+  run. For a pointer `p`, `sizeof(*p)` is valid after `drop p` because the referent type remains known. An adjacent
+  evaluated `*p` still requires a live pointer.
 - Only bare `sizeof(T)`, `sizeof(expr)` and `ord(enum_value)` calls invoke intrinsics. The names `sizeof` and `ord` are
   reserved in module declarations, including extern functions, enum variants, type aliases and top-level `let`. They
   remain ordinary identifiers in module paths, parameters, locals, pattern bindings and fields.

@@ -86,7 +86,7 @@ class CheckerState:
         self._alive_scopes: list[dict[str, bool]] = []  # definite liveness (True=usable)
         self._return_paths: bool = False  # does current path guarantee a return?
         self._breakable_loop_depth: int = 0  # depth of loops allowing 'break'/'continue'
-        self._next_stmt_unreachable: bool = False  # is next statement unreachable?
+        self._type_only_operand = False
         self._suppress_diagnostics: bool = False
         self._suppress_liveness_diagnostics: bool = False
         self._liveness_diagnostics_only: bool = False

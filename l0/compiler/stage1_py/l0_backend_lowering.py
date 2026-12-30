@@ -25,7 +25,7 @@ class Lowering:
     lifetime: ValueLifetime
     state: BackendState
 
-    def _emit_cleanup_for_return(self, returned_var: str | None = None, pending: str | None = None) -> None:
+    def _emit_cleanup_for_return(self, returned_var: str | None = None, pending: str | None = None) -> bool:
         """Emit cleanup logic for a return statement.
 
         Walks up scope chain, executes any with-statement cleanup data,
@@ -37,24 +37,21 @@ class Lowering:
         Args:
             returned_var: Mangled name of the slot moved to the return value.
             pending: Saved return value to release if a cleanup overrides the exit.
+
+        Returns:
+            Whether the original return still needs to be emitted.
         """
         scope = self.state._current_scope
         while scope is not None:
-            if (
-                    (scope.with_cleanup_block is not None or scope.with_cleanup_inline)
-                    and not scope.with_cleanup_in_progress
-            ):
-                scope.with_cleanup_in_progress = True
-                try:
-                    self._emit_with_cleanup_from_scope(scope, self.state.current_module, pending)
-                finally:
-                    scope.with_cleanup_in_progress = False
+            if not self._emit_with_cleanup_from_scope(scope, self.state.current_module, pending):
+                return False
             for var_name, var_type in reversed(scope.owned_vars):
                 if var_name == returned_var:
                     continue  # Don't clean the return value
                 if self.state.analysis.has_arc_data(var_type):
                     self.lifetime._emit_value_cleanup(var_name, var_type)
             scope = scope.parent
+        return True
 
     def _emit_loop_exit(self, *, is_break: bool) -> None:
         """Clean through the nearest lexical loop body and jump to its label.
@@ -70,8 +67,8 @@ class Lowering:
         """
         scope = self.state._current_scope
         while scope is not None:
-            if not scope.with_cleanup_in_progress:
-                self._emit_with_cleanup_from_scope(scope, self.state.current_module)
+            if not self._emit_with_cleanup_from_scope(scope, self.state.current_module):
+                return
             self.lifetime._emit_cleanup_at_scope_exit(scope)
             if scope.loop_labels is not None:
                 break_label, continue_label = scope.loop_labels
@@ -83,18 +80,22 @@ class Lowering:
 
     def _emit_with_cleanup_from_scope(
         self, scope: ScopeContext, module_name: str, pending: str | None = None
-    ) -> None:
+    ) -> bool:
         """Emit with-statement cleanup for a scope.
 
         Args:
             scope: The scope containing cleanup logic.
             pending: Return value to release on a superseding exit only.
             module_name: Name of current module.
-        """
-        if scope.with_cleanup_block is None and not scope.with_cleanup_inline:
-            return
 
-        old_with_cleanup_in_progress = scope.with_cleanup_in_progress
+        Returns:
+            Whether cleanup can fall through to the pending exit.
+        """
+        if scope.with_cleanup_in_progress or (scope.with_cleanup_block is None and not scope.with_cleanup_inline):
+            return True
+
+        saved_unreachable = self.state._next_stmt_unreachable
+        self.state._next_stmt_unreachable = False
         saved = self.state._current_scope
         scope.with_cleanup_in_progress = True
         try:
@@ -116,15 +117,18 @@ class Lowering:
                 else:
                     for stmt in scope.with_cleanup_inline or []:
                         self._emit_stmt(stmt, module_name)
-                        if isinstance(stmt, (ReturnStmt, BreakStmt, ContinueStmt)):
+                        if self.state._next_stmt_unreachable:
                             break
-            if not self.state._next_stmt_unreachable:
+            survives = not self.state._next_stmt_unreachable
+            if survives:
                 self.lifetime._emit_cleanup_at_scope_exit(cleanup_scope)
             self.state._pop_scope()
             self.state.emitter.statements.emit_block_end()
+            return survives
         finally:
+            self.state._next_stmt_unreachable = saved_unreachable
             self.state._current_scope = saved
-            scope.with_cleanup_in_progress = old_with_cleanup_in_progress
+            scope.with_cleanup_in_progress = False
 
     def _emit_block_sequence(self, block: Block, module_name: str) -> None:
         """Emit statements in a block.
@@ -250,9 +254,8 @@ class Lowering:
         if stmt.value is None:
             if before_cleanup is not None:
                 before_cleanup()
-            if self.state._current_scope is not None:
-                self._emit_cleanup_for_return()
-            self.state.emitter.statements.emit_return_stmt(None)
+            if self._emit_cleanup_for_return():
+                self.state.emitter.statements.emit_return_stmt(None)
         else:
             returned_var = None
             use_move_return = False
@@ -280,8 +283,8 @@ class Lowering:
                 ret_tmp = self.state.emitter.names.fresh_tmp("ret")
                 c_ret_type = self.state.emitter.types.emit_type(self.state._current_func_result)
                 self.state.emitter.statements.emit_temp_decl(c_ret_type, ret_tmp, c_value)
-                self._emit_cleanup_for_return(returned_var, ret_tmp)
-                self.state.emitter.statements.emit_return_stmt(ret_tmp)
+                if self._emit_cleanup_for_return(returned_var, ret_tmp):
+                    self.state.emitter.statements.emit_return_stmt(ret_tmp)
             else:
                 self.state.emitter.statements.emit_return_stmt(c_value)
 
@@ -1214,7 +1217,7 @@ class Lowering:
         # User cleanup runs before automatic owned-var cleanup so that
         # cleanup code can still reference the with-header variables.
         if not body_unreachable:
-            self._emit_with_cleanup_from_scope(with_scope, module_name)
+            self.state._next_stmt_unreachable = not self._emit_with_cleanup_from_scope(with_scope, module_name)
             if not self.state._next_stmt_unreachable:
                 self.lifetime._emit_cleanup_at_scope_exit(with_scope)
 
@@ -1917,14 +1920,8 @@ class Lowering:
                 absent = values.emit_condition_pointer_null_check(tmp, "==") if niche else values.emit_null_check_eq(tmp)
                 self.state.emitter.statements.emit_if_header(absent)
                 self.state.emitter.statements.emit_block_start()
-                # An overriding exit belongs only to the failure branch. The
-                # successful operand and any short-circuit path still fall through.
-                saved_unreachable = self.state._next_stmt_unreachable
-                try:
-                    self._emit_cleanup_for_return()
-                finally:
-                    self.state._next_stmt_unreachable = saved_unreachable
-                self.state.emitter.statements.emit_return_stmt(ret_none)
+                if self._emit_cleanup_for_return():
+                    self.state.emitter.statements.emit_return_stmt(ret_none)
                 self.state.emitter.statements.emit_block_end()
             elif niche:
                 self.state.emitter.statements.emit_try_check_niche(tmp, ret_none)

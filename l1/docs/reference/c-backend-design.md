@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-29
+Version: 2026-12-30
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -652,7 +652,12 @@ Key rules:
   non-nullable bindings covers inferred and annotated types even in a short-circuited branch
 - `for` initialization and update execute in the surrounding loop context; body loop control alone targets the new
   `for`, and condition-false/body-break exits clean initialization-scope ARC values once
-- an abrupt `with` cleanup replaces the pending exit. Cleanup fallthrough resumes it
+- both cleanup forms report whether control can fall through. Only a surviving path emits the remaining releases, outer
+  cleanups and original jump or return. A replacement unwinds from its own scope and releases an abandoned ARC result
+  once. Unconditional replacements emit one evaluation per operand and one final return
+- statement analysis records entry and fallthrough in each cleanup context. Startup checks, slice checks and lowering
+  consume these outcomes. A direct body and its equivalent braced form route surviving continues to the same update. A
+  transfer in that update uses the enclosing loop's labels
 - lowering restores fallthrough after emitting the failure branch of a tagged or pointer `?`. A cleanup transfer in that
   branch leaves the success path's body and ARC cleanup intact. Lowering omits statements after unconditional transfers
   and branches marked dead by flow analysis
@@ -660,15 +665,16 @@ Key rules:
   rejects value accesses to skipped header slots, including nullable slots. A cleanup-local declaration can still shadow
   a skipped header name
 - inline cleanup uses expression types, intrinsic targets and exact local bindings for its registered prefix. Slice
-  lifetime analysis uses the same metadata. Header propagation precedes registration; terminal header statements omit
-  later initializers and the body
+  lifetime analysis uses the same metadata. The checker records reachable prefixes independently of their types.
+  Propagation precedes registration. A completed return operand registers its own cleanup before transferring
 - flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand. An unreachable
   propagation branch cannot emit cleanup using another registration prefix's metadata
 - call typing records unevaluated intrinsic `sizeof` and fixed-array `len` operands in the exact cleanup context. Header
-  access checks for `len` wait for the operand type, so only runtime lengths need storage. Flow captures propagation
-  after typing and before a store, declaration or branch changes liveness. Startup and slice analysis use the same call
-  metadata and stored bindings. Slice analysis uses the recorded Boolean gates to skip unreachable propagation and
-  checks loop conditions against the state after initialization and reachable updates
+  storage and liveness checks for `len` wait for the operand type. Fixed arrays discard the deferred reads. Runtime
+  lengths pass them to any enclosing query or check them once. Liveness replay skips the same unevaluated operands. Flow
+  captures propagation after typing and before a store, declaration or branch changes liveness. Startup and slice
+  analysis use the same call metadata and stored bindings. Slice analysis uses the recorded Boolean gates to skip
+  unreachable propagation and checks loop conditions against the state after initialization and reachable updates
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order

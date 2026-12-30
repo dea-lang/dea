@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-12-29
+Version: 2026-12-30
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -421,7 +421,11 @@ Key points:
 - Lowering restores fallthrough after emitting the failure branch of a tagged or pointer `?`. A transfer in that branch
   leaves the success path's body and ARC cleanup intact. An unconditional transfer ends its own block sequence, so
   unreachable statements cannot emit references to skipped declarations.
-- An abrupt `with` cleanup replaces the pending exit. Cleanup fallthrough resumes it.
+- Both cleanup forms report whether control can fall through. Only a surviving path emits the remaining releases, outer
+  cleanups and original jump or return. A replacement unwinds from the cleanup's own scope and disposes of any abandoned
+  ARC result once. A chain of unconditional replacements emits each operand once and one final return.
+- The checker and liveness replay treat bare `sizeof` as a type query even for dropped locals. Its operand never
+  contributes a propagation exit. A loop's update takes its input from body fallthrough and surviving continues.
 - Inline cleanup emits the registered statements in reverse order through the first explicit transfer. The checker
   rejects value accesses to skipped header slots, including nullable slots. A cleanup-local declaration can still shadow
   a skipped header name.

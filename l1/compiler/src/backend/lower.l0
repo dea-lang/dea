@@ -1321,7 +1321,7 @@ func be_emit_call(self: Backend*, expr_id: ExprId, pending: string) -> string {
                 if (len_arg_ty == null) {
                     return be_ice_string("[ICE-2271] missing type for len argument");
                 }
-                if (ord((len_arg_ty as Type*).kind) == ord(TY_ARRAY)) {
+                if (analysis_is_unevaluated_call(self.result, self.current_module as string, expr_id)) {
                     return "((dea_int)" + int_to_string((len_arg_ty as Type*).array_len) + ")";
                 }
                 if (ord((len_arg_ty as Type*).kind) == ord(TY_SLICE)) {
@@ -1974,11 +1974,9 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                         cem_emit_if_header(self.emitter, cem_emit_null_check_eq(tmp));
                     }
                     cem_emit_block_start(self.emitter);
-                    // An overriding cleanup transfer belongs only to the failure branch.
-                    let saved_unreachable = self.next_stmt_unreachable;
-                    be_emit_cleanup_for_return(self, null, null);
-                    self.next_stmt_unreachable = saved_unreachable;
-                    cem_emit_return_stmt(self.emitter, ret_none);
+                    if (be_emit_cleanup_for_return(self, null, null)) {
+                        cem_emit_return_stmt(self.emitter, ret_none);
+                    }
                     cem_emit_block_end(self.emitter);
                 } else if (niche) {
                     cem_emit_try_check_niche(self.emitter, tmp, ret_none);
@@ -1998,13 +1996,15 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
  * @param self Backend state to update.
  * @param scope Scope carrying `with` cleanup state.
  * @param pending Saved return value to release only on a superseding exit.
+ * @return Whether cleanup can fall through to the pending exit.
  */
-func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pending: string?) {
-    if (scope.with_cleanup_block < 0 && !sc_has_inline_cleanup(scope)) {
-        return;
+func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pending: string?) -> bool {
+    if (scope.with_cleanup_in_progress || (scope.with_cleanup_block < 0 && !sc_has_inline_cleanup(scope))) {
+        return true;
     }
 
-    let old = scope.with_cleanup_in_progress;
+    let saved_unreachable = self.next_stmt_unreachable;
+    self.next_stmt_unreachable = false;
     scope.with_cleanup_in_progress = true;
     // Already-unwound scopes must not run again on a superseding exit.
     let saved = self.current_scope;
@@ -2022,7 +2022,7 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
     if (scope.with_cleanup_inline != null) {
         let key = analysis_cleanup_key(self.current_module as string, scope.with_cleanup_owner,
             vec_size(scope.with_cleanup_inline as VectorBase*));
-        if (sim_has(self.result.var_ref_resolution, key)) self.result.expression_context = key;
+        self.result.expression_context = analysis_cleanup_context(self.result, key);
     }
     if (scope.with_cleanup_block >= 0) {
         be_emit_block_sequence(self, scope.with_cleanup_block);
@@ -2031,19 +2031,21 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
         for (let i = vec_size(items) - 1; i >= 0; i = i - 1) {
             let id = id_vec_get(items, i);
             be_emit_stmt(self, id);
-            let kind = stmt_arena_get(be_current_stmt_arena(self), id).kind;
-            if (ord(kind) == ord(ST_RETURN) || ord(kind) == ord(ST_BREAK) || ord(kind) == ord(ST_CONTINUE)) break;
+            if (self.next_stmt_unreachable) break;
         }
     }
 
-    if (!self.next_stmt_unreachable) {
+    let survives = !self.next_stmt_unreachable;
+    if (survives) {
         be_emit_cleanup_at_scope_exit(self, cleanup_scope);
     }
     be_pop_scope(self);
     cem_emit_block_end(self.emitter);
     self.current_scope = saved;
-    scope.with_cleanup_in_progress = old;
+    scope.with_cleanup_in_progress = false;
+    self.next_stmt_unreachable = saved_unreachable;
     self.result.expression_context = expression_context;
+    return survives;
 }
 
 /**
@@ -2052,14 +2054,13 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
  * @param self Backend state to update.
  * @param returned_var Owned local moved into the return value.
  * @param pending Saved return value awaiting cleanup completion.
+ * @return Whether the requested return still needs to be emitted.
  */
-func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: string?) {
+func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: string?) -> bool {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
-        if (((cur.with_cleanup_block >= 0) || sc_has_inline_cleanup(cur)) && !cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur, pending);
-        }
+        if (!be_emit_with_cleanup_from_scope(self, cur, pending)) return false;
         for (let i = vec_size(cur.owned_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
             if (returned_var != null && item.name == returned_var as string) {
@@ -2071,6 +2072,7 @@ func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: 
         }
         scope = cur.parent;
     }
+    return true;
 }
 
 /**
@@ -2086,9 +2088,7 @@ func be_emit_loop_exit(self: Backend*, is_break: bool) {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
-        if (!cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur, null);
-        }
+        if (!be_emit_with_cleanup_from_scope(self, cur, null)) return;
         be_emit_cleanup_at_scope_exit(self, cur);
         if (cur.loop_labels != null) {
             let labels = cur.loop_labels as LoopLabels*;
@@ -2136,8 +2136,9 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (be_scope_chain_has_cleanup(self)) {
             let ret_tmp = cem_fresh_tmp(self.emitter, "ret");
             cem_emit_temp_decl(self.emitter, cem_emit_type(self.current_func_result as Type*), ret_tmp, c_value);
-            be_emit_cleanup_for_return(self, returned_var, ret_tmp);
-            cem_emit_return_stmt(self.emitter, ret_tmp);
+            if (be_emit_cleanup_for_return(self, returned_var, ret_tmp)) {
+                cem_emit_return_stmt(self.emitter, ret_tmp);
+            }
         } else {
             cem_emit_return_stmt(self.emitter, c_value);
         }
@@ -2145,10 +2146,9 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (inline_scope != null && inline_cleanup >= 0) {
             sc_push_inline_cleanup(inline_scope as ScopeContext*, inline_cleanup);
         }
-        if (be_scope_chain_has_cleanup(self)) {
-            be_emit_cleanup_for_return(self, null, null);
+        if (be_emit_cleanup_for_return(self, null, null)) {
+            cem_emit_return_void_stmt(self.emitter);
         }
-        cem_emit_return_void_stmt(self.emitter);
     }
     self.next_stmt_unreachable = true;
 }
@@ -2490,7 +2490,7 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
     cem_emit_block_end(self.emitter);
 
     if (!body_unreachable) {
-        be_emit_with_cleanup_from_scope(self, with_scope, null);
+        self.next_stmt_unreachable = !be_emit_with_cleanup_from_scope(self, with_scope, null);
         if (!self.next_stmt_unreachable) be_emit_cleanup_at_scope_exit(self, with_scope);
     }
     be_pop_scope(self);
@@ -2506,8 +2506,7 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
  */
 func be_is_dead_stmt(self: Backend*, id: StmtId) -> bool {
     if (self.result.locals_result == null || self.current_module == null) return false;
-    return sim_has((self.result.locals_result as LocalsResult*).dead_statements,
-        analysis_expr_key(self.current_module as string, id));
+    return ord(analysis_statement_reach(self.result, self.current_module as string, id)) == ord(REACH_DEAD);
 }
 
 /**
@@ -2659,13 +2658,12 @@ func be_emit_condition_value(self: Backend*, expr_id: ExprId) -> string {
 }
 
 /**
- * Emit one `if` branch and report whether it ends unreachable.
+ * Emit one `if` branch with its own cleanup scope.
  *
  * @param self Backend state to update.
  * @param stmt_id Statement id for the branch.
- * @return `true` when control cannot fall through the branch.
  */
-func be_emit_if_branch(self: Backend*, stmt_id: StmtId) -> bool {
+func be_emit_if_branch(self: Backend*, stmt_id: StmtId) {
     let branch = stmt_arena_get(be_current_stmt_arena(self), stmt_id);
     self.next_stmt_unreachable = false;
     if (ord(branch.kind) == ord(ST_BLOCK)) {
@@ -2680,7 +2678,6 @@ func be_emit_if_branch(self: Backend*, stmt_id: StmtId) -> bool {
         be_pop_scope(self);
         cem_emit_block_end(self.emitter);
     }
-    return self.next_stmt_unreachable;
 }
 
 /**
@@ -2799,15 +2796,13 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
         ST_IF => {
             let c_cond = be_emit_condition_value(self, stmt.expr_a);
             cem_emit_if_header(self.emitter, c_cond);
-            let then_unreachable = be_emit_if_branch(self, stmt.stmt_a);
-
+            be_emit_if_branch(self, stmt.stmt_a);
             if (stmt.stmt_b >= 0) {
                 cem_emit_else(self.emitter);
-                let else_unreachable = be_emit_if_branch(self, stmt.stmt_b);
-                self.next_stmt_unreachable = then_unreachable && else_unreachable;
-            } else {
-                self.next_stmt_unreachable = false;
+                be_emit_if_branch(self, stmt.stmt_b);
             }
+            let reach = analysis_statement_reach(self.result, self.current_module as string, stmt_id);
+            self.next_stmt_unreachable = ord(reach) == ord(REACH_TRANSFER);
         }
         ST_WHILE => {
             let break_label = be_fresh_label(self, "lbrk");

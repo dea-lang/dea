@@ -1071,11 +1071,9 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                         cem_emit_if_header(self.emitter, cem_emit_null_check_eq(tmp));
                     }
                     cem_emit_block_start(self.emitter);
-                    // An overriding cleanup transfer belongs only to the failure branch.
-                    let saved_unreachable = self.next_stmt_unreachable;
-                    be_emit_cleanup_for_return(self, null, null);
-                    self.next_stmt_unreachable = saved_unreachable;
-                    cem_emit_return_stmt(self.emitter, ret_none);
+                    if (be_emit_cleanup_for_return(self, null, null)) {
+                        cem_emit_return_stmt(self.emitter, ret_none);
+                    }
                     cem_emit_block_end(self.emitter);
                 } else if (niche) {
                     cem_emit_try_check_niche(self.emitter, tmp, ret_none);
@@ -1095,13 +1093,15 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
  * @param self Backend state to update.
  * @param scope Scope carrying `with` cleanup state.
  * @param pending Saved return value to release only on a superseding exit.
+ * @return Whether cleanup can fall through to the pending exit.
  */
-func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pending: string?) {
-    if (scope.with_cleanup_block < 0 && !sc_has_inline_cleanup(scope)) {
-        return;
+func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pending: string?) -> bool {
+    if (scope.with_cleanup_in_progress || (scope.with_cleanup_block < 0 && !sc_has_inline_cleanup(scope))) {
+        return true;
     }
 
-    let old = scope.with_cleanup_in_progress;
+    let saved_unreachable = self.next_stmt_unreachable;
+    self.next_stmt_unreachable = false;
     scope.with_cleanup_in_progress = true;
     // Already-unwound scopes must not run again on a superseding exit.
     let saved = self.current_scope;
@@ -1128,19 +1128,21 @@ func be_emit_with_cleanup_from_scope(self: Backend*, scope: ScopeContext*, pendi
         for (let i = vec_size(items) - 1; i >= 0; i = i - 1) {
             let id = id_vec_get(items, i);
             be_emit_stmt(self, id);
-            let kind = stmt_arena_get(be_current_stmt_arena(self), id).kind;
-            if (ord(kind) == ord(ST_RETURN) || ord(kind) == ord(ST_BREAK) || ord(kind) == ord(ST_CONTINUE)) break;
+            if (self.next_stmt_unreachable) break;
         }
     }
 
-    if (!self.next_stmt_unreachable) {
+    let survives = !self.next_stmt_unreachable;
+    if (survives) {
         be_emit_cleanup_at_scope_exit(self, cleanup_scope);
     }
     be_pop_scope(self);
     cem_emit_block_end(self.emitter);
     self.current_scope = saved;
-    scope.with_cleanup_in_progress = old;
+    scope.with_cleanup_in_progress = false;
+    self.next_stmt_unreachable = saved_unreachable;
     self.result.expression_context = expression_context;
+    return survives;
 }
 
 /**
@@ -1161,14 +1163,13 @@ func be_register_inline_with_cleanup(scope: ScopeContext*, item: WithItem*) {
  * @param self Backend state to update.
  * @param returned_var Owned local moved into the return value.
  * @param pending Saved return value awaiting cleanup completion.
+ * @return Whether the requested return still needs to be emitted.
  */
-func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: string?) {
+func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: string?) -> bool {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
-        if (((cur.with_cleanup_block >= 0) || sc_has_inline_cleanup(cur)) && !cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur, pending);
-        }
+        if (!be_emit_with_cleanup_from_scope(self, cur, pending)) return false;
         for (let i = vec_size(cur.owned_vars) - 1; i >= 0; i = i - 1) {
             let item = ptr_vec_get(cur.owned_vars, i) as ScopeVar*;
             if (returned_var != null && item.name == returned_var as string) {
@@ -1180,6 +1181,7 @@ func be_emit_cleanup_for_return(self: Backend*, returned_var: string?, pending: 
         }
         scope = cur.parent;
     }
+    return true;
 }
 
 /**
@@ -1195,9 +1197,7 @@ func be_emit_loop_exit(self: Backend*, is_break: bool) {
     let scope = self.current_scope;
     while (scope != null) {
         let cur = scope as ScopeContext*;
-        if (!cur.with_cleanup_in_progress) {
-            be_emit_with_cleanup_from_scope(self, cur, null);
-        }
+        if (!be_emit_with_cleanup_from_scope(self, cur, null)) return;
         be_emit_cleanup_at_scope_exit(self, cur);
         if (cur.loop_labels != null) {
             let labels = cur.loop_labels as LoopLabels*;
@@ -1245,8 +1245,9 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (be_scope_chain_has_cleanup(self)) {
             let ret_tmp = cem_fresh_tmp(self.emitter, "ret");
             cem_emit_temp_decl(self.emitter, cem_emit_type(self.current_func_result as Type*), ret_tmp, c_value);
-            be_emit_cleanup_for_return(self, returned_var, ret_tmp);
-            cem_emit_return_stmt(self.emitter, ret_tmp);
+            if (be_emit_cleanup_for_return(self, returned_var, ret_tmp)) {
+                cem_emit_return_stmt(self.emitter, ret_tmp);
+            }
         } else {
             cem_emit_return_stmt(self.emitter, c_value);
         }
@@ -1254,10 +1255,9 @@ func be_emit_return_stmt_with_inline_cleanup(
         if (inline_scope != null && inline_cleanup >= 0) {
             sc_push_inline_cleanup(inline_scope as ScopeContext*, inline_cleanup);
         }
-        if (be_scope_chain_has_cleanup(self)) {
-            be_emit_cleanup_for_return(self, null, null);
+        if (be_emit_cleanup_for_return(self, null, null)) {
+            cem_emit_return_void_stmt(self.emitter);
         }
-        cem_emit_return_void_stmt(self.emitter);
     }
     self.next_stmt_unreachable = true;
 }
@@ -1608,7 +1608,7 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
     cem_emit_block_end(self.emitter);
 
     if (!body_unreachable) {
-        be_emit_with_cleanup_from_scope(self, with_scope, null);
+        self.next_stmt_unreachable = !be_emit_with_cleanup_from_scope(self, with_scope, null);
         if (!self.next_stmt_unreachable) be_emit_cleanup_at_scope_exit(self, with_scope);
     }
     be_pop_scope(self);

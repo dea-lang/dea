@@ -150,6 +150,84 @@ func no_update() {
 }
 
 /**
+ * Route cleanup through an inner update into the enclosing loop.
+ *
+ * @param enter Whether to take the nested loop path.
+ * @return Number of outer updates.
+ */
+func nested_updates(enter: bool) -> int {
+    let updates = 0;
+    for (let i = 0; i < 1; updates = updates + 1) {
+        i = 1;
+        if (enter) for (; true; continue) with (let g = 0 => continue) {}
+        break;
+    }
+    for (let i = 0; i < 1; updates = updates + 1) {
+        i = 1;
+        if (enter) for (; true; continue) { with (let g = 0 => continue) {} }
+        break;
+    }
+    for (let i = 0; i < 1; updates = updates + 1) {
+        i = 1;
+        while (enter) break;
+        for (; enter; ) break;
+        continue;
+    }
+    return updates;
+}
+
+/**
+ * Keep the outer drop reachable even when the inner body cannot fall through.
+ */
+func nested_drop() {
+    let p: int*? = null;
+    for (let i = 0; i < 1; drop p) {
+        i = i + 1;
+        p = new int(3);
+        if (i == 1) for (; true; continue) with (let guard = 0 => continue) {}
+        break;
+    }
+}
+
+/**
+ * A skipped or already dropped slot still supplies its type during replay.
+ *
+ * @param v Optional pointer consumed on success.
+ * @return The size of the referent on success.
+ */
+func query_after_drop(v: int*?) -> int? {
+    with (let guard = 0 => seen = sizeof(*later), let later = v? => drop later) {}
+    return seen;
+}
+
+/**
+ * Exercise a dropped operand on a loop backedge and in a cleanup block.
+ *
+ * @return The number of bytes observed by the two queries.
+ */
+func query_update() -> int {
+    let p = new int(2);
+    drop p;
+    seen = 0;
+    for (let i = 0; i < 1; seen = seen + sizeof(*p)) {
+        i = 1;
+        with (let g = 0) { continue; } cleanup { seen = sizeof(*p); }
+    }
+    return seen;
+}
+
+/**
+ * Array length uses the operand type on both paths through the header.
+ *
+ * @param v Optional array pointer consumed on success.
+ * @return The fixed length on success.
+ */
+func length_after_drop(v: int[3]*?) -> int? {
+    with (let guard = 0 => seen = len(*later), let later = v? => drop later) {}
+    return seen;
+}
+
+/**
  * Verify successful and failed initializers with observable cleanup effects.
  *
  * @return Zero when all checks pass.
@@ -168,5 +246,12 @@ func main() -> int {
     if ((dead(null) as int) != 0) return 8;
     no_update();
     if (length(null) != null || seen != 5) return 9;
+    if (nested_updates(true) != 3 || nested_updates(false) != 1) return 10;
+    nested_drop();
+    if (query_after_drop(null) != null || seen != sizeof(int)) return 11;
+    if ((query_after_drop(new int(1)) as int) != sizeof(int)) return 12;
+    if (query_update() != 2 * sizeof(int)) return 13;
+    if (length_after_drop(null) != null || seen != 3) return 14;
+    if ((length_after_drop(new int[3]()) as int) != 3) return 15;
     return 0;
 }

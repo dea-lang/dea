@@ -11,6 +11,7 @@ from test_runner_common import MONOREPO_ROOT, REPO_ROOT, TESTS_DIR, require_repo
 
 sys.path.insert(0, str(MONOREPO_ROOT / "scripts"))
 sys.path.insert(0, str(TESTS_DIR))
+from dea_tooling.cleanup_cases import cleanup_cases
 from dea_tooling.native_fixtures import Target, run
 from tool_test_common import detect_c_compiler, resolve_tool
 
@@ -35,7 +36,7 @@ def main() -> int:
     except ValueError as exc:
         print(f"run_native_fixtures.py: {exc}", file=sys.stderr)
         return 2
-    return run(targets, TESTS_DIR / "fixtures", ".l0", jobs=jobs)
+    return run(targets, TESTS_DIR / "fixtures", ".l0", jobs=jobs, generated=cleanup_cases(l1=False))
 
 
 if __name__ == "__main__":
