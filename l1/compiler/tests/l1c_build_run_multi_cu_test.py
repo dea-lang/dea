@@ -893,7 +893,7 @@ def check_integer_contexts(compiler: Path, cc: str, env: dict[str, str], root: P
             require_status(result, 0 if code == "TYP-0111" else 1, name)
             assert result.stderr.count(f"[{code}]") == count, result.stderr
             if name == "out_of_range":
-                assert result.stdout.count("if (false)") >= 2, result.stdout
+                assert "if (false)" not in result.stdout and result.stdout.count("return 0;") >= 2, result.stdout
                 assert "_scrutinee == 0x" not in result.stdout and "18446744073709551615LL" not in result.stdout
             if name == "nested_path":
                 assert "did you mean 'numbers::Octet'" in result.stderr and "TYP-0862" not in result.stderr, result.stderr

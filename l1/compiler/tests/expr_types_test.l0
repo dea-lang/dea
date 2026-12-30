@@ -489,7 +489,8 @@ func test_typing_case_diag_err() {
         assert(has_diag_code(result, "TYP-0106"), "expected invalid case scrutinee error");
         assert(has_diag_code(result, "TYP-0107"), "expected case literal type mismatch error");
         assert(has_diag_code(result, "TYP-0108"), "expected duplicate case literal error");
-        assert(has_diag_code(result, "TYP-0111"), "expected always-false literal warning");
+        assert(count_diag_code(result, "TYP-0111") == 2, "warn once per impossible arm");
+        assert(count_diag_code(result, "TYP-0311") == 1, "type-check the dead store");
         analysis_result_free(result);
     }
     sp_free(sp);
@@ -965,6 +966,33 @@ func test_typing_contextual_array_literals_ok() {
         analysis_result_free(result);
     }
     sp_free(sp);
+}
+
+/**
+ * Check the selected shape's reads in source order, including repeated uses of one local.
+ */
+func test_array_query_uses() {
+    with (let sp = make_paths() => sp_free(sp),
+          let cfg = log_config_create(LL_SILENT, false) => drop cfg,
+          let result = analysis_analyze_entry(sp, "typing_array_query_err", cfg) => analysis_result_free(result)) {
+        assert(analysis_diag_count(result) == 8, "one diagnostic per evaluated site");
+        for (let i = 0; i < analysis_diag_count(result); i = i + 1) {
+            let site = analysis_diag_get(result, i);
+            assert(site.line_end == site.line && site.column_end == site.column + 1,
+                "underline exactly the evaluated identifier");
+        }
+        assert(analysis_diag_get(result, 1).column == 33 && analysis_diag_get(result, 2).column == 37,
+            "forward distinct reads in source order");
+        assert(count_diag_code(result, "TYP-0150") == 7, "only selected reads escape");
+        assert(has_diag_start(result, "TYP-0150", 19, 56), "surviving update");
+        assert(has_diag_start(result, "TYP-0150", 23, 33) && has_diag_start(result, "TYP-0150", 23, 37),
+            "two distinct element reads");
+        assert(has_diag_start(result, "TYP-0150", 24, 36), "row fill after rejected outer candidate");
+        assert(has_diag_start(result, "TYP-0150", 25, 37), "outer literal");
+        assert(has_diag_start(result, "TYP-0150", 26, 62), "nested shape probes");
+        assert(has_diag_start(result, "TYP-0150", 27, 50), "evaluated sibling of sizeof");
+        assert(has_diag_start(result, "TYP-0156", 32, 52), "guard the evaluated header slot");
+    }
 }
 
 /**
@@ -2320,6 +2348,7 @@ func main() {
     test_typing_large_int_err();
     test_typing_large_int_literal_overflow();
     test_typing_contextual_array_literals_ok();
+    test_array_query_uses();
     test_typing_contextual_array_literals_err();
     test_typing_float_ok();
     test_typing_conversions();

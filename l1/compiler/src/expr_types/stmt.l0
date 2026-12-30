@@ -273,23 +273,6 @@ func etc_loop_liveness_fixed_point(self: ExpressionTypeChecker*, pre_loop: Vecto
 }
 
 /**
- * Publish the same conservative condition proof for each statement consumer.
- *
- * @param self Active checker.
- * @param id Condition expression.
- * @return Feasible branches under the language's statement flow rules.
- */
-func etc_statement_condition(self: ExpressionTypeChecker*, id: ExprId) -> ConstBoolFlowKind {
-    let result = etc_const_bool_flow(self, id);
-    if (id >= 0 && !self.suppress_diagnostics) {
-        let known: bool? = null;
-        if (ord(result) != ord(CONST_BOOL_UNKNOWN)) known = ord(result) == ord(CONST_BOOL_TRUE);
-        analysis_set_known_bool(self.result, self.current_module, id, known);
-    }
-    return result;
-}
-
-/**
  * Look for propagation after typing has identified unevaluated operands.
  *
  * @param self Expression checker state.

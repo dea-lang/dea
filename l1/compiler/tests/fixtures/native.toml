@@ -136,6 +136,7 @@ typing_const_initializer_err = "SIG-0200"
 typing_const_ok = { expect = "accept", imports = ["typing_const_ok_dep"], compile = true }
 typing_const_ok_dep = { expect = "accept", support = true }
 typing_const_value_contexts_ok = { expect = "accept", warnings = ["TYP-0031"] }
+typing_array_query_err = "TYP-0150"
 typing_contextual_array_literals_err = "TYP-0802"
 typing_contextual_array_literals_ok = "accept"
 typing_conversions_err = "TYP-0860"

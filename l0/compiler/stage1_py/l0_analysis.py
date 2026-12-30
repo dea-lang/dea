@@ -114,7 +114,8 @@ class AnalysisResult:
             self.expr_types = ChainMap(context.expr_types, base[0])
             self.var_ref_resolution = ChainMap(context.var_ref_resolution, base[1])
             self.intrinsic_targets = ChainMap(context.intrinsic_targets, base[2])
-            self.known_bools = ChainMap(context.known_bools, base[3])
+            # A gate belongs to this prefix even when its value is unknown.
+            self.known_bools = context.known_bools
         try:
             yield
         finally:

@@ -288,7 +288,8 @@ def test_generate_toplet_case_always_false_unsigned(artifact_dir: Path) -> None:
         "always-false ulong arm must not compare against a negative literal",
         artifact_dir,
     )
-    assert_true("if (false)" in c_code, "always-false unsigned arms should lower to a safe false condition", artifact_dir)
+    assert_true("if (false)" not in c_code, "impossible unsigned arms must be omitted", artifact_dir)
+    assert_true("return 2;" in c_code and "return 4;" in c_code, "both fallbacks must survive", artifact_dir)
 
 
 def test_execute_toplet_primitives(artifact_dir: Path) -> None:

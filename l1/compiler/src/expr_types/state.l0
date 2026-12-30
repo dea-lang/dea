@@ -247,7 +247,11 @@ func etc_set_pattern_var_type(self: ExpressionTypeChecker*, pattern_id: PatternI
 func etc_get_pattern_var_type(self: ExpressionTypeChecker*, pattern_id: PatternId,
                               binding_slot: int) -> Type*? {
     let key = etc_pattern_var_key(self, pattern_id, binding_slot);
-    let val = spm_get(self.result.expr_types, key);
+    let source = self.result;
+    while (source.trial_parent != null) {
+        source = source.trial_parent as AnalysisResult*;
+    }
+    let val = spm_get(source.expr_types, key);
     if (val == null) return null;
     return type_clone(val as Type*);
 }

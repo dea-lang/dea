@@ -1,7 +1,7 @@
 # ADR-0023: L1 Case Value Comparability and Unreachable-Arm Policy
 
 - Decision date: 2026-06-08
-- Last edited: 2026-12-27
+- Last edited: 2026-12-30
 - Status: Accepted
 
 ## Context
@@ -59,6 +59,7 @@ skipping semantic analysis of statically impossible arm bodies.
 - [l1/work/plans/bug-fixes/closed/2026-06-08-stage1-case-builtin-literal-support-noref.md][case-plan]
 - [work/plans/tools/closed/2026-07-27-shared-historical-adr-backlog-publication-noref.md][publication-plan]
 - [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
+- [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md][branches]
 
 ## Current Docs
 
@@ -67,6 +68,7 @@ skipping semantic analysis of statically impossible arm bodies.
 - [l1/docs/reference/design-decisions.md][design-decisions]: equality and comparison policy
 - [l1/docs/reference/grammar.md][grammar]: accepted `case` arm value forms
 
+[branches]: ../../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md
 [case-plan]: ../../work/plans/bug-fixes/closed/2026-06-08-stage1-case-builtin-literal-support-noref.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md

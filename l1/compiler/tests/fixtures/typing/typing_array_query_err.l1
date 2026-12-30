@@ -1,0 +1,35 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module typing_array_query_err;
+
+/**
+ * Check deferred reads across selected and rejected literal shapes.
+ *
+ * @param gate Header value that can fail before the second registration.
+ * @return The accumulated lengths or absence.
+ */
+func deferred(gate: int*?) -> int? {
+    let p = new int(0);
+    let n = 0;
+    n = len(slice(*new int[1]([*p])));
+    drop p;
+    for (let i = 0; i < 1; n = len(slice(*new int[1]([*p])))) {
+        i = 1;
+        with (let g = 0 => continue) {}
+    }
+    n = len(slice(*new int[2]([*p, *p])));
+    n = len(slice(*new int[2][1]([*p])));
+    n = len(slice(*new int[2][1]([[*p]])));
+    n = len(slice(*new int[2][1]([len(slice(*new int[2][1]([*p])))])));
+    n = sizeof(len(slice(*new int[1]([*p])))) + *p;
+    n = len(*new int[1]([*p]));
+    for (let j = 0; j < 1; n = len(slice(*new int[1]([*p])))) {
+        with (let g = 0 => break) { continue; }
+    }
+    with (let h = 0 => n = len(slice(*new int[1]([*q]))), let q = gate? => null) {}
+    with (let h = 0 => n = sizeof(len(slice(*new int[1]([*q])))), let q = gate? => null) {}
+    return n;
+}

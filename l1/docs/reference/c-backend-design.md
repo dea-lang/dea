@@ -658,6 +658,12 @@ Key rules:
 - statement analysis records entry and fallthrough in each cleanup context. Startup checks, slice checks and lowering
   consume these outcomes. A direct body and its equivalent braced form route surviving continues to the same update. A
   transfer in that update uses the enclosing loop's labels
+- the settled outcome of the whole `if`, `case` or `match` determines whether a pending exit resumes. A missing fallback
+  can supply a real continuation. A dead arm supplies none. Dispatch evaluates the scrutinee once and omits impossible
+  arms from switches and comparison chains, including their labels and conversions
+- a proved `if` evaluates its condition once. Both C edges lead to the selected scoped body or the continuation. This
+  makes a definite return visible to the C compiler. An exhaustive terminal switch can still need the existing
+  unreachable marker after the switch
 - lowering restores fallthrough after emitting the failure branch of a tagged or pointer `?`. A cleanup transfer in that
   branch leaves the success path's body and ARC cleanup intact. Lowering omits statements after unconditional transfers
   and branches marked dead by flow analysis
@@ -668,13 +674,17 @@ Key rules:
   lifetime analysis uses the same metadata. The checker records reachable prefixes independently of their types.
   Propagation precedes registration. A completed return operand registers its own cleanup before transferring
 - flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand. An unreachable
-  propagation branch cannot emit cleanup using another registration prefix's metadata
+  propagation branch cannot emit cleanup using another registration prefix's metadata. A dynamic answer is cached in
+  that exact context. Statement conditions use separate proofs with the language's conservative flow rules. For example,
+  `touch() && false` can exclude a later logical operand while the call still executes
 - call typing records unevaluated intrinsic `sizeof` and fixed-array `len` operands in the exact cleanup context. Header
   storage and liveness checks for `len` wait for the operand type. Fixed arrays discard the deferred reads. Runtime
-  lengths pass them to any enclosing query or check them once. Liveness replay skips the same unevaluated operands. Flow
-  captures propagation after typing and before a store, declaration or branch changes liveness. Startup and slice
-  analysis use the same call metadata and stored bindings. Slice analysis uses the recorded Boolean gates to skip
-  unreachable propagation and checks loop conditions against the state after initialization and reachable updates
+  lengths pass them to any enclosing query or check them once. Trial checks for a multidimensional array literal use
+  private diagnostics, reads and expression tables. Only the selected shape supplies initializer metadata and value uses
+  to the parent. Liveness replay skips the same unevaluated operands. Flow captures propagation after typing and before
+  a store, declaration or branch changes liveness. Startup and slice analysis use the same call metadata and stored
+  bindings. Slice analysis uses the recorded Boolean gates to skip unreachable propagation and checks loop conditions
+  against the state after initialization and reachable updates
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order

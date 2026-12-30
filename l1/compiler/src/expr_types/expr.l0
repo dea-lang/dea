@@ -877,8 +877,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                     }
                 }
             }
-            id_vec_free(expr.field_args);
-            expr.field_args = resolved_args2;
+            analysis_commit_field_args(self.result, expr, resolved_args2);
         }
         return c_ty;
     }
@@ -934,8 +933,7 @@ func etc_infer_call(self: ExpressionTypeChecker*, expr_id: ExprId, expr: ExprNod
                             }
                         }
                     }
-                    id_vec_free(expr.field_args);
-                    expr.field_args = resolved_args3;
+                    analysis_commit_field_args(self.result, expr, resolved_args3);
                     break;
                 }
             }
@@ -1123,21 +1121,6 @@ func etc_default_failure(tables: SignatureTables*, ty: Type*, seen: StringSet*) 
 }
 
 /**
- * Check an array literal against a contextual array target.
- *
- * @param self Expression checker state.
- * @param dst Contextual array type.
- * @param expr_id Array literal expression id.
- * @param filename Source filename.
- * @param span Diagnostic span.
- * @return Assignability result.
- */
-func etc_check_array_literal_expr(self: ExpressionTypeChecker*, dst: Type*, expr_id: ExprId, filename: string,
-                                  span: Span) -> AssignCheckResult {
-    return etc_check_array_literal_expr_mode(self, dst, expr_id, filename, span, true, true);
-}
-
-/**
  * Check an expression against an expected typed context.
  *
  * Array literals are contextual only: fixed-size array expectations are
@@ -1182,12 +1165,10 @@ func etc_check_expr_against_expected(self: ExpressionTypeChecker*, expected: Typ
  * @param expr_id Array literal expression id.
  * @param filename Source filename.
  * @param span Diagnostic span.
- * @param report Whether to emit diagnostics for mismatches.
- * @param record Whether to record the contextual type on accepted literals.
  * @return Assignability result.
  */
-func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*, expr_id: ExprId, filename: string,
-                                       span: Span, report: bool, record: bool) -> AssignCheckResult {
+func etc_check_array_literal_expr(self: ExpressionTypeChecker*, dst: Type*, expr_id: ExprId, filename: string,
+                                       span: Span) -> AssignCheckResult {
     let unit = self.current_unit as DriverUnit*;
     let expr = expr_arena_get(unit.parse_result.expr_arena, expr_id);
     if (ord(dst.kind) != ord(TY_ARRAY) || ord(expr.kind) != ord(EX_ARRAY_LITERAL)) {
@@ -1195,12 +1176,10 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
     }
     let ids = expr.ids as VectorBase*;
     if (vec_size(ids) > dst.array_len) {
-        if (report) {
-            etc_diag_error(self, "TYP-0802",
-                "array literal has " + int_to_string(vec_size(ids)) + " element(s), but target " + type_format(dst) +
-                " has length " + int_to_string(dst.array_len),
-                filename, span);
-        }
+        etc_diag_error(self, "TYP-0802",
+            "array literal has " + int_to_string(vec_size(ids)) + " element(s), but target " + type_format(dst) +
+            " has length " + int_to_string(dst.array_len),
+            filename, span);
         return ASSIGN_REPORTED;
     }
     let elem_ty = dst.inner as Type*;
@@ -1210,8 +1189,8 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
         let elem_literal_id = etc_unwrap_paren_expr_id(self, elem_id);
         let elem_literal_expr = expr_arena_get(unit.parse_result.expr_arena, elem_literal_id);
         if (ord(elem_ty.kind) == ord(TY_ARRAY) && ord(elem_literal_expr.kind) == ord(EX_ARRAY_LITERAL)) {
-            let nested = etc_check_array_literal_expr_mode(self, elem_ty, elem_literal_id, filename,
-                elem_literal_expr.span, report, record);
+            let nested = etc_check_array_literal_expr(self, elem_ty, elem_literal_id, filename,
+                elem_literal_expr.span);
             if (ord(nested) != ord(ASSIGN_ACCEPT)) {
                 return nested;
             }
@@ -1221,12 +1200,10 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
         if (actual != null) {
             if (ord(etc_check_assign_expr(self, elem_ty, actual as Type*, elem_id, filename, elem_expr.span)) ==
                 ord(ASSIGN_REJECT)) {
-                if (report) {
-                    etc_diag_error(self, "TYP-0803",
-                        "array literal element type mismatch: expected " + type_format(elem_ty) +
-                        ", got " + type_format(actual as Type*),
-                        filename, elem_expr.span);
-                }
+                etc_diag_error(self, "TYP-0803",
+                    "array literal element type mismatch: expected " + type_format(elem_ty) +
+                    ", got " + type_format(actual as Type*),
+                    filename, elem_expr.span);
                 type_free(actual as Type*);
                 return ASSIGN_REPORTED;
             }
@@ -1235,7 +1212,7 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
     }
     // A speculative outer shape may still become a row fill. Check padding
     // only on the chosen shape and keep its known type for error recovery.
-    if (report && vec_size(ids) < dst.array_len) {
+    if (self.result.trial_parent == null && vec_size(ids) < dst.array_len) {
         with (let visited = ss_create() => ss_free(visited)) {
             let failure = etc_default_failure(self.result.signatures as SignatureTables*, elem_ty, visited);
             if (failure != null) {
@@ -1245,9 +1222,7 @@ func etc_check_array_literal_expr_mode(self: ExpressionTypeChecker*, dst: Type*,
             }
         }
     }
-    if (record) {
-        etc_set_expr_type(self, expr_id, dst);
-    }
+    etc_set_expr_type(self, expr_id, dst);
     return ASSIGN_ACCEPT;
 }
 
@@ -1272,6 +1247,28 @@ func etc_check_initializer_expr(self: ExpressionTypeChecker*, expected: Type*, e
 }
 
 /**
+ * Try the outer array shape without publishing reads or expression metadata.
+ *
+ * @param self Checker borrowing the active declarations.
+ * @param target Outer array type.
+ * @param literal_id Unwrapped literal to check.
+ * @param filename Source filename.
+ * @param span Literal span.
+ * @return Whether the literal fits the outer shape.
+ */
+func etc_accepts_outer_shape(self: ExpressionTypeChecker*, target: Type*, literal_id: ExprId,
+                            filename: string, span: Span) -> bool {
+    with (let trial = analysis_expression_trial(self.result) => analysis_result_free(trial),
+          let uses = ptr_vec_create(2) => vec_free(uses),
+          let parent = self.result => self.result = parent,
+          let pending = self.pending_value_uses => self.pending_value_uses = pending) {
+        self.result = trial;
+        self.pending_value_uses = uses;
+        return ord(etc_check_array_literal_expr(self, target, literal_id, filename, span)) == ord(ASSIGN_ACCEPT);
+    }
+}
+
+/**
  * Check the sole argument to an array constructor or array allocation.
  *
  * Literal arguments first try the outer array shape. If that fails and the
@@ -1290,22 +1287,13 @@ func etc_check_array_constructor_arg(self: ExpressionTypeChecker*, target: Type*
     let literal_id = etc_unwrap_paren_expr_id(self, arg_id);
     let arg_expr = expr_arena_get(unit.parse_result.expr_arena, literal_id);
     if (ord(arg_expr.kind) == ord(EX_ARRAY_LITERAL)) {
-        // Nested expressions such as 'new Slot()' are checked again on the selected shape.
-        let saved = self.suppress_diagnostics;
-        self.suppress_diagnostics = true;
-        let outer = etc_check_array_literal_expr_mode(self, target, literal_id, filename, arg_expr.span, false, false);
-        self.suppress_diagnostics = saved;
-        if (ord(outer) == ord(ASSIGN_ACCEPT)) {
-            etc_check_array_literal_expr_mode(self, target, literal_id, filename, arg_expr.span, true, true);
-            return true;
+        let selected = target;
+        if (ord((target.inner as Type*).kind) == ord(TY_ARRAY) &&
+            !etc_accepts_outer_shape(self, target, literal_id, filename, arg_expr.span)) {
+            selected = target.inner as Type*;
         }
-        if (ord((target.inner as Type*).kind) == ord(TY_ARRAY)) {
-            let inner = etc_check_array_literal_expr_mode(self, target.inner as Type*, literal_id, filename,
-                arg_expr.span, true, true);
-            return ord(inner) == ord(ASSIGN_ACCEPT);
-        }
-        etc_check_array_literal_expr_mode(self, target, literal_id, filename, arg_expr.span, true, true);
-        return false;
+        let checked = etc_check_array_literal_expr(self, selected, literal_id, filename, arg_expr.span);
+        return ord(checked) == ord(ASSIGN_ACCEPT);
     }
 
     let arg_ty = etc_infer_expr(self, arg_id);
@@ -1792,24 +1780,42 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
 }
 
 /**
- * Evaluate a condition expression to a compile-time boolean for flow only.
+ * Cache statement proofs independently from short-circuit operand proofs.
  *
- * This helper follows source short-circuit reachability. A local reference only
- * makes the condition dynamic when that reference is on an evaluated path.
- *
- * @param self Expression checker state.
- * @param ctx Const-evaluation context.
- * @param expr_id Condition expression.
- * @return Known true, known false, or unknown.
+ * @param self Active expression checker.
+ * @param expr_id Condition or one of its Boolean operands.
+ * @return Feasible alternatives under the conservative statement flow rules.
  */
-func etc_const_bool_flow_eval(self: ExpressionTypeChecker*, ctx: ConstEvalContext*, expr_id: ExprId) -> ConstBoolFlowKind {
-    if (expr_id < 0 || self.current_unit == null || self.current_env == null) {
-        return CONST_BOOL_UNKNOWN;
+func etc_statement_condition(self: ExpressionTypeChecker*, expr_id: ExprId) -> ConstBoolFlowKind {
+    if (expr_id < 0 || self.current_unit == null || self.current_env == null) return CONST_BOOL_UNKNOWN;
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id) + "::condition";
+    let cached = sim_get(self.result.var_ref_resolution, key);
+    if (cached != null) {
+        let value = analysis_bool_value(cached);
+        if (value == null) return CONST_BOOL_UNKNOWN;
+        if (value as bool) return CONST_BOOL_TRUE;
+        return CONST_BOOL_FALSE;
     }
+    self.result.condition_computations = self.result.condition_computations + 1;
+    let result = etc_compute_statement_condition(self, expr_id);
+    let known: bool? = null;
+    if (ord(result) != ord(CONST_BOOL_UNKNOWN)) known = ord(result) == ord(CONST_BOOL_TRUE);
+    analysis_store_bool(self.result, key, known);
+    return result;
+}
+
+/**
+ * Prove a statement condition using only supported constants and evaluated operands.
+ *
+ * @param self Active expression checker.
+ * @param expr_id Valid expression in the current unit.
+ * @return Known true, known false or unknown.
+ */
+func etc_compute_statement_condition(self: ExpressionTypeChecker*, expr_id: ExprId) -> ConstBoolFlowKind {
     let expr = expr_arena_get((self.current_unit as DriverUnit*).parse_result.expr_arena, expr_id);
     match (expr.kind) {
         EX_PAREN => {
-            return etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+            return etc_statement_condition(self, expr.expr_a);
         }
         EX_BOOL => {
             if (expr.bool_value) return CONST_BOOL_TRUE;
@@ -1819,25 +1825,25 @@ func etc_const_bool_flow_eval(self: ExpressionTypeChecker*, ctx: ConstEvalContex
             if (expr.text_value != "!") {
                 return CONST_BOOL_UNKNOWN;
             }
-            let inner = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+            let inner = etc_statement_condition(self, expr.expr_a);
             if (ord(inner) == ord(CONST_BOOL_TRUE)) return CONST_BOOL_FALSE;
             if (ord(inner) == ord(CONST_BOOL_FALSE)) return CONST_BOOL_TRUE;
             return CONST_BOOL_UNKNOWN;
         }
         EX_BINARY => {
             if (expr.text_value == "&&") {
-                let left = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+                let left = etc_statement_condition(self, expr.expr_a);
                 if (ord(left) == ord(CONST_BOOL_FALSE)) return CONST_BOOL_FALSE;
                 if (ord(left) == ord(CONST_BOOL_TRUE)) {
-                    return etc_const_bool_flow_eval(self, ctx, expr.expr_b);
+                    return etc_statement_condition(self, expr.expr_b);
                 }
                 return CONST_BOOL_UNKNOWN;
             }
             if (expr.text_value == "||") {
-                let left2 = etc_const_bool_flow_eval(self, ctx, expr.expr_a);
+                let left2 = etc_statement_condition(self, expr.expr_a);
                 if (ord(left2) == ord(CONST_BOOL_TRUE)) return CONST_BOOL_TRUE;
                 if (ord(left2) == ord(CONST_BOOL_FALSE)) {
-                    return etc_const_bool_flow_eval(self, ctx, expr.expr_b);
+                    return etc_statement_condition(self, expr.expr_b);
                 }
                 return CONST_BOOL_UNKNOWN;
             }
@@ -1861,41 +1867,16 @@ func etc_const_bool_flow_eval(self: ExpressionTypeChecker*, ctx: ConstEvalContex
         }
     }
 
-    let value: ConstValue*? = null;
-    value = tr_const_eval_expr(ctx, self.current_env as ModuleEnv*, expr_id);
-    if (value == null) {
-        return CONST_BOOL_UNKNOWN;
-    }
-
-    let known = value as ConstValue*;
-    let result = CONST_BOOL_UNKNOWN;
-    if (ord(known.kind) == ord(CV_BOOL)) {
-        if (known.bool_value) {
-            result = CONST_BOOL_TRUE;
-        } else {
-            result = CONST_BOOL_FALSE;
-        }
-    }
-    tr_const_value_free(known);
-    return result;
-}
-
-/**
- * Evaluate a condition to a compile-time boolean for flow only.
- *
- * @param self Expression checker state.
- * @param expr_id Condition expression.
- * @return Known true, known false, or unknown.
- */
-func etc_const_bool_flow(self: ExpressionTypeChecker*, expr_id: ExprId) -> ConstBoolFlowKind {
-    if (expr_id < 0 || self.current_unit == null || self.current_env == null) {
-        return CONST_BOOL_UNKNOWN;
-    }
-
     with (let ctx = tr_const_eval_context_create(self.result.driver_state,
           self.result.signatures as SignatureTables*, self.result.names as NameResolution*, self.result.diags) =>
           tr_const_eval_context_free(ctx)) {
-        return etc_const_bool_flow_eval(self, ctx, expr_id);
+        let value = tr_const_eval_expr(ctx, self.current_env as ModuleEnv*, expr_id);
+        if (value == null) return CONST_BOOL_UNKNOWN;
+        with (let known = value as ConstValue* => tr_const_value_free(known)) {
+            if (ord(known.kind) != ord(CV_BOOL)) return CONST_BOOL_UNKNOWN;
+            if (known.bool_value) return CONST_BOOL_TRUE;
+            return CONST_BOOL_FALSE;
+        }
     }
 }
 
@@ -1907,8 +1888,12 @@ func etc_const_bool_flow(self: ExpressionTypeChecker*, expr_id: ExprId) -> Const
  * @return The known result, or null if either result remains possible.
  */
 func etc_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id) + "::bool";
+    let cached = sim_get(self.result.var_ref_resolution, key);
+    if (cached != null) return analysis_bool_value(cached);
+    self.result.bool_computations = self.result.bool_computations + 1;
     let known = etc_compute_known_bool(self, expr_id);
-    analysis_set_known_bool(self.result, self.current_module, expr_id, known);
+    analysis_store_bool(self.result, key, known);
     return known;
 }
 
@@ -1959,7 +1944,7 @@ func etc_compute_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bo
             }
         }
         EX_VAR_REF => {
-            let known = etc_const_bool_flow(self, expr_id);
+            let known = etc_statement_condition(self, expr_id);
             if (ord(known) == ord(CONST_BOOL_TRUE)) return true;
             if (ord(known) == ord(CONST_BOOL_FALSE)) return false;
         }

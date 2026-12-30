@@ -176,6 +176,13 @@ programs with expected errors. The sample and named inventory fixtures skip this
 the whole group or append the reported case name after a slash. To repeat a failure on just one compiler, pass the
 printed `--target` and `--fixture` arguments to that level's native fixture script.
 
+The assignment cases check both present and absent candidates. L1 also checks startup dependencies in isolated modules
+without running their initializers. Use `FIXTURE=cleanup_matrix/depth_case_12` to count calls, returns and range
+warnings, or `FIXTURE=cleanup_matrix/replace_known` to exercise a proved return. Strict cases compile the generated C
+with `-std=c99 -O0 -Werror=return-type -c`. The runner checks the selected host once with complete and incomplete
+non-void functions. Clang and GCC must enforce the diagnostic. An unsupported host reports the limitation and still runs
+the structural, execution and trace checks.
+
 When adding or changing a typing or semantics fixture, update the matching inventory in
 [l0/compiler/stage2_l0/tests/fixtures/native.toml](l0/compiler/stage2_l0/tests/fixtures/native.toml) or
 [l1/compiler/tests/fixtures/native.toml](l1/compiler/tests/fixtures/native.toml). Each section names a project root. Use

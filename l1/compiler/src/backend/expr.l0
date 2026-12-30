@@ -808,32 +808,11 @@ func be_case_literal_is_bigint(self: Backend*, expr_id: ExprId) -> bool {
 }
 
 /**
- * Prove that a recognized integer case literal is outside the scrutinee domain.
- *
- * Use the same exact range test as semantic analysis before emitting C.
- * In particular, a hexadecimal constant must not trigger C unsigned promotion.
- *
- * @param self Backend supplying the current arena and constant-evaluation state.
- * @param scrutinee_ty Borrowed builtin integer type whose range is tested.
- * @param expr_id Valid current-arena expression id for the arm literal.
- * @return `true` when a supported literal cannot equal any scrutinee value.
- */
-func be_case_literal_is_always_false(self: Backend*, scrutinee_ty: Type*, expr_id: ExprId) -> bool {
-    if (!tr_type_is_integer(scrutinee_ty)) return false;
-    let value = be_eval_const_value(self, expr_id);
-    if (value == null) return false;
-    with (let evaluated = value as ConstValue* => tr_const_value_free(evaluated)) {
-        return tr_const_value_is_integer(evaluated) && !tr_const_integer_fits(evaluated, scrutinee_ty);
-    }
-}
-
-/**
  * Select comparison-chain lowering when a case cannot use the ordinary switch path.
  *
  * Strings, floating-point scrutinees, and narrow integer scrutinees always use
- * a chain. Other cases require one for floating-point literals, bigint
- * constants, or integer literals proven outside the scrutinee range. The
- * borrowed arms and types are unchanged; this emits no statements.
+ * a chain. Other cases require one for live floating-point literals
+ * or bigint constants. The selection leaves the borrowed arms and types unchanged.
  *
  * @param self Backend supplying the current arena and constant-evaluation state.
  * @param scrutinee_ty Borrowed non-null resolved scrutinee type.
@@ -853,11 +832,11 @@ func be_case_needs_if_else(self: Backend*, scrutinee_ty: Type*, arms: VectorBase
 
     for (let i = 0; i < vec_size(arms); i = i + 1) {
         let arm = ptr_vec_get(arms, i) as CaseArm*;
+        if (be_is_dead_stmt(self, arm.body)) continue;
         let lit_node = expr_arena_get(be_current_expr_arena(self), arm.literal);
         if (ord(lit_node.kind) == ord(EX_FLOAT) ||
             ord(lit_node.kind) == ord(EX_DOUBLE) ||
-            be_case_literal_is_bigint(self, arm.literal) ||
-            be_case_literal_is_always_false(self, scrutinee_ty, arm.literal)) {
+            be_case_literal_is_bigint(self, arm.literal)) {
             return true;
         }
     }

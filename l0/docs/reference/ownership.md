@@ -326,7 +326,8 @@ The compiler ensures that ARC-managed locals are only cleaned up if they were ac
   even when the item is a `return`. A block cleanup runs even if the first item fails. A `?` in a skipped operand of
   `&&` or `||` creates no cleanup path. The checker recognizes Boolean literals, identity casts, negation, Boolean
   equality and inequality, and nested logical operators. A `?` inside intrinsic `sizeof` creates no cleanup path. When
-  an operand might run, its propagation path still counts.
+  an operand might run, its propagation path still counts. Reusing the result of a Boolean proof never skips evaluation
+  of the left operand or reuses the liveness state of an earlier loop iteration.
 - **Early `return`:** All scopes up to the function top-level are cleaned in reverse order.
 - A `return`, `break` or `continue` in a `with` header registers its own inline cleanup before leaving. Later items
   never register. Inline cleanup cannot read, assign or drop a skipped header binding, even when it is nullable

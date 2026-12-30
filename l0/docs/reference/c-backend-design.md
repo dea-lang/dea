@@ -434,6 +434,10 @@ Key points:
   body.
 - Flow-proven Boolean gates omit skipped logical operands while retaining evaluation of the left operand, so an
   unreachable propagation branch cannot emit cleanup using another registration prefix's metadata.
+- Each analysis caches Boolean gates by expression and resolution context. A dynamic result is a completed proof. A
+  partial registration computes its own gates even when the complete header has already been checked. Propagation
+  analysis can request a proof before ordinary inference. Later visits reuse it and check liveness against the current
+  incoming state.
 - Enum/struct-by-value cleanup recursively cleans owned fields of active values.
 
 ## Entry Point Behavior

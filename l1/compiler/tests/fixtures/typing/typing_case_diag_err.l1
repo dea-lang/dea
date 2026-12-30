@@ -68,3 +68,17 @@ func err_case_real_integer_literal_mismatch(x: double) -> int {
         _ => { return 0; }
     }
 }
+
+/**
+ * Keep type errors inside an impossible arm without adding a successor.
+ *
+ * @param x Narrow selector.
+ * @return The only possible result.
+ */
+func dead_store(x: byte) -> int {
+    let n = 0;
+    case (x) {
+        256 => { n = true; }
+        _ => { return n; }
+    }
+}

@@ -23,9 +23,11 @@ class ExpressionLiveness:
         Returns:
             Known result, or None when either result remains possible.
         """
-        known = self._compute_known_bool(expr)
-        self.state.analysis.known_bools[id(expr)] = known
-        return known
+        proofs = self.state.analysis.known_bools
+        key = id(expr)
+        if key not in proofs:
+            proofs[key] = self._compute_known_bool(expr)
+        return proofs[key]
 
     def _compute_known_bool(self, expr: Expr) -> bool | None:
         """Determine a Boolean gate without assuming a value for dynamic operands.

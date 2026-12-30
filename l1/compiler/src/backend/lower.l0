@@ -2216,12 +2216,24 @@ func be_emit_pattern_bindings(self: Backend*, pattern_id: PatternId, enum_type: 
 }
 
 /**
+ * Resume a pending exit only if the branch group has an ordinary successor.
+ *
+ * @param self Backend in the active cleanup registration context.
+ * @param stmt_id Owning statement, including any implicit unmatched path.
+ */
+func be_finish_branches(self: Backend*, stmt_id: StmtId) {
+    let reach = analysis_statement_reach(self.result, self.current_module as string, stmt_id);
+    self.next_stmt_unreachable = ord(reach) == ord(REACH_TRANSFER);
+}
+
+/**
  * Emit a `match` statement.
  *
  * @param self Backend state to update.
+ * @param stmt_id Owning statement id.
  * @param stmt Parsed match statement.
  */
-func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
+func be_emit_match_stmt(self: Backend*, stmt_id: StmtId, stmt: StmtNode*) {
     with (let scrutinee_ty = be_expr_type(self, stmt.expr_a) => type_free_opt(scrutinee_ty)) {
         if (scrutinee_ty == null) {
             be_ice("[ICE-1190] missing inferred type for match scrutinee");
@@ -2233,13 +2245,9 @@ func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
 
         cem_emit_match_switch_start(self.emitter, scrutinee);
         let arms = stmt.match_arms as VectorBase*;
-        let unreachable_arms = 0;
         for (let i = 0; i < vec_size(arms); i = i + 1) {
             let arm = ptr_vec_get(arms, i) as MatchArm*;
-            if (arm.redundant_wildcard) {
-                unreachable_arms = unreachable_arms + 1;
-                continue;
-            }
+            if (be_is_dead_stmt(self, arm.body)) continue;
             let pattern = pattern_arena_get(be_current_unit(self).parse_result.pattern_arena, arm.pattern);
             if (ord(pattern.kind) == ord(PT_WILDCARD)) {
                 cem_emit_default_label(self.emitter);
@@ -2259,14 +2267,12 @@ func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
             if (!self.next_stmt_unreachable) {
                 be_emit_cleanup_at_scope_exit(self, arm_scope);
                 cem_emit_exit_switch(self.emitter);
-            } else {
-                unreachable_arms = unreachable_arms + 1;
             }
             be_pop_scope(self);
             cem_emit_block_end(self.emitter);
         }
         cem_emit_switch_end(self.emitter);
-        self.next_stmt_unreachable = unreachable_arms == vec_size(arms);
+        be_finish_branches(self, stmt_id);
         if (!self.next_stmt_unreachable) {
             be_emit_cleanup_at_scope_exit(self, outer_scope);
         } else {
@@ -2281,9 +2287,10 @@ func be_emit_match_stmt(self: Backend*, stmt: StmtNode*) {
  * Emit a `case` statement.
  *
  * @param self Backend state to update.
+ * @param stmt_id Owning statement id.
  * @param stmt Parsed case statement.
  */
-func be_emit_case_stmt(self: Backend*, stmt: StmtNode*) {
+func be_emit_case_stmt(self: Backend*, stmt_id: StmtId, stmt: StmtNode*) {
     with (let scrutinee_ty = be_expr_type(self, stmt.expr_a) => type_free_opt(scrutinee_ty)) {
         if (scrutinee_ty == null) {
             be_ice("[ICE-1193] missing inferred type for case scrutinee");
@@ -2294,98 +2301,38 @@ func be_emit_case_stmt(self: Backend*, stmt: StmtNode*) {
         let scrutinee = be_emit_scrutinee(self, stmt.expr_a, scrutinee_ty as Type*, outer_scope);
 
         let arms = stmt.case_arms as VectorBase*;
-        let total_arms = vec_size(arms);
-        if (stmt.case_else != null) {
-            total_arms = total_arms + 1;
-        }
-        let unreachable_arms = 0;
-
-        let needs_if_else = be_case_needs_if_else(self, scrutinee_ty as Type*, arms);
-
-        if (needs_if_else) {
-            for (let i = 0; i < vec_size(arms); i = i + 1) {
-                let arm = ptr_vec_get(arms, i) as CaseArm*;
-                let cond = "";
+        let chain = be_case_needs_if_else(self, scrutinee_ty as Type*, arms);
+        if (!chain) cem_emit_switch_start(self.emitter, scrutinee);
+        let emitted = false;
+        for (let i = 0; i < vec_size(arms); i = i + 1) {
+            let arm = ptr_vec_get(arms, i) as CaseArm*;
+            if (be_is_dead_stmt(self, arm.body)) continue;
+            let literal = be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*);
+            if (chain) {
+                if (emitted) cem_emit_else(self.emitter);
+                let cond = scrutinee + " == " + literal;
                 if (type_is_builtin(scrutinee_ty as Type*, "string")) {
-                    let c_literal = be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*);
-                    cond = cem_emit_string_equals_call(scrutinee, c_literal);
-                } else if (be_case_literal_is_always_false(self, scrutinee_ty as Type*, arm.literal)) {
-                    cond = "false";
-                } else {
-                    let c_literal2 = be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*);
-                    cond = scrutinee + " == " + c_literal2;
+                    cond = cem_emit_string_equals_call(scrutinee, literal);
                 }
-                if (i == 0) {
-                    cem_emit_if_header(self.emitter, cond);
-                } else {
-                    cem_emit_else(self.emitter);
-                    cem_emit_if_header(self.emitter, cond);
-                }
-                cem_emit_block_start(self.emitter);
-                let arm_scope = be_push_scope(self);
-                self.next_stmt_unreachable = false;
-                be_emit_stmt(self, arm.body);
-                if (!self.next_stmt_unreachable) {
-                    be_emit_cleanup_at_scope_exit(self, arm_scope);
-                } else {
-                    unreachable_arms = unreachable_arms + 1;
-                }
-                be_pop_scope(self);
-                cem_emit_block_end(self.emitter);
+                cem_emit_if_header(self.emitter, cond);
+            } else {
+                cem_emit_case_label(self.emitter, literal);
             }
-            if (stmt.case_else != null) {
-                if (vec_size(arms) > 0) {
-                    cem_emit_else(self.emitter);
-                }
-                cem_emit_block_start(self.emitter);
-                let else_scope = be_push_scope(self);
-                self.next_stmt_unreachable = false;
-                be_emit_stmt(self, (stmt.case_else as CaseElse*).body);
-                if (!self.next_stmt_unreachable) {
-                    be_emit_cleanup_at_scope_exit(self, else_scope);
-                } else {
-                    unreachable_arms = unreachable_arms + 1;
-                }
-                be_pop_scope(self);
-                cem_emit_block_end(self.emitter);
-            }
-        } else {
-            cem_emit_switch_start(self.emitter, scrutinee);
-            for (let i = 0; i < vec_size(arms); i = i + 1) {
-                let arm = ptr_vec_get(arms, i) as CaseArm*;
-                cem_emit_case_label(self.emitter, be_emit_case_literal(self, arm.literal, scrutinee_ty as Type*));
-                cem_emit_block_start(self.emitter);
-                let arm_scope = be_push_scope(self);
-                self.next_stmt_unreachable = false;
-                be_emit_stmt(self, arm.body);
-                if (!self.next_stmt_unreachable) {
-                    be_emit_cleanup_at_scope_exit(self, arm_scope);
-                    cem_emit_exit_switch(self.emitter);
-                } else {
-                    unreachable_arms = unreachable_arms + 1;
-                }
-                be_pop_scope(self);
-                cem_emit_block_end(self.emitter);
-            }
-            if (stmt.case_else != null) {
-                cem_emit_default_label(self.emitter);
-                cem_emit_block_start(self.emitter);
-                let else_scope2 = be_push_scope(self);
-                self.next_stmt_unreachable = false;
-                be_emit_stmt(self, (stmt.case_else as CaseElse*).body);
-                if (!self.next_stmt_unreachable) {
-                    be_emit_cleanup_at_scope_exit(self, else_scope2);
-                    cem_emit_exit_switch(self.emitter);
-                } else {
-                    unreachable_arms = unreachable_arms + 1;
-                }
-                be_pop_scope(self);
-                cem_emit_block_end(self.emitter);
-            }
-            cem_emit_switch_end(self.emitter);
+            be_emit_branch_body(self, arm.body);
+            if (!chain && !self.next_stmt_unreachable) cem_emit_exit_switch(self.emitter);
+            emitted = true;
         }
-
-        self.next_stmt_unreachable = stmt.case_else != null && unreachable_arms == total_arms;
+        if (stmt.case_else != null) {
+            if (!chain) {
+                cem_emit_default_label(self.emitter);
+            } else if (emitted) {
+                cem_emit_else(self.emitter);
+            }
+            be_emit_branch_body(self, (stmt.case_else as CaseElse*).body);
+            if (!chain && !self.next_stmt_unreachable) cem_emit_exit_switch(self.emitter);
+        }
+        if (!chain) cem_emit_switch_end(self.emitter);
+        be_finish_branches(self, stmt_id);
         if (!self.next_stmt_unreachable) {
             be_emit_cleanup_at_scope_exit(self, outer_scope);
         } else {
@@ -2495,18 +2442,6 @@ func be_emit_with_stmt(self: Backend*, owner: StmtId, stmt: StmtNode*) {
     }
     be_pop_scope(self);
     cem_emit_block_end(self.emitter);
-}
-
-/**
- * Check for a statement ruled out by flow analysis, including constant branches.
- *
- * @param self Backend for the current function.
- * @param id Statement in the current module.
- * @return Whether analysis excluded this statement from cleanup replay.
- */
-func be_is_dead_stmt(self: Backend*, id: StmtId) -> bool {
-    if (self.result.locals_result == null || self.current_module == null) return false;
-    return ord(analysis_statement_reach(self.result, self.current_module as string, id)) == ord(REACH_DEAD);
 }
 
 /**
@@ -2658,12 +2593,12 @@ func be_emit_condition_value(self: Backend*, expr_id: ExprId) -> string {
 }
 
 /**
- * Emit one `if` branch with its own cleanup scope.
+ * Emit one branch with its own cleanup scope.
  *
  * @param self Backend state to update.
  * @param stmt_id Statement id for the branch.
  */
-func be_emit_if_branch(self: Backend*, stmt_id: StmtId) {
+func be_emit_branch_body(self: Backend*, stmt_id: StmtId) {
     let branch = stmt_arena_get(be_current_stmt_arena(self), stmt_id);
     self.next_stmt_unreachable = false;
     if (ord(branch.kind) == ord(ST_BLOCK)) {
@@ -2794,15 +2729,27 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             self.next_stmt_unreachable = false;
         }
         ST_IF => {
-            let c_cond = be_emit_condition_value(self, stmt.expr_a);
-            cem_emit_if_header(self.emitter, c_cond);
-            be_emit_if_branch(self, stmt.stmt_a);
-            if (stmt.stmt_b >= 0) {
-                cem_emit_else(self.emitter);
-                be_emit_if_branch(self, stmt.stmt_b);
+            let known = analysis_statement_condition(self.result, self.current_module as string, stmt.expr_a);
+            if (known != null) {
+                // Both C edges finish evaluation before entering the only feasible branch.
+                let join = be_fresh_label(self, "selected");
+                be_emit_condition_branch(self, stmt.expr_a, join, join);
+                cem_emit_label(self.emitter, join);
+                if (known as bool) {
+                    be_emit_branch_body(self, stmt.stmt_a);
+                } else if (stmt.stmt_b >= 0) {
+                    be_emit_branch_body(self, stmt.stmt_b);
+                }
+            } else {
+                let c_cond = be_emit_condition_value(self, stmt.expr_a);
+                cem_emit_if_header(self.emitter, c_cond);
+                be_emit_branch_body(self, stmt.stmt_a);
+                if (stmt.stmt_b >= 0) {
+                    cem_emit_else(self.emitter);
+                    be_emit_branch_body(self, stmt.stmt_b);
+                }
             }
-            let reach = analysis_statement_reach(self.result, self.current_module as string, stmt_id);
-            self.next_stmt_unreachable = ord(reach) == ord(REACH_TRANSFER);
+            be_finish_branches(self, stmt_id);
         }
         ST_WHILE => {
             let break_label = be_fresh_label(self, "lbrk");
@@ -2885,10 +2832,10 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
             be_emit_drop_stmt(self, stmt);
         }
         ST_MATCH => {
-            be_emit_match_stmt(self, stmt);
+            be_emit_match_stmt(self, stmt_id, stmt);
         }
         ST_CASE => {
-            be_emit_case_stmt(self, stmt);
+            be_emit_case_stmt(self, stmt_id, stmt);
         }
         ST_BREAK => {
             be_emit_loop_exit(self, true);

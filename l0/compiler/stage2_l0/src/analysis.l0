@@ -64,17 +64,7 @@ func analysis_signature_summary(sigs: SignatureTables*) -> string {
  */
 func analysis_analyze_entry(search_paths: SourceSearchPaths*, entry_module: string, cfg: LogConfig*) -> AnalysisResult* {
     let driver_state = driver_analyze_entry(search_paths, entry_module, cfg);
-    let result = new AnalysisResult(
-        driver_state,
-        diag_create(),
-        null,
-        null,
-        null,
-        spm_create(),
-        sim_create(),
-        spm_create(),
-        ""
-    );
+    let result = analysis_result_create(driver_state);
     analysis_copy_driver_diags(result.diags, driver_state);
 
     if (driver_has_errors(driver_state)) {

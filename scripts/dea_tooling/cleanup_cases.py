@@ -15,11 +15,15 @@ class CleanupCase:
     source: str
     error: str = ""
     depth: int = 0
+    strict: bool = False
+    impossible: int = 0
+    check_only: bool = False
 
 
-def _case(name: str, body: str, error: str = "", helpers: str = "", depth: int = 0) -> CleanupCase:
+def _case(name: str, body: str, error: str = "", helpers: str = "", *, depth: int = 0,
+          strict: bool = False, impossible: int = 0) -> CleanupCase:
     """Give each runnable control a unique entry point within its batch."""
-    return CleanupCase(name, helpers + f"func {name}() -> int {{\n{body}\n}}\n", error, depth)
+    return CleanupCase(name, helpers + f"func {name}() -> int {{\n{body}\n}}\n", error, depth, strict, impossible)
 
 
 def _with(form: str, body: str, cleanup: str) -> str:
@@ -133,6 +137,22 @@ def _bindings(arrays: bool):
 }
 """)
     if arrays:
+        yield _case("binding_array_trial", """    let p = new int(0);
+    drop p;
+    let n = 0;
+    for (let i = 0; i < 1; n = len(slice(*new int[1]([*@p])))) {
+        i = 1;
+        with (let g = 0 => continue) {}
+    }
+    return n;""", "TYP-0150")
+        yield _case("binding_shape", """    let p = new int(7);
+    let rows = new int[2][1]([*p]);
+    let outer = new int[2][1]([[*p]]);
+    let result = (*rows)[1][0] + (*outer)[1][0];
+    drop outer;
+    drop rows;
+    drop p;
+    return result - 7;""")
         yield _case("binding_array", """    let p = new int[3]();
     drop p;
     return len(*p) + sizeof(len(*p)) - 3 - sizeof(int);""")
@@ -209,16 +229,207 @@ def _replacements(known_conditions: bool):
 """)
     if known_conditions:
         yield _case("replace_known", """    with (let g = 0) { return mark(0); } cleanup { if (true) return mark(1); }""",
-                    depth=1)
+                    depth=1, strict=True)
+        yield _case("return_branches", '''    seen = 0;
+    if (known_else() != "new result") return 1;
+    if (pair(true) != 1 || pair(false) != 2) return 2;
+    if (conditional(true) != 4 || conditional(false) != 3) return 3;
+    return seen - 4;''', helpers='''func touch(b: bool) -> bool { seen = seen + 1; return b; }
+func known_else() -> string {
+    if (false && touch(true)) return "dead"; else return "new" + " result";
+}
+func pair(b: bool) -> int {
+    if (touch(b)) return 1; else return 2;
+}
+func conditional(b: bool) -> int {
+    with (let x = 1) { return 3; } cleanup { if (touch(b)) return 4; }
+}
+''', strict=True)
 
 
-def _depths():
+def _assignment_routes(l1: bool):
+    """Cross pending exits with the cleanup that selects the actual successor."""
+    bodies = {"normal": "", "break": "break;", "continue": "continue;", "return": "return 20;"}
+    updates = {"read": "count = count + *p", "write": "*p = *p + 1", "query": "count = count + sizeof(*p)"}
+    styles = ("braced", "direct") if l1 else ("braced",)
+    for form, pending, jump, update, style in product(
+            ("inline", "block"), bodies, ("break", "continue"), updates, styles):
+        name = f"assign_{form}_{pending}_{jump}_{update}_{style}"
+        body = f"i = 1; {bodies[pending]}"
+        if form == "inline":
+            inner = f"with (let g = 0 => {jump}, let h = 0 => (p) = candidate?) {{ {body} }}"
+        else:
+            inner = f"with (let g = 0) {{ {body} }} cleanup {{ (p) = candidate?; {jump}; }}"
+        if style == "braced":
+            inner = "{ " + inner + " }"
+        helper = f"""func try_{name}(candidate: int*?) -> int? {{
+    let p = new int(0);
+    drop p;
+    let count = 0;
+    with (let record = 0 => seen = seen + 1) {{
+        for (let i = 0; i < 1; {updates[update]}) {inner}
+    }}
+    return count;
+}}
+"""
+        expected = {"read": "7", "write": "0", "query": "sizeof(int)"}[update] if jump == "continue" else "0"
+        value = 8 if jump == "continue" and update == "write" else 7
+        yield _case(name, f"""    seen = 0;
+    let q = new int(7);
+    let present = try_{name}(q);
+    let after = *q;
+    drop q;
+    let absent = try_{name}(null);
+    if (present == null || (present as int) != {expected} || after != {value}) return 1;
+    if (absent != null || seen != 2) return 2;
+    return 0;""", helpers=helper)
+
+
+def _startup_routes():
+    """Only two surviving continues can evaluate an unfinished binding in the update."""
+    uses = {"read": "later", "sizeof": "sizeof(later)", "slice": "len(slice(*new int[1]([later])))",
+            "array": "len(*new int[1]([later]))"}
+    jumps = ("continue", "break")
+    for form, jump, target, context, use in product(
+            ("inline", "block"), jumps, jumps, ("plain", "conditional", "pending"), uses):
+        name = f"startup_{form}_{jump}_{target}_{context}_{use}"
+        inner = _with(form, "return 3;", jump if form == "inline" else f"if (true) {jump}")
+        loop = f"for (; true; {target}) {inner}"
+        if context == "conditional":
+            loop = f"if (i == 1) {loop}"
+        elif context == "pending":
+            loop = f"with (let k = 0) {{ return 11; }} cleanup {{ {loop} }}"
+        unsafe = jump == target == "continue" and use in ("read", "slice")
+        expr = uses[use].replace("later", "@later") if unsafe else uses[use]
+        source = f"""module matrix;
+let saved: int = init();
+let later: int = defer_read();
+func defer_read() -> int {{ return 7; }}
+func init() -> int {{
+    let n = 0;
+    for (let i = 0; i < 1; n = {expr}) {{
+        i = 1;
+        {loop}
+        break;
+    }}
+    return n;
+}}
+"""
+        yield CleanupCase(name, source, "TYP-0055" if unsafe else "", check_only=True)
+
+
+def _projected_store():
+    """Observe selection, RHS and outer cleanup in order on all propagation paths."""
+    return _case("projected_store", '''    let q = new string("old" + " value");
+    with (let g = 0 => drop q) {
+        seen = 0;
+        if (project(null, "lost") != null || seen != 13 || *q != "old value") return 1;
+        seen = 0;
+        if (project(q, null) != null || seen != 123 || *q != "old value") return 2;
+        seen = 0;
+        if (project(q, "new" + " value") == null || seen != 123 || *q != "new value") return 3;
+    }
+    return 0;''', helpers='''func select_slot(p: string*?) -> string*? { seen = seen * 10 + 1; return p; }
+func supply(v: string?) -> string? { seen = seen * 10 + 2; return v; }
+func project(p: string*?, v: string?) -> int? {
+    with (let g = 0 => seen = seen * 10 + 3) {
+        with (let h = 0 => *(select_slot(p)?) = supply(v)?) {}
+    }
+    return 0;
+}
+''')
+
+
+def _case_updates():
+    """Swap the feasible jump and check the same edge with three different consumers."""
+    for jump, dead in (("break", "continue"), ("continue", "break")):
+        live = jump == "continue"
+        dispatch = f"case (x) {{ 256 => {{ {dead}; }} _ => {{ {jump}; }} }}"
+        for use, update, error in (("slice", "@shared[0] = view", "TYP-0818"),
+                                   ("read", "n = *@p", "TYP-0150"),
+                                   ("startup", "n = @later", "TYP-0055")):
+            if not live:
+                update = update.replace("@", "")
+            prefix = {"slice": "func check(shared: int[][]) { let a: int[1] = [1]; let view: int[] = a;",
+                      "read": "func check() { let n = 0; let p = new int(0); drop p;",
+                      "startup": "let saved: int = init(); let later: int = defer_read();\n"
+                                 "func defer_read() -> int { return 7; }\nfunc init() -> int { let n = 0;"}[use]
+            result = "return n;" if use == "startup" else "return;"
+            source = f"""module matrix;
+{prefix}
+    for (let i = 0; i < 1; {update}) {{
+        i = 1;
+        with (let x: byte = 0) {{ {result} }} cleanup {{ {dispatch} }}
+    }}
+    {result}
+}}
+"""
+            yield CleanupCase(f"dispatch_{jump}_{use}", source, error if live else "", check_only=True)
+
+
+def _dispatch():
+    """Exercise filtered comparisons, an unmatched input and owned replacement paths."""
+    yield _case("dispatch", '''    seen = 0;
+    if (dispatch_value(0) != "new value" || dispatch_value(1) != "old value") return 1;
+    if (dispatch_value(2) != "old value") return 2;
+    return seen - 4;''', impossible=2, helpers='''const OUTSIDE: int = 256;
+func selector(value: byte) -> byte { seen = seen + 1; return value; }
+func dispatch_value(x: byte) -> string {
+    with (let g = 0) { return "old" + " value"; } cleanup {
+        case (selector(x)) {
+            OUTSIDE => { return "dead"; }
+            0 => { return "new" + " value"; }
+            1 => { seen = seen + 1; }
+            257 => { return "dead"; }
+        }
+    }
+}
+''')
+    yield _case("prefix_boolean_query", """    seen = 0;
+    if (prefix_query(null) != null || seen != sizeof(int)) return 1;
+    seen = 0;
+    if (prefix_query(true) == null || seen != sizeof(int) + 1) return 2;
+    return 0;""", helpers="""const NEVER: bool = false;
+func touch_prefix() -> bool { seen = seen + 1; return true; }
+func prefix_query(gate: bool?) -> int? {
+    with (let a = 0 => seen = seen + sizeof(len(*new int[1]([sizeof(NEVER && gate?)]))),
+          let b = 0 => NEVER && touch_prefix(),
+          gate? => let NEVER = true) {}
+    return 0;
+}
+""")
+    yield _case("dispatch_match", '''    if (match_exit(Hit("new" + " value")) != "new value") return 1;
+    if (match_exit(Miss()) != "miss") return 2;
+    return 0;''', helpers='''enum Choice { Hit(value: string); Miss; }
+func match_exit(choice: Choice) -> string {
+    with (let g = 0) { return "old" + " value"; } cleanup {
+        match (choice) { Hit(s) => { return s; } Miss => { return "miss"; } _ => {} }
+    }
+}
+''', strict=True)
+    yield _case("dispatch_loop", """    let p = new int(0);
+    drop p;
+    for (let i = 0; i < 1; seen = *p) {
+        with (let x: byte = 0) { continue; } cleanup {
+            case (x) { 256 => { continue; } _ => { break; } }
+        }
+    }
+    return 0;""", impossible=1)
+
+
+def _depths(l1: bool):
     """Use a decreasing counter to check the exact order of all pending operands."""
-    for depth, form in product((3, 6, 9, 12), ("inline", "block")):
+    forms = ("inline", "block", "case") if l1 else ("inline", "block")
+    for depth, form in product((3, 6, 9, 12), forms):
         body = "return mark(0);"
         for index in range(depth, 0, -1):
-            body = _with(form, body, f"return mark({index})").replace("let g =", f"let g{index} =", 1)
-        yield _case(f"depth_{form}_{depth}", "    " + body, depth=depth)
+            replacement = f"return mark({index})"
+            if form == "case":
+                body = (f"with (let x{index}: byte = 0) {{ {body} }} cleanup {{ "
+                        f"case (x{index}) {{ 256 => {{ return 42; }} _ => {{ {replacement}; }} }} }}")
+            else:
+                body = _with(form, body, replacement).replace("let g =", f"let g{index} =", 1)
+        yield _case(f"depth_{form}_{depth}", "    " + body, depth=depth, impossible=depth if form == "case" else 0)
 
 
 def cleanup_cases(*, l1: bool) -> list[CleanupCase]:
@@ -230,7 +441,14 @@ def cleanup_cases(*, l1: bool) -> list[CleanupCase]:
     Returns:
         Stable, uniquely named cases in execution order.
     """
-    return [*_loops(l1), *_bindings(l1), *_prefixes(), *_replacements(l1), *_depths()]
+    cases = [*_loops(l1), *_bindings(l1), *_prefixes(), *_replacements(l1), *_depths(l1)]
+    cases.extend(_assignment_routes(l1))
+    cases.append(_projected_store())
+    if l1:
+        cases.extend(_dispatch())
+        cases.extend(_startup_routes())
+        cases.extend(_case_updates())
+    return cases
 
 
 def program(cases: list[CleanupCase]) -> str:
@@ -242,6 +460,8 @@ def program(cases: list[CleanupCase]) -> str:
     Returns:
         Complete source, retaining any diagnostic marker until the file is written.
     """
+    if cases[0].check_only:
+        return cases[0].source
     parts = ["""module matrix;
 let seen = 0;
 let remaining = 0;

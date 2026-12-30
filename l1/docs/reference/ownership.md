@@ -402,7 +402,8 @@ Current compiler behavior:
   constants, identity casts, negation, Boolean equality and inequality, and nested logical operators. When the operand
   might run, its propagation path still counts
 - a named Boolean gate in inline cleanup uses the declarations visible in the registered prefix. An unregistered cleanup
-  shadow leaves the module constant visible. Local and mutable module values remain dynamic
+  shadow leaves the module constant visible. Local and mutable module values remain dynamic. A proof can be reused
+  across loop iterations. Each evaluated read still uses the binding state on the current path
 - inline cleanup runs in LIFO order. Only fallthrough reaches the next cleanup in the sequence. A transfer replaces the
   pending exit, even if both exits are returns. Slice lifetime checks follow the same paths and still check stores on
   the successful path through a propagating expression. A loop condition can propagate after initialization and after
@@ -414,7 +415,11 @@ Current compiler behavior:
   local starts as `null`. Reserving that slot leaves outer bindings visible to earlier header items and to the
   initializer of the new local
 - a type query leaves liveness unchanged. After `drop p`, intrinsic `sizeof(*p)` and fixed-array `len(*p)` require only
-  the type. Reading a string or slice length through `p` still requires a live pointer
+  the type. Reading a string or slice length through `p` still requires a live pointer. When an array constructor can
+  take either an outer literal or a broadcast row, only the selected initializer contributes reads. Two source uses in
+  that initializer are checked independently
+- a statically impossible `case` arm is type-checked but contributes no reads, slice transfers or loop jumps at runtime.
+  Only a feasible fallthrough can resume the pending exit after dispatch
 - a loop jump runs cleanup for each `with` it exits, from the inside out. The target loop sees the binding state after
   cleanup. A jump to a loop wholly inside the body leaves that `with` active
 - a cleanup's `break` or `continue` targets its nearest enclosing loop even when a pending return came from a loop

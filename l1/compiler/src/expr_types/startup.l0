@@ -349,7 +349,7 @@ func startup_stmt(self: StartupCheck*, id: StmtId, path: string) {
         let arms = stmt.match_arms as VectorBase*;
         for (let i = 0; i < vec_size(arms); i = i + 1) {
             let arm = ptr_vec_get(arms, i) as MatchArm*;
-            if (!arm.redundant_wildcard) startup_stmt(self, arm.body, path);
+            startup_stmt(self, arm.body, path);
         }
     }
     if (stmt.case_arms != null) {

@@ -37,7 +37,52 @@ struct AnalysisResult {
     expr_types: StringPtrMap*;         // key (module::expr_id) -> Type*
     var_ref_resolution: StringIntMap*; // key (module::expr_id) -> VarRefResolution
     intrinsic_targets: StringPtrMap*;  // key (module::expr_id) -> Type*
+    bool_computations: int;          // Logical operand cache misses.
+    condition_computations: int;     // Conservative condition cache misses.
     expression_context: string;      // Empty for ordinary expression metadata.
+    trial_parent: AnalysisResult*?;  // Borrowed during contextual type selection.
+}
+
+/**
+ * Create an empty analysis owning its driver and expression tables.
+ *
+ * @param state Resolved driver state.
+ * @return Owned analysis result.
+ */
+func analysis_result_create(state: DriverState*) -> AnalysisResult* {
+    return new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(),
+        0, 0, "", null);
+}
+
+/**
+ * Borrow declaration tables while isolating all expression writes and diagnostics.
+ *
+ * @param parent Enclosing analysis or trial.
+ * @return Owned trial to discard with analysis_result_free.
+ */
+func analysis_expression_trial(parent: AnalysisResult*) -> AnalysisResult* {
+    let trial = analysis_result_create(parent.driver_state);
+    trial.trial_parent = parent;
+    trial.names = parent.names;
+    trial.signatures = parent.signatures;
+    trial.expression_context = parent.expression_context;
+    return trial;
+}
+
+/**
+ * Publish constructor field order only for the selected expression interpretation.
+ *
+ * @param self Analysis or nested shape trial.
+ * @param expr Borrowed constructor node.
+ * @param args Owned field-order ids or null for positional arguments.
+ */
+func analysis_commit_field_args(self: AnalysisResult*, expr: ExprNode*, args: VectorBase*?) {
+    if (self.trial_parent != null) {
+        id_vec_free(args);
+        return;
+    }
+    id_vec_free(expr.field_args);
+    expr.field_args = args;
 }
 
 /**
@@ -61,39 +106,33 @@ func analysis_owned_type_map_put(map: StringPtrMap*, key: string, ty: Type*) {
 }
 
 /**
- * Free an analysis result and all owned semantic tables.
+ * Release the type clones owned by one expression table.
+ *
+ * @param map Table to destroy.
+ */
+func analysis_owned_type_map_free(map: StringPtrMap*) {
+    for (let i = 0; i < spm_capacity(map); i = i + 1) {
+        if (spm_slot_occupied(map, i)) type_free(spm_slot_value(map, i) as Type*);
+    }
+    spm_free(map);
+}
+
+/**
+ * Free a result or discard a trial without touching borrowed declarations.
  *
  * @param self Analysis result to free.
  */
 func analysis_result_free(self: AnalysisResult*) {
-    if (self.locals_result != null) {
-        locals_free(self.locals_result as LocalsResult*);
-    }
-    if (self.signatures != null) {
-        sig_tables_free(self.signatures as SignatureTables*);
-    }
-    if (self.names != null) {
-        nr_free(self.names as NameResolution*);
-    }
-
-    for (let i = 0; i < spm_capacity(self.expr_types); i = i + 1) {
-        if (spm_slot_occupied(self.expr_types, i)) {
-            type_free(spm_slot_value(self.expr_types, i) as Type*);
-        }
-    }
-    spm_free(self.expr_types);
-
+    analysis_owned_type_map_free(self.expr_types);
+    analysis_owned_type_map_free(self.intrinsic_targets);
     sim_free(self.var_ref_resolution);
-
-    for (let intrinsic_i = 0; intrinsic_i < spm_capacity(self.intrinsic_targets); intrinsic_i = intrinsic_i + 1) {
-        if (spm_slot_occupied(self.intrinsic_targets, intrinsic_i)) {
-            type_free(spm_slot_value(self.intrinsic_targets, intrinsic_i) as Type*);
-        }
-    }
-    spm_free(self.intrinsic_targets);
-
     diag_free(self.diags);
-    driver_state_free(self.driver_state);
+    if (self.trial_parent == null) {
+        if (self.locals_result != null) locals_free(self.locals_result as LocalsResult*);
+        if (self.signatures != null) sig_tables_free(self.signatures as SignatureTables*);
+        if (self.names != null) nr_free(self.names as NameResolution*);
+        driver_state_free(self.driver_state);
+    }
     drop self;
 }
 
@@ -427,34 +466,56 @@ func analysis_is_unevaluated_call(self: AnalysisResult*, module_name: string, ex
 }
 
 /**
- * Retain a flow-proven Boolean gate for lowering, including an unknown override.
+ * Store a completed proof, retaining an explicit unknown.
  *
- * @param self Analysis result selecting the expression context.
- * @param module_name Owning module.
- * @param expr_id Boolean operand.
- * @param known Known result, or null when either result remains possible.
+ * @param self Analysis owning the proof.
+ * @param key Contextual expression key including the proof kind.
+ * @param known Forced value or null for a dynamic result.
  */
-func analysis_set_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId, known: bool?) {
+func analysis_store_bool(self: AnalysisResult*, key: string, known: bool?) {
     let code = 2;
     if (known != null) {
         code = 0;
         if (known as bool) code = 1;
     }
-    sim_put(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool", code);
+    sim_put(self.var_ref_resolution, key, code);
 }
 
 /**
- * Read a Boolean gate proved by flow analysis in the selected expression context.
+ * Interpret a stored Boolean proof for a consumer that needs a forced value.
  *
- * @param self Analysis result selecting the expression context.
- * @param module_name Owning module.
- * @param expr_id Boolean operand.
- * @return Known result, or null when no proof is available.
+ * @param value Optional proof code.
+ * @return Known result, or null for a missing or dynamic proof.
  */
-func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
-    let value = sim_get(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool");
+func analysis_bool_value(value: int?) -> bool? {
     if (value == null || (value as int) == 2) return null;
     return (value as int) == 1;
+}
+
+/**
+ * Read the gate controlling a logical right operand.
+ *
+ * @param self Active analysis.
+ * @param module_name Owning module.
+ * @param expr_id Left operand.
+ * @return Forced value or null.
+ */
+func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
+    let key = analysis_context_expr_key(self, module_name, expr_id) + "::bool";
+    return analysis_bool_value(sim_get(self.var_ref_resolution, key));
+}
+
+/**
+ * Read the conservative statement proof used for successor selection.
+ *
+ * @param self Active analysis.
+ * @param module_name Owning module.
+ * @param expr_id Statement condition.
+ * @return Forced value or null.
+ */
+func analysis_statement_condition(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
+    let key = analysis_context_expr_key(self, module_name, expr_id) + "::condition";
+    return analysis_bool_value(sim_get(self.var_ref_resolution, key));
 }
 
 /**
@@ -509,6 +570,9 @@ func analysis_contains_try(self: AnalysisResult*, module_name: string, arena: Ex
 func analysis_get_expr_type(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> Type*? {
     let value = analysis_context_ptr(self, self.expr_types, module_name, expr_id);
     if (value == null) {
+        if (self.trial_parent != null) {
+            return analysis_get_expr_type(self.trial_parent as AnalysisResult*, module_name, expr_id);
+        }
         return null;
     }
     return type_clone(value as Type*);
@@ -525,6 +589,9 @@ func analysis_get_expr_type(self: AnalysisResult*, module_name: string, expr_id:
 func analysis_get_intrinsic_target(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> Type*? {
     let value = analysis_context_ptr(self, self.intrinsic_targets, module_name, expr_id);
     if (value == null) {
+        if (self.trial_parent != null) {
+            return analysis_get_intrinsic_target(self.trial_parent as AnalysisResult*, module_name, expr_id);
+        }
         return null;
     }
     return type_clone(value as Type*);
@@ -543,8 +610,8 @@ func analysis_get_var_ref_resolution(self: AnalysisResult*, module_name: string,
     if (value == null && self.expression_context != "") {
         value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id));
     }
-    if (value == null) {
-        return null;
+    if (value == null && self.trial_parent != null) {
+        return analysis_get_var_ref_resolution(self.trial_parent as AnalysisResult*, module_name, expr_id);
     }
     return value;
 }

@@ -44,7 +44,7 @@ func bt_empty_driver_state() -> DriverState* {
  * @return New empty analysis result.
  */
 func bt_empty_analysis_result() -> AnalysisResult* {
-    return new AnalysisResult(bt_empty_driver_state(), diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
+    return analysis_result_create(bt_empty_driver_state());
 }
 
 /**
@@ -83,7 +83,7 @@ func bt_analyze_sources(entry_module: string, filenames: StringVector*, sources:
         bt_push_source_unit(state, sv_get(sources, i), sv_get(filenames, i));
     }
 
-    let result = new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
+    let result = analysis_result_create(state);
     result.names = nr_resolve(state, result.diags);
     result.signatures = sig_resolve(state, result.names as NameResolution*, result.diags);
     result.locals_result = locals_resolve(state, result.diags);
@@ -1211,6 +1211,42 @@ func bt_count_substring(text: string, needle: string) -> int {
 }
 
 /**
+ * Count proof computations separately from map entries on dynamic chains.
+ *
+ * @param op Logical operator.
+ * @param terms Number of leaves in the chain.
+ */
+func test_boolean_work(op: string, terms: int) {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources)) {
+        let chain = "a";
+        for (let i = 1; i < terms; i = i + 1) {
+            chain = chain + op + "a";
+        }
+        sv_push(filenames, "demo.l0");
+        sv_push(sources, "module demo; func f(a: bool) -> bool { let ok = true; " +
+            "with (let x = 1 => ok = " + chain + ") {} return ok; }");
+        with (let result = bt_analyze_sources("demo", filenames, sources) => analysis_result_free(result)) {
+            assert(!analysis_has_errors(result), "dynamic gates must type-check");
+            // Only the root and its rightmost leaf are never requested as gates.
+            let expected = 2 * terms - 3;
+            assert(result.bool_computations == expected, "compute each requested gate once");
+            let facts = result.var_ref_resolution;
+            let stored = 0;
+            for (let i = 0; i < sim_capacity(facts); i = i + 1) {
+                if (sim_slot_occupied(facts, i) && ends_with_s(sim_slot_key(facts, i), "::bool")) {
+                    assert(sim_slot_value(facts, i) == 2, "record dynamic gates explicitly");
+                    stored = stored + 1;
+                }
+            }
+            assert(stored == expected, "retain all unknown answers");
+            expr_types_check(result);
+            assert(result.bool_computations == expected, "repeat requests reuse unknowns");
+        }
+    }
+}
+
+/**
  * Count marker calls and transfers within a single generated function.
  *
  * @param inline Whether to use inline registration instead of a cleanup block.
@@ -1250,6 +1286,10 @@ func test_replacing_cleanup(inline: bool) {
  * Main entry point for the module.
  */
 func main() {
+    for (let n = 16; n <= 64; n = n * 2) {
+        test_boolean_work("&&", n);
+        test_boolean_work("||", n);
+    }
     test_replacing_cleanup(true);
     test_replacing_cleanup(false);
     test_codegen_options_defaults();

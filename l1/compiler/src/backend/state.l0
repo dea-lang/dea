@@ -616,3 +616,15 @@ func be_register_inline_with_cleanup(scope: ScopeContext*, item: WithItem*) {
         sc_push_inline_cleanup(scope, item.cleanup_stmt);
     }
 }
+
+/**
+ * Check for a statement ruled out by flow analysis, including constant branches.
+ *
+ * @param self Backend for the current function.
+ * @param id Statement in the current module.
+ * @return Whether analysis excluded this statement from cleanup replay.
+ */
+func be_is_dead_stmt(self: Backend*, id: StmtId) -> bool {
+    if (self.result.locals_result == null || self.current_module == null) return false;
+    return ord(analysis_statement_reach(self.result, self.current_module as string, id)) == ord(REACH_DEAD);
+}

@@ -54,7 +54,7 @@ func bt_empty_driver_state() -> DriverState* {
  * @return New empty analysis result.
  */
 func bt_empty_analysis_result() -> AnalysisResult* {
-    return new AnalysisResult(bt_empty_driver_state(), diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
+    return analysis_result_create(bt_empty_driver_state());
 }
 
 /**
@@ -102,7 +102,7 @@ func bt_analyze_sources(entry_module: string, filenames: StringVector*, sources:
         bt_push_source_unit(state, sv_get(sources, i), sv_get(filenames, i));
     }
 
-    let result = new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
+    let result = analysis_result_create(state);
     result.names = nr_resolve(state, result.diags);
     result.signatures = sig_resolve(state, result.names as NameResolution*, result.diags);
     result.locals_result = locals_resolve(state, result.diags);
@@ -154,7 +154,7 @@ func bt_analyze_sources_with_interface(
     dr_register_interface(state, semantic);
     ipr_free(parsed);
 
-    let result = new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), "");
+    let result = analysis_result_create(state);
     result.names = nr_resolve(state, result.diags);
     result.signatures = sig_resolve(state, result.names as NameResolution*, result.diags);
     result.locals_result = locals_resolve(state, result.diags);
@@ -333,6 +333,32 @@ func test_analysis_expr_lookup_helpers() {
     spm_put(result.intrinsic_targets, analysis_expr_key("demo.main", 8), type_builtin_int() as void*);
     sim_put(result.var_ref_resolution, analysis_expr_key("demo.main", 9), ord(VAR_RES_LOCAL));
 
+    with (let trial = analysis_expression_trial(result) => analysis_result_free(trial)) {
+        with (let inherited = analysis_get_expr_type(trial, "demo.main", 7) => type_free_opt(inherited)) {
+            assert(inherited != null && type_is_builtin(inherited as Type*, "bool"), "trial sees prior types");
+        }
+        spm_put(trial.expr_types, expr_key, type_builtin_int() as void*);
+        sim_put(trial.var_ref_resolution, analysis_expr_key("demo.main", 9), ord(VAR_RES_MODULE));
+        with (let call = expr_node_create(EX_CALL, span_here(1, 1)) => expr_node_free(call)) {
+            let committed = id_vec_create(1);
+            id_vec_push(committed, 11);
+            analysis_commit_field_args(result, call, committed);
+            let tentative = id_vec_create(1);
+            id_vec_push(tentative, 12);
+            analysis_commit_field_args(trial, call, tentative);
+            assert(expr_constructor_arg(call, 0) == 11, "trial must preserve the chosen constructor order");
+        }
+        analysis_store_bool(trial, expr_key + "::bool", true);
+        analysis_mark_unevaluated_call(trial, "demo.main", 7);
+        with (let nested = analysis_expression_trial(trial) => analysis_result_free(nested),
+              let inherited = analysis_get_expr_type(nested, "demo.main", 7) => type_free_opt(inherited)) {
+            assert(inherited != null && type_is_builtin(inherited as Type*, "int"), "nearest trial wins");
+            assert((analysis_get_var_ref_resolution(nested, "demo.main", 9) as int) == ord(VAR_RES_MODULE),
+                "nested trial sees private resolution");
+        }
+    }
+    assert(!sim_has(result.var_ref_resolution, expr_key + "::bool"), "trial gate must be private");
+    assert(!analysis_is_unevaluated_call(result, "demo.main", 7), "trial call mode must be private");
     let expr_ty = analysis_get_expr_type(result, "demo.main", 7);
     let intrinsic_ty = analysis_get_intrinsic_target(result, "demo.main", 8);
     let var_res = analysis_get_var_ref_resolution(result, "demo.main", 9);
@@ -3038,11 +3064,77 @@ func test_backend_nullable_identity() {
 }
 
 /**
+ * A dynamic left operand keeps statement flow conservative even if the gate is forced.
+ */
+func test_distinct_boolean_proofs() {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources)) {
+        sv_push(filenames, "demo.l1");
+        sv_push(sources, "module demo; func f(a: bool) -> int { if (a && false && true) return 1; return 0; }");
+        with (let result = bt_analyze_sources("demo", filenames, sources) => analysis_result_free(result)) {
+            assert(!analysis_has_errors(result), "mixed gate should type-check");
+            let facts = result.var_ref_resolution;
+            let found = false;
+            for (let i = 0; i < sim_capacity(facts); i = i + 1) {
+                if (!sim_slot_occupied(facts, i)) continue;
+                let key = sim_slot_key(facts, i);
+                if (!ends_with_s(key, "::bool") || sim_slot_value(facts, i) != 0) continue;
+                let condition = slice_s(key, 0, len_s(key) - len_s("::bool")) + "::condition";
+                let known = sim_get(facts, condition);
+                if (known != null && (known as int) == 2) found = true;
+            }
+            assert(found, "the same expression has a false gate and an unknown statement proof");
+            let conditions = result.condition_computations;
+            assert(conditions > 0 && conditions <= 5, "bound conservative condition work");
+            expr_types_check(result);
+            assert(result.condition_computations == conditions, "reuse conservative proofs on replay");
+        }
+    }
+}
+
+/**
+ * Count proof computations separately from map entries on dynamic chains.
+ *
+ * @param op Logical operator.
+ * @param terms Number of leaves in the chain.
+ */
+func test_boolean_work(op: string, terms: int) {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources)) {
+        let chain = "a";
+        for (let i = 1; i < terms; i = i + 1) {
+            chain = chain + op + "a";
+        }
+        sv_push(filenames, "demo.l1");
+        sv_push(sources, "module demo; func f(a: bool) -> bool { let ok = true; " +
+            "with (let x = 1 => ok = " + chain + ") {} return ok; }");
+        with (let result = bt_analyze_sources("demo", filenames, sources) => analysis_result_free(result)) {
+            assert(!analysis_has_errors(result), "dynamic gates must type-check");
+            // Only the root and its rightmost leaf are never requested as gates.
+            let expected = 2 * terms - 3;
+            assert(result.bool_computations == expected, "compute each requested gate once");
+            let facts = result.var_ref_resolution;
+            let stored = 0;
+            for (let i = 0; i < sim_capacity(facts); i = i + 1) {
+                if (sim_slot_occupied(facts, i) && ends_with_s(sim_slot_key(facts, i), "::bool")) {
+                    assert(sim_slot_value(facts, i) == 2, "record dynamic gates explicitly");
+                    stored = stored + 1;
+                }
+            }
+            assert(stored == expected, "retain all unknown answers");
+            expr_types_check(result);
+            assert(result.bool_computations == expected, "repeat requests reuse unknowns");
+        }
+    }
+}
+
+/**
  * Count marker calls and transfers within a single generated function.
  *
  * @param inline Whether to use inline registration instead of a cleanup block.
+ * @param dispatch Whether the block selects its replacement after an impossible arm.
  */
-func test_replacing_cleanup(inline: bool) {
+func test_replacing_cleanup(inline: bool, dispatch: bool) {
     with (let filenames = sv_create(1) => sv_free(filenames),
           let sources = sv_create(1) => sv_free(sources),
           let cfg = log_config_create(LL_ERROR, false) => drop cfg,
@@ -3055,6 +3147,9 @@ func test_replacing_cleanup(inline: bool) {
             let operand = "return mark(" + int_to_string(i) + ")";
             if (inline) {
                 body = item + " => " + operand + ") { " + body + " }";
+            } else if (dispatch) {
+                body = item + ") { " + body + " } cleanup { case (v" + int_to_string(i) +
+                    ") { 0x100000000 => { return 42; } _ => { " + operand + "; } } }";
             } else {
                 body = item + ") { " + body + " } cleanup { " + operand + "; }";
             }
@@ -3077,8 +3172,14 @@ func test_replacing_cleanup(inline: bool) {
  * Main entry point for the module.
  */
 func main() {
-    test_replacing_cleanup(true);
-    test_replacing_cleanup(false);
+    test_distinct_boolean_proofs();
+    for (let n = 16; n <= 64; n = n * 2) {
+        test_boolean_work("&&", n);
+        test_boolean_work("||", n);
+    }
+    test_replacing_cleanup(true, false);
+    test_replacing_cleanup(false, false);
+    test_replacing_cleanup(false, true);
     test_codegen_options_defaults();
     test_codegen_options_from_cli();
     test_scope_context_tracks_declared_and_owned_variables();

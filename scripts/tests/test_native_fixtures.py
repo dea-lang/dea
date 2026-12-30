@@ -371,7 +371,7 @@ def test_runtime_modes_share_inputs_and_isolate_outputs(tree: Path, target: nati
     assert len(set(directories.values())) == 4
 
 
-@pytest.mark.parametrize(("l1", "total", "negative"), [(False, 58, 8), (True, 68, 12)])
+@pytest.mark.parametrize(("l1", "total", "negative"), [(False, 107, 8), (True, 278, 28)])
 def test_generated_selection(l1, total, negative):
     """Check the complete level-specific set and exact, bounded selectors."""
     cases = cleanup_cases(l1=l1)
@@ -379,6 +379,9 @@ def test_generated_selection(l1, total, negative):
     assert sum(bool(case.error) for case in cases) == negative
     assert all(case.source.count("@") == bool(case.error) for case in cases)
     assert any("direct" in case.name for case in cases) == l1
+    assert sum(case.name.startswith("assign_") for case in cases) == (96 if l1 else 48)
+    assert sum(case.check_only for case in cases) == (102 if l1 else 0)
+    assert sum(case.error == "TYP-0055" for case in cases) == (13 if l1 else 0)
     assert native.select_cleanup(cases, False, None) == []
     assert native.select_cleanup(cases, True, "entry") == []
     assert native.select_cleanup(cases, True, None) == native.select_cleanup(cases, False, "cleanup_matrix") == cases
@@ -403,7 +406,7 @@ def test_generated_isolation(tree, target, monkeypatch):
     assert len({path for _, path, _ in calls}) == 2
     for tool in targets:
         groups = [names for label, _, names in calls if label == tool.label]
-        assert [len(names) for names in groups] == [1] * 12 + [56]
+        assert [len(names) for names in groups] == [1] * 115 + [163]
         assert sorted(name for group in groups for name in group) == sorted(case.name for case in controls)
 
 
@@ -435,3 +438,30 @@ def test_generated_growth_counts_function_body():
         native.check_growth(code.replace(body, body + body), [case])
     with pytest.raises(native.Failure, match="got 4 and 2"):
         native.check_growth(code.replace("return 1;", "return 1; return 2;"), [case])
+
+
+@pytest.mark.parametrize("reason", [b"error: [-Werror=return-type]", b"unrelated failure", b""])
+def test_return_probe(target, tmp_path, monkeypatch, capsys, reason):
+    """Distinguish a working diagnostic from ignored flags and unrelated failures."""
+    calls = []
+
+    def compile_probe(command, **kwargs):
+        calls.append(command)
+        assert "-Werror=return-type" in command and "-O0" in command and "-std=c99" in command
+        if reason and command[-3].endswith("incomplete.c"):
+            return subprocess.CompletedProcess(command, 1, b"", reason)
+        Path(command[-1]).write_bytes(b"object")
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", compile_probe)
+    if b"return-type" in reason:
+        assert native.probe_return_flags(target, tmp_path, "clang") == ("-O0", "-Werror=return-type")
+    else:
+        assert not native.probe_return_flags(target, tmp_path, "tcc")
+        assert "unsupported" in capsys.readouterr().out
+        required = tmp_path / "required"
+        required.mkdir()
+        with pytest.raises(native.Failure):
+            native.probe_return_flags(target, required, "gcc")
+    assert len(calls) == (2 if b"return-type" in reason else 4)
+    assert any(case.strict and not case.depth for case in cleanup_cases(l1=True))

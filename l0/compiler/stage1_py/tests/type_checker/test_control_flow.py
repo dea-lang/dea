@@ -8,6 +8,8 @@ Tests for control flow edge cases: break/continue validation and loop codegen.
 import pytest
 
 from conftest import has_error_code
+from l0_analysis import CleanupExpressionContext
+from l0_check_liveness import ExpressionLiveness
 from l0_check_state import CheckerState
 
 
@@ -1401,3 +1403,39 @@ def test_liveness_join_is_order_independent_and_stable(analyze_single):
     assert joined == state._meet_alive_state(right, left) == [{"p": False, "q": False}]
     assert state._meet_alive_state(joined, left, right) == joined
     assert left[0]["p"] and right[0]["q"]
+
+
+@pytest.mark.parametrize("op", ["&&", "||"])
+@pytest.mark.parametrize("terms", [16, 32, 64])
+def test_boolean_proof_work(analyze_single, monkeypatch, op, terms):
+    """Bound actual visits and repeat an unknown request in each prefix."""
+    visits = []
+    compute = ExpressionLiveness._compute_known_bool
+
+    def record(self, expr):
+        visits.append((self, expr))
+        return compute(self, expr)
+
+    monkeypatch.setattr(ExpressionLiveness, "_compute_known_bool", record)
+    chain = f" {op} ".join(["a"] * terms)
+    result = analyze_single("main", f"""
+        module main;
+        func f(a: bool) -> bool {{
+            let ok = true;
+            with (let x = 1 => ok = {chain}) {{}}
+            return ok;
+        }}
+    """)
+    assert not result.has_errors()
+    assert len(visits) == 2 * terms - 3
+    checker, gate = visits[-1]
+    assert result.known_bools[id(gate)] is None
+    assert checker._known_bool(gate) is None
+    assert len(visits) == 2 * terms - 3
+
+    first, second = CleanupExpressionContext(), CleanupExpressionContext()
+    for prefix in (first, second, second, first):
+        with result.cleanup_expression_context(prefix):
+            assert checker._known_bool(gate) is None
+            assert prefix.known_bools[id(gate)] is None
+    assert len(visits) == 2 * terms - 1

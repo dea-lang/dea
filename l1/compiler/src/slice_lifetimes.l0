@@ -392,7 +392,7 @@ func sl_check_store(self: SliceChecker*, stmt_id: StmtId, source: int, destinati
  * @return One for true, zero for false, or -1 for dynamic.
  */
 func sl_condition(self: SliceChecker*, expr_id: ExprId) -> int {
-    let known = analysis_get_known_bool(self.result, self.env.module_name, expr_id);
+    let known = analysis_statement_condition(self.result, self.env.module_name, expr_id);
     if (known == null) return -1;
     if (known as bool) return 1;
     return 0;

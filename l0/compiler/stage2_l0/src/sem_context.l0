@@ -37,7 +37,18 @@ struct AnalysisResult {
     expr_types: StringPtrMap*;         // key (module::expr_id) -> Type*
     var_ref_resolution: StringIntMap*; // key (module::expr_id) -> VarRefResolution
     intrinsic_targets: StringPtrMap*;  // key (module::expr_id) -> Type*
+    bool_computations: int;          // Cache misses in this analysis.
     expression_context: string;      // Empty for ordinary expression metadata.
+}
+
+/**
+ * Create an empty analysis owning its driver and expression tables.
+ *
+ * @param state Resolved driver state.
+ * @return Owned analysis result.
+ */
+func analysis_result_create(state: DriverState*) -> AnalysisResult* {
+    return new AnalysisResult(state, diag_create(), null, null, null, spm_create(), sim_create(), spm_create(), 0, "");
 }
 
 /**
@@ -233,35 +244,43 @@ func analysis_context_ptr(self: AnalysisResult*, map: StringPtrMap*, module_name
 }
 
 /**
- * Retain a flow-proven Boolean gate for lowering, including an unknown override.
+ * Store a completed proof, retaining an explicit unknown.
  *
- * @param self Analysis result selecting the expression context.
- * @param module_name Owning module.
- * @param expr_id Boolean operand.
- * @param known Known result, or null when either result remains possible.
+ * @param self Analysis owning the proof.
+ * @param key Contextual expression key including the proof kind.
+ * @param known Forced value or null for a dynamic result.
  */
-func analysis_set_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId, known: bool?) {
+func analysis_store_bool(self: AnalysisResult*, key: string, known: bool?) {
     let code = 2;
     if (known != null) {
         code = 0;
         if (known as bool) code = 1;
     }
-    sim_put(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool", code);
+    sim_put(self.var_ref_resolution, key, code);
 }
 
 /**
- * Read a Boolean gate proved by flow analysis in the selected expression context.
+ * Interpret a stored Boolean proof for a consumer that needs a forced value.
  *
- * @param self Analysis result selecting the expression context.
- * @param module_name Owning module.
- * @param expr_id Boolean operand.
- * @return Known result, or null when no proof is available.
+ * @param value Optional proof code.
+ * @return Known result, or null for a missing or dynamic proof.
  */
-func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
-    let value = sim_get(self.var_ref_resolution, analysis_context_expr_key(self, module_name, expr_id) + "::bool");
-    if (value == null) value = sim_get(self.var_ref_resolution, analysis_expr_key(module_name, expr_id) + "::bool");
+func analysis_bool_value(value: int?) -> bool? {
     if (value == null || (value as int) == 2) return null;
     return (value as int) == 1;
+}
+
+/**
+ * Read the gate controlling a logical right operand.
+ *
+ * @param self Active analysis.
+ * @param module_name Owning module.
+ * @param expr_id Left operand.
+ * @return Forced value or null.
+ */
+func analysis_get_known_bool(self: AnalysisResult*, module_name: string, expr_id: ExprId) -> bool? {
+    let key = analysis_context_expr_key(self, module_name, expr_id) + "::bool";
+    return analysis_bool_value(sim_get(self.var_ref_resolution, key));
 }
 
 /**

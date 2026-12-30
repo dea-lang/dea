@@ -94,16 +94,8 @@ def empty_result_helper() -> str:
 
     return """
     func empty_result() -> AnalysisResult* {
-        let result = new AnalysisResult(
-            new DriverState("", ptr_vec_create(0), sv_create(0), diag_create(), sv_create(0), sv_create(0)),
-            diag_create(),
-            null,
-            null,
-            null,
-            spm_create(),
-            sim_create(),
-            spm_create(),
-            ""
+        let result = analysis_result_create(
+            new DriverState("", ptr_vec_create(0), sv_create(0), diag_create(), sv_create(0), sv_create(0))
         );
         result.signatures = sig_make_tables();
         return result;

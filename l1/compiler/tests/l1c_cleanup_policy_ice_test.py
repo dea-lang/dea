@@ -115,17 +115,7 @@ def empty_result_helper() -> str:
 
     return """
     func empty_result() -> AnalysisResult* {
-        let result = new AnalysisResult(
-            dr_state_create("", null),
-            diag_create(),
-            null,
-            null,
-            null,
-            spm_create(),
-            sim_create(),
-            spm_create(),
-            ""
-        );
+        let result = analysis_result_create(dr_state_create("", null));
         result.signatures = sig_make_tables();
         return result;
     }

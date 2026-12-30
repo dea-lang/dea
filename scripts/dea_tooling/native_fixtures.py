@@ -208,6 +208,7 @@ class Target:
     cflags: list[str]
     include: Path
     build_args: list[str]
+    return_flags: tuple[str, ...] = ()
 
 
 class Failure(RuntimeError):
@@ -533,6 +534,40 @@ def check_growth(code: str, cases: list[CleanupCase]) -> None:
             raise Failure(f"{case.name}: expected {case.depth + 1} marks and 1 return, got {calls} and {returns}")
 
 
+def probe_return_flags(target: Target, scratch: Path, banner: str) -> tuple[str, ...]:
+    """Require a working return diagnostic from Clang and GCC.
+
+    Args:
+        target: Selected C toolchain.
+        scratch: Private directory for the two translation units.
+        banner: Compiler version text, including vendor identification.
+
+    Returns:
+        Strict flags for the generated C check, or none on an unsupported host.
+
+    Raises:
+        Failure: A required toolchain failed either control.
+    """
+    flags = ("-O0", "-Werror=return-type")
+    try:
+        for name, body in (("complete", "return x;"), ("incomplete", "if (x) return x;")):
+            path = scratch / f"{name}.c"
+            obj = path.with_suffix(".o")
+            path.write_text(f"int probe(int x) {{ {body} }}\n", encoding="utf-8")
+            complete = name == "complete"
+            proc = invoke(target, "host", name, scratch, [
+                target.cc, *target.cflags, "-std=c99", *flags, "-c", path, "-o", obj,
+            ], status=0 if complete else 1, outputs=(obj,) if complete else ())
+            if not complete and b"return-type" not in proc.stderr:
+                raise fail_phase(target, "host", name, proc, "expected a missing-return diagnostic")
+    except Failure as exc:
+        if re.search(r"clang|gcc|Free Software Foundation", banner, re.I):
+            raise
+        print(f"{target.label} strict return check unsupported on {target.cc}: {exc}", flush=True)
+        return ()
+    return flags
+
+
 def check_cleanup(target: Target, fixtures: Path, scratch: Path, suffix: str, cases: list[CleanupCase]) -> int:
     """Check a batch of positive controls or a single marked diagnostic in isolation.
 
@@ -569,15 +604,21 @@ def check_cleanup(target: Target, fixtures: Path, scratch: Path, suffix: str, ca
             if errors != expected or [code for level, code in diagnostics if level == "error"] != [cases[0].error]:
                 raise fail_phase(target, key, "check", proc, f"expected {expected}, got {errors}")
             return 0
-        if any(case.depth for case in cases):
+        if cases[0].check_only:
+            invoke(target, key, "check", work, [*target.compiler, "--check", *inputs])
+            return 0
+        if any(case.depth or case.strict for case in cases):
             path = work / "matrix.c"
-            invoke(target, key, "gen", work, [
+            gen = invoke(target, key, "gen", work, [
                 *target.compiler, "--gen", "--no-line-directives", "-o", path, *inputs,
             ], outputs=(path,))
             check_growth(path.read_text(encoding="utf-8"), cases)
+            expected_warnings = sum(case.impossible for case in cases)
+            if gen.stderr.count(b"[TYP-0111]") != expected_warnings:
+                raise fail_phase(target, key, "gen", gen, f"expected {expected_warnings} impossible arms")
             obj = work / "matrix.o"
             invoke(target, key, "C99", work, [
-                target.cc, *target.cflags, "-std=c99", "-I", target.include, "-c", path, "-o", obj,
+                target.cc, *target.cflags, "-std=c99", *target.return_flags, "-I", target.include, "-c", path, "-o", obj,
             ], outputs=(obj,))
         exe = work / ("run.exe" if os.name == "nt" else "run")
         invoke(target, key, "build", work, [
@@ -627,8 +668,8 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1,
         runtime_only = args.fixture in ("runtime_checks", "runtime_checks" + suffix, "native/runtime_checks" + suffix)
         controls = select_cleanup(generated or [], args.full, args.fixture)
         selected = [] if runtime_only or (controls and args.fixture) else select(cases, args.full, args.fixture)
-        batches = [[case] for case in controls if case.error]
-        accepted = [case for case in controls if not case.error]
+        batches = [[case] for case in controls if case.error or case.check_only]
+        accepted = [case for case in controls if not case.error and not case.check_only]
         if accepted:
             batches.append(accepted)
         include_runtime = runtime_only or (args.full and not args.fixture)
@@ -656,6 +697,12 @@ def run(targets: list[Target], fixtures: Path, suffix: str, *, jobs: int = 1,
             banner = (version.stdout + version.stderr).decode("utf-8", "replace").splitlines()
             print(f"{target.label} host: {target.cc} ({banner[0] if banner else 'unknown version'}) "
                   f"jobs={workers}", flush=True)
+            if any(case.strict for case in controls):
+                try:
+                    target = replace(target, return_flags=probe_return_flags(target, scratch, "\n".join(banner)))
+                except Failure as exc:
+                    print(exc, file=sys.stderr)
+                    failed = True
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 if batches:
                     started = perf_counter()

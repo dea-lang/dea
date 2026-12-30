@@ -6,6 +6,7 @@
 /** Expression-only liveness, assignment revival, and try-operator inspection. */
 module expr_types.liveness;
 
+import std.hashmap;
 import std.vector;
 import ast;
 import driver;
@@ -38,8 +39,12 @@ func etc_whole_local_target(self: ExpressionTypeChecker*, expr_id: ExprId) -> st
  * @return The known result, or null if either result remains possible.
  */
 func etc_known_bool(self: ExpressionTypeChecker*, expr_id: ExprId) -> bool? {
+    let key = analysis_context_expr_key(self.result, self.current_module, expr_id) + "::bool";
+    let cached = sim_get(self.result.var_ref_resolution, key);
+    if (cached != null) return analysis_bool_value(cached);
+    self.result.bool_computations = self.result.bool_computations + 1;
     let known = etc_compute_known_bool(self, expr_id);
-    analysis_set_known_bool(self.result, self.current_module, expr_id, known);
+    analysis_store_bool(self.result, key, known);
     return known;
 }
 

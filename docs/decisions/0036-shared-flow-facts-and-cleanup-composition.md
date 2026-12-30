@@ -19,8 +19,12 @@ Keep structured traversal in each compiler. Share the following decisions among 
 - Resolve the binding and the operand's use in the same context. A type query requires a valid type. A whole-slot store
   requires writable storage. A value read also requires liveness. When an operand's type determines its use, infer it
   once and defer the value checks until the type is known.
-- Keep a Boolean proof with the expression that controls evaluation. Unknown permits either outcome. Short-circuiting
-  can exclude the right operand while preserving effects on the left.
+- Isolate tentative expression checks. A trial can read enclosing declarations and maintain private facts and deferred
+  uses. Only its decision escapes. Check the selected interpretation in the enclosing context once.
+- Compute each Boolean proof once per analysis, expression, resolution context and proof kind. An unknown result permits
+  both outcomes and is reusable. A missing result requires computation. Keep statement flow distinct from logical
+  operand selection when their proof rules differ. Preserve evaluated effects and recheck path-specific liveness on
+  replay.
 - Start alternatives from the same input. Sequence only through fallthrough and merge states only at a common
   destination. Collect surviving continues for the body loop before checking the update in its enclosing context. Keep
   warnings local to the sequence. Speculative convergence cannot publish dead statements to later passes.
@@ -30,6 +34,9 @@ Keep structured traversal in each compiler. Share the following decisions among 
 - Run a cleanup sequence with the pending exit held separately. Fallthrough resumes that exit with the updated state.
   Any replacement starts at its own lexical site. A lowering traversal that has no surviving path closes its scopes and
   stops before further releases or transfers.
+- Lower branch groups using their settled successor and each arm's entry reachability. Represent a proved terminal path
+  in the generated C. Evaluate the controlling expression once and emit a sole feasible branch directly. Use a marker
+  for a syntactic continuation only when the source proof rules it out.
 
 The checker owns binding liveness. L1 startup analysis owns initializer dependencies and slice analysis owns backing
 lifetimes. Lowering owns labels, temporaries and ARC values. Each pass applies its own state changes to the same
@@ -53,6 +60,7 @@ leave runtime results and ownership traces unchanged.
 ## Related Plans
 
 - [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md][cleanup]
+- [work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md][branches]
 
 ## Current Docs
 
@@ -62,4 +70,5 @@ leave runtime results and ownership traces unchanged.
 - [l1/docs/reference/ownership.md](../../l1/docs/reference/ownership.md)
 - [CONTRIBUTING.md](../../CONTRIBUTING.md#native-fixture-validation-for-l0-and-l1)
 
+[branches]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-branch-emission-boolean-proofs-and-speculative-typing-noref.md
 [cleanup]: ../../work/plans/bug-fixes/closed/2026-12-30-shared-cleanup-backedges-type-queries-and-emission-noref.md
