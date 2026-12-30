@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-27
+Version: 2026-12-30
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -521,6 +521,8 @@ file-watch design, and concurrency now belong to L2.
 
 ## Active standalone plans
 
+- Bug fix [2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref][row-dependencies] covers nested row
+  validation order, recursive callback declarations and variadic packs in partial cleanup contexts.
 - Feature [2026-12-22-startup-analysis-precision-noref][startup-precision] proposes to reduce false positives in
   `TYP-0055` by inspecting visible aggregate layouts, propagating constant arguments and tracking indirect call targets,
   with zero runtime overhead.
@@ -535,10 +537,11 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                          |
-| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available. |
-| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.  |
+| Readiness | Plan                                                                                               | Remaining gate                                                                  |
+| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| ready     | [2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref][row-dependencies]           | The three findings have reduced reproducers and incremental verification gates. |
+| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available.                         |
+| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.                          |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -736,6 +739,7 @@ update to be promoted to an initiative or plan:
 [release-policy]: ../../docs/decisions/0023-l1-release-workflow-policy.md
 [release-workflows]: ../../work/plans/tools/closed/2026-05-12-l1-gha-release-snapshot-workflows-noref.md
 [reuse-report]: ../work/plans/tools/closed/2026-09-13-native-reuse-capability-report-noref.md
+[row-dependencies]: ../work/plans/bug-fixes/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
 [runtime-library]: ../work/initiatives/closed/0002-runtime-static-library.md
 [runtime-pointer-validation]: ../work/plans/features/closed/2026-06-30-runtime-pointer-access-validation-noref.md
 [runtime-resplit]: ../work/plans/refactors/closed/2026-04-27-runtime-cu-resplit-noref.md
