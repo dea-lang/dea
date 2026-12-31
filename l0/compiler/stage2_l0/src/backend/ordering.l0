@@ -220,6 +220,11 @@ func be_emit_type_definitions(self: Backend*) {
                     be_ice("[ICE-1040] missing StructDecl for " + module_name + "." + type_name);
                 }
                 self.current_module = module_name;
+                let info = struct_info as StructInfo*;
+                for (let i = 0; i < vec_size(info.fields); i = i + 1) {
+                    let field = ptr_vec_get(info.fields, i) as StructFieldInfo*;
+                    cem_emit_storage_type_wrappers(self.emitter, field.field_type);
+                }
                 cem_emit_struct(self.emitter, module_name, decl as StructDecl*, struct_info as StructInfo*);
                 with (let emitted_ty = type_new_struct(module_name, type_name) => type_free(emitted_ty)) {
                     cem_emit_optional_wrapper_for_defined_type(self.emitter, emitted_ty);
@@ -231,6 +236,13 @@ func be_emit_type_definitions(self: Backend*) {
                     be_ice("[ICE-1050] missing EnumDecl/EnumInfo for " + module_name + "." + type_name);
                 }
                 self.current_module = module_name;
+                let info2 = enum_info as EnumInfo*;
+                for (let i = 0; i < vec_size(info2.variants); i = i + 1) {
+                    let variant = ptr_vec_get(info2.variants, i) as EnumVariantInfo*;
+                    for (let j = 0; j < vec_size(variant.field_types); j = j + 1) {
+                        cem_emit_storage_type_wrappers(self.emitter, ptr_vec_get(variant.field_types, j) as Type*);
+                    }
+                }
                 cem_emit_enum(self.emitter, module_name, enum_decl as EnumDecl*, enum_info as EnumInfo*);
                 with (let emitted_ty2 = type_new_enum(module_name, type_name) => type_free(emitted_ty2)) {
                     cem_emit_optional_wrapper_for_defined_type(self.emitter, emitted_ty2);

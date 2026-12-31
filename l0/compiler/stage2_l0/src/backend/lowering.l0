@@ -100,16 +100,7 @@ func be_emit_owned_expr_with_expected_type(self: Backend*, expr_id: ExprId, expe
         if (natural_ty == null || !place_like) {
             return be_convert_expr_with_expected_type(self, c_expr, natural_ty, expected);
         }
-        if (type_equals(natural_ty as Type*, expected)) {
-            return be_emit_copy_expr_with_retains(self, c_expr, expected);
-        }
-        if (ord(expected.kind) == ord(TY_NULLABLE) && type_equals(expected.inner as Type*, natural_ty as Type*)) {
-            if (cem_is_niche_nullable(expected)) {
-                return c_expr;
-            }
-            return cem_emit_some_value_for_nullable(expected,
-                be_emit_copy_expr_with_retains(self, c_expr, natural_ty as Type*));
-        }
+        c_expr = be_emit_copy_expr_with_retains(self, c_expr, natural_ty as Type*);
         return be_convert_expr_with_expected_type(self, c_expr, natural_ty, expected);
     }
 }
@@ -1023,17 +1014,6 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                     }
                     if (src_ty != null && type_numeric_widening_injections(dst_ty as Type*, src_ty as Type*) >= 0) {
                         return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);
-                    }
-                    if (src_ty != null && type_equals((dst_ty as Type*).inner as Type*, src_ty as Type*)) {
-                        if (cem_is_niche_nullable(dst_ty as Type*)) {
-                            return cem_emit_cast(c_dst, c_inner);
-                        }
-                        if ((be_is_place_expr(self, expr.expr_a) || be_is_borrowed_extraction(self, expr.expr_a)) &&
-                            analysis_has_arc_data(self.result, (dst_ty as Type*).inner as Type*)) {
-                            c_inner = be_emit_copy_expr_with_retains(
-                                self, c_inner, (dst_ty as Type*).inner as Type*);
-                        }
-                        return cem_emit_some_value_for_nullable(dst_ty as Type*, c_inner);
                     }
                 }
 

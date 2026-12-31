@@ -370,17 +370,24 @@ def main() -> int:
         unwrap = REPO_ROOT / "tests/fixtures/optional_unwrap_cast"
         run([l0c, "--run", native_path(unwrap / "present.l0")])
         for mode in ((), ("--check-basic",), ("--unchecked",)):
-            run([l0c, "--run", *mode, native_path(unwrap / "nested_optional.l0")])
+            for fixture in ("nested_optional", "implicit_nested", "nested_layout"):
+                run([l0c, "--run", *mode, native_path(unwrap / f"{fixture}.l0")])
             run([l0c, "--run", *mode, native_path(REPO_ROOT / "tests/fixtures/linear_map/raw_map.l0")])
             for key, value, capacity in (
                 (-1, 1, 1), (1, -1, 1), (2147483647, 0, 1), (2147483639, 1, 1),
                 (1, 1, -1), (1, 1, 2147483647),
+                ("2147483647 - sizeof(LinearMapEntryBase) - 1", 1, 1),
+                ("2147483647 - sizeof(LinearMapEntryBase)", 0, 1),
             ):
                 bad_map = work_dir / "bad_map.l0"
                 write_text(bad_map, f"module bad_map; import std.linear_map; func main() {{ lm_create({key}, {value}, {capacity}); }}")
                 result = run([l0c, "--run", *mode, native_path(bad_map)], expected_returncode=None)
                 if result.returncode == 0 or "linear map:" not in result.stderr:
                     raise ToolTestFailure(f"{mode}: missing raw map size failure: {result.stderr}")
+                if isinstance(key, str):
+                    expected = "aligned entry size overflow" if key.endswith(" - 1") else "entry size overflow"
+                    if expected not in result.stderr:
+                        raise ToolTestFailure(f"{mode}: wrong map arithmetic failure: {result.stderr}")
         for name in ("absent_ptr", "absent_raw", "absent_numeric"):
             for runtime_mode in ((), ("--check-basic",), ("--unchecked",)):
                 result = run(

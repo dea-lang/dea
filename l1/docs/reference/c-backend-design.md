@@ -316,6 +316,11 @@ typedef struct __deaWi {
 } __deaWi;
 ```
 
+Static optional initialization follows the same recursive injection rule as local construction. Each additional layer is
+present around the complete source, including Boolean `false` and string literals. Direct bindings, aggregate fields,
+enum payloads and array elements preserve the same tags as equivalent deferred initialization. Existing optional source
+values use runtime initialization when their presence must be inspected.
+
 ### C declaration order
 
 Each translation unit collects the synthesized types required by its selected declarations, imported signatures and
@@ -352,6 +357,10 @@ optionals and stops at pointers, slices and callables. Slice escape checks and e
 The emitter tracks forward declarations, definitions being visited and completed definitions separately. A sorted pass
 completes remaining types before value declarations, including wrappers used only in function bodies. Each typedef and
 layout appears once. Analysis rejects by-value cycles with `SIG-0040`.
+
+Wrapper guards preserve the case of the complete generated type identity. A field using `Box?` and a field using `BOX?`
+therefore receive independent definitions, including through arrays and slices. Forward declarations and completed
+layouts use the same guard. Immediate optional builtins retain the shared runtime's uppercase guard spellings.
 
 Ordinary variadic call lowering registers the exact array type used for each nonempty pack. Direct and indirect calls
 share this decision in their selected semantic context. Empty and spread tails need no new pack type. There is no

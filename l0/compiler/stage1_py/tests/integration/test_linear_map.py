@@ -30,6 +30,8 @@ def test_raw_map_alignment(mode, capfd):
 @pytest.mark.parametrize("key, value, capacity", (
     (-1, 1, 1), (1, -1, 1), (2147483647, 0, 1), (2147483639, 1, 1),
     (1, 1, -1), (1, 1, 2147483647),
+    ("2147483647 - sizeof(LinearMapEntryBase) - 1", 1, 1),
+    ("2147483647 - sizeof(LinearMapEntryBase)", 0, 1),
 ))
 def test_raw_map_size_failures(key, value, capacity, mode, tmp_path, capfd):
     """Reject negative and unrepresentable padded sizes before allocation."""
@@ -42,3 +44,7 @@ def test_raw_map_size_failures(key, value, capacity, mode, tmp_path, capfd):
         main(["--run", *INPUTS, *mode, str(path)])
     output = capfd.readouterr()
     assert result.value.code != 0 and "linear map:" in output.err, output.err
+
+    if isinstance(key, str):
+        expected = "aligned entry size overflow" if key.endswith(" - 1") else "entry size overflow"
+        assert expected in output.err, output.err

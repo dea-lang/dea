@@ -1,7 +1,7 @@
 # ADR-0073: C Declaration Requirements
 
 - Decision date: 2026-12-30
-- Last edited: 2026-12-30
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -27,6 +27,10 @@ Every C type use requests either a name or a complete layout.
 A name request stops at a wrapper with a stable struct tag. Forward declare that name without traversing its storage
 dependencies. Callable typedefs and anonymous optional wrappers must be defined to supply a name. Keep the existing
 choice of tagged and anonymous representations in every translation unit.
+
+Definition guards preserve each generated type's case-sensitive identity. Forward declarations and completed layouts use
+the same guard. Immediate optional builtins retain the shared runtime's existing uppercase guards. LBI names, struct
+tags and layouts retain their separate-compilation identities.
 
 Track forward declarations, definitions being visited and completed definitions separately. Complete layouts when
 storage requires them or during the final deterministic traversal. A definition being visited is not complete.
@@ -56,6 +60,8 @@ existing callable and wrapper representations.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
+
 - [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][plan]
 
 ## Current Docs
@@ -66,3 +72,4 @@ existing callable and wrapper representations.
 [abi]: ../specs/compiler/abi.md
 [backend]: ../reference/c-backend-design.md
 [plan]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
+[pointer-fixes]: ../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md

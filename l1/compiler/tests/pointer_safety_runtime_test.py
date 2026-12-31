@@ -5,6 +5,7 @@
 """Native and interface regressions for raw contracts and optional construction."""
 
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -33,13 +34,63 @@ def invoke(compiler: Path, args: list[str], expected: int | None = 0) -> subproc
     return result
 
 
+def check_separate_wrapper_identities(compiler: Path, cc: str, root: Path, interfaces: Path,
+                                      empty_sources: Path) -> None:
+    """Compile case-distinct providers and consume their interface-only wrappers.
+
+    Args:
+        compiler: Selected canonical compiler.
+        cc: Explicit host compiler.
+        root: Private provider and client source directory.
+        interfaces: Verified bundled semantic interfaces.
+        empty_sources: Empty directory excluding bundled source fallback.
+    """
+    provider = root / "guards.l1"
+    provider.write_text("""module guards;
+export Box, BOX, A, B, make_a, make_b;
+struct Box { text: string; }
+struct BOX { text: string; }
+type A = Box?;
+type B = BOX?;
+func make_a() -> A? { return Box("lower"); }
+func make_b() -> B? { return BOX("upper"); }
+""", encoding="utf-8")
+    compile_args = ["--compile", "--c-compiler", cc, "--no-managed-stdlib", "--sys-root", str(empty_sources),
+                    "--runtime-include", str(compiler.parent.parent / "include"), "-I", str(interfaces)]
+    invoke(compiler, [*compile_args, "-o", str(root / "guards.o"), str(provider)])
+    provider.unlink()
+    client = root / "guard_client.l1"
+    client.write_text("""module guard_client;
+import guards;
+func lower(value: A?) -> string? { let original = value?; let box = original?; return box.text; }
+func upper(value: B?) -> string? { let original = value?; let box = original?; return box.text; }
+func main() -> int {
+    let a = lower(make_a());
+    let b = upper(make_b());
+    if (a == null || b == null) return 1;
+    if ((a as string) != "lower" || (b as string) != "upper") return 2;
+    return 0;
+}
+""", encoding="utf-8")
+    invoke(compiler, [*compile_args, "-I", str(root), "-o", str(root / "guard_client.o"), str(client)])
+    executable = root / ("guard-program.exe" if os.name == "nt" else "guard-program")
+    invoke(compiler, ["--link", "--c-compiler", cc, "--runtime-lib", str(compiler.parent.parent / "lib"),
+                      "--runtime-include", str(compiler.parent.parent / "include"), "--no-auto-prepare",
+                      "-I", str(interfaces), "-I", str(root), str(root / "guards.o"),
+                      str(root / "guard_client.o"), "-o", str(executable)])
+    result = subprocess.run([str(executable)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def main() -> int:
     """Check real L1 library programs, raw API markers and imported contracts."""
     compiler = stage1_compiler()
     cc = real_c_compiler()
     native = native_driver_args(compiler, cc)
     for mode in ([], ["--check-basic"], ["--unchecked"]):
-        for fixture in ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"):
+        for fixture in ("optional_unwrap_cast/nested_optional", "optional_unwrap_cast/implicit_nested",
+                        "optional_unwrap_cast/nested_layout", "optional_unwrap_cast/static_nested",
+                        "optional_unwrap_cast/case_guards", "linear_map/raw_map"):
             invoke(compiler, ["--run", "--c-compiler", cc, *native, *mode, str(FIXTURES / f"{fixture}.l1")])
     with tempfile.TemporaryDirectory(prefix="l1-pointer-safety-") as temporary:
         root = Path(temporary)
@@ -61,7 +112,13 @@ func bad(p: byte*) {
 }
 """, encoding="utf-8")
         interfaces = compiler.parent.parent / "interfaces"
-        for imports in ([], ["-I", str(interfaces)]):
+        empty_sources = root / "empty-sources"
+        empty_sources.mkdir()
+        empty_interfaces = root / "empty-interfaces"
+        empty_interfaces.mkdir()
+        check_separate_wrapper_identities(compiler, cc, root, interfaces, empty_sources)
+        interface_args = ["-I", str(interfaces), "--sys-root", str(empty_sources)]
+        for imports in ([], interface_args):
             for mode in (("--gen",) if imports else ("--check", "--gen")):
                 result = invoke(compiler, [mode, "--no-managed-stdlib", *imports, str(bad)], 1)
                 assert result.stderr.count("[TYP-0782]") == 6, result.stderr
@@ -96,11 +153,18 @@ func main() -> int {
 }
 """, encoding="utf-8")
         invoke(compiler, ["--run", "--c-compiler", cc, *native, str(good)])
-        invoke(compiler, ["--gen", "--no-managed-stdlib", "-I", str(interfaces), str(good)])
+        invoke(compiler, ["--gen", "--no-managed-stdlib", *interface_args, str(good)])
+        for client in (bad, mismatch, good):
+            result = invoke(compiler, ["--gen", "--no-managed-stdlib", "--sys-root", str(empty_sources),
+                                       "-I", str(empty_interfaces), str(client)], 1)
+            assert "[DRV-0010]" in result.stderr and "[TYP-078" not in result.stderr, result.stderr
+            assert not result.stdout, result.stdout
         for mode in ([], ["--check-basic"], ["--unchecked"]):
             for key, value, capacity in (
                 (-1, 1, 1), (1, -1, 1), (2147483647, 0, 1), (2147483639, 1, 1),
                 (1, 1, -1), (1, 1, 2147483647),
+                ("2147483647 - sizeof(LinearMapEntryBase) - 1", 1, 1),
+                ("2147483647 - sizeof(LinearMapEntryBase)", 0, 1),
             ):
                 invalid = root / "invalid.l1"
                 invalid.write_text(
@@ -109,6 +173,9 @@ func main() -> int {
                 )
                 result = invoke(compiler, ["--run", "--c-compiler", cc, *native, *mode, str(invalid)], None)
                 assert result.returncode != 0 and "linear map:" in result.stderr, result.stderr
+                if isinstance(key, str):
+                    expected = "aligned entry size overflow" if key.endswith(" - 1") else "entry size overflow"
+                    assert expected in result.stderr, result.stderr
     print("pointer_safety_runtime_test: PASS")
     return 0
 

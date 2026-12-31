@@ -8,6 +8,8 @@ value-type dependencies, regardless of declaration order in source.
 #  SPDX-License-Identifier: MIT OR Apache-2.0
 #  Copyright (c) 2026 gwz
 
+from pathlib import Path
+
 from l0_backend import Backend
 from l0_driver import L0Driver
 
@@ -436,3 +438,24 @@ def test_complex_mixed_dependencies(codegen_single):
     # Graph and NodeList should exist (order relative to Node may vary)
     assert "struct l0_main_Graph {" in c_code
     assert "struct l0_main_NodeList {" in c_code
+
+
+def test_nested_optional_storage_precedes_aggregate_use(codegen_single, compile_and_run, tmp_path):
+    """Define each complete nested wrapper before struct and enum storage uses.
+
+    Args:
+        codegen_single: Source-to-C compiler fixture.
+        compile_and_run: Native C compilation and execution fixture.
+        tmp_path: Native output directory.
+    """
+    fixture = Path(__file__).resolve().parents[4] / "tests/fixtures/optional_unwrap_cast/nested_layout.l0"
+    source = fixture.read_text(encoding="utf-8").replace("module nested_layout;", "module main;", 1)
+    generated, diagnostics = codegen_single("main", source)
+    assert generated is not None, diagnostics
+    for name in ("l0_opt_n_n_p_int", "l0_opt_n_n_s_l0_main_Box"):
+        definition = f"}} {name};"
+        assert generated.count(definition) == 1, name
+        for consumer in ("struct l0_main_Holder {", "struct l0_main_Carrier {"):
+            assert generated.index(definition) < generated.index(consumer), (name, consumer)
+    success, _, stderr = compile_and_run(generated, tmp_path, strict_c99=True)
+    assert success, stderr

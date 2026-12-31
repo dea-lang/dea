@@ -245,6 +245,15 @@ class CTypes:
             return
         self._emit_optional_wrapper(name, stored)
 
+    def emit_storage_type_wrappers(self, typ: Type) -> None:
+        """Complete optional layouts before an enclosing storage declaration.
+
+        Args:
+            typ: Stored type whose nominal value dependencies are already defined.
+        """
+        if isinstance(typ, NullableType) and not self._is_niche_nullable(typ):
+            self._emit_optional_wrapper(self._opt_wrapper_name_for_inner(typ.inner), typ.inner)
+
     def prepare_optional_wrappers(self) -> None:
         """Scan all compilation unit types and collect required optional wrappers."""
         self._opt_wrappers.clear()

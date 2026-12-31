@@ -1,0 +1,59 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module nested_layout;
+import std.string;
+import std.assert;
+
+type Ptr = int*?;
+type Ptr2 = Ptr?;
+type Ptr3 = Ptr2?;
+type MaybeBox = Box?;
+type Box2 = MaybeBox?;
+type Box3 = Box2?;
+struct Holder { pointer: Ptr3; record: Box3; }
+enum Carrier { Carried(value: Box3, pointer: Ptr3); }
+struct Box { text: string; }
+
+/**
+ * Inspect the original pointer optional.
+ *
+ * @param value Pointer optional inside present layers.
+ * @return Whether its inner pointer is absent.
+ */
+func absent(value: Ptr3) -> bool? { let middle = value?; let inner = middle?; return inner == null; }
+
+/**
+ * Read a nested optional record.
+ *
+ * @param value Optional record inside present layers.
+ * @return Record text when every layer is present.
+ */
+func content(value: Box3) -> string? { let middle = value?; let inner = middle?; let box = inner?; return box.text; }
+
+/**
+ * Require complete nested wrappers before aggregate storage declarations.
+ *
+ * @return Zero after fields and enum payloads preserve their values.
+ */
+func main() -> int {
+    let pointer: Ptr = null;
+    let original: MaybeBox = Box(concat_s("layout ", "payload"));
+    let holder = Holder(pointer as Ptr3, original as Box3);
+    let carried = Carried(original as Box3, pointer as Ptr3);
+    original = null;
+    assert(holder.pointer != null && holder.record != null, "outer fields");
+    let p = absent(holder.pointer);
+    assert(p != null && (p as bool), "inner pointer absence");
+    let b = content(holder.record);
+    assert(b != null && (b as string) == "layout payload", "record field");
+    match (carried) {
+        Carried(value, ptr) => {
+            let record = content(value);
+            assert(record != null && (record as string) == "layout payload" && ptr != null, "enum payload");
+        }
+    }
+    return 0;
+}

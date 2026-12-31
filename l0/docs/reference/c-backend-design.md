@@ -1,6 +1,6 @@
 # L0 C Backend Design
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 This is the canonical backend implementation document for the current C backend. Stage 1 remains the behavioral oracle;
 Stage 2 is expected to emit the same C and reuse the same diagnostic/ICE codes for equivalent backend conditions.
@@ -83,12 +83,17 @@ The generated C file is organized in this order in both stages:
    includes the public declarations from `dea_rt.h` and supplies their single header-only implementation owner.
 2. Forward declarations for all structs/enums
 3. Optional wrapper typedefs (early phase: builtins)
-4. Struct/enum definitions in dependency order
+4. Struct/enum definitions in dependency order, completing each stored field or payload's optional wrapper chain before
+   opening its enclosing definition
 5. Optional wrapper typedefs (late phase: user-defined value types)
 6. Top-level `let` declarations (`static` globals)
 7. Function declarations (including extern declarations)
 8. Non-extern function definitions
 9. C `main(int argc, char **argv)` wrapper when entry module defines `main`
+
+Nested optional fields require the complete wrapper chain before their enclosing struct or enum definition. Both stages
+emit those layouts after their nominal value dependencies are available. Nested optionals of pointers retain the inner
+pointer niche and define only their added value wrappers. Repeated storage uses reuse each typedef.
 
 Current backend target is a **single C translation unit**.
 

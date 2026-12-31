@@ -268,22 +268,36 @@ func cem_wrapper_has_tag(typ: Type*) -> bool {
 }
 
 /**
+ * Preserve case-sensitive wrapper identities and the shared builtin guards.
+ *
+ * @param typ Wrapper whose declaration is guarded.
+ * @return Preprocessor guard for both forward declarations and definitions.
+ */
+func cem_wrapper_guard(typ: Type*) -> string {
+    let name = cem_emit_type(typ);
+    if (ord(typ.kind) == ord(TY_NULLABLE) && ord((typ.inner as Type*).kind) == ord(TY_BUILTIN)) {
+        return cem_upper_ascii(name) + "_DEFINED";
+    }
+    return name + "_DEFINED";
+}
+
+/**
  * Emit a guarded struct, completing a prior typedef without redeclaring it.
  *
  * @param self Emitter to update.
- * @param name Wrapper typedef name.
- * @param tagged Whether the wrapper has a C tag in every translation unit.
+ * @param typ Wrapper type whose name and tag remain identical across units.
  * @param fields Complete field declarations.
  */
-func cem_emit_wrapper_struct(self: CEmitter*, name: string, tagged: bool, fields: string) {
-    let guard = cem_upper_ascii(name) + "_DEFINED";
+func cem_emit_wrapper_struct(self: CEmitter*, typ: Type*, fields: string) {
+    let name = cem_emit_type(typ);
+    let guard = cem_wrapper_guard(typ);
     ccb_emit(self.out, "#ifndef " + guard);
     ccb_emit(self.out, "#define " + guard);
     if (ss_remove(self.wrapper_forwards, name)) {
         ccb_emit(self.out, "struct " + name + " { " + fields + " };");
     } else {
         let tag = "";
-        if (tagged) {
+        if (cem_wrapper_has_tag(typ)) {
             tag = " " + name;
         }
         ccb_emit(self.out, "typedef struct" + tag + " { " + fields + " } " + name + ";");
@@ -305,7 +319,7 @@ func cem_emit_array_wrapper(self: CEmitter*, name: string, typ: Type*) {
         cur = cur.inner as Type*;
     }
     cem_emit_type_dependency(self, cur, C_LAYOUT);
-    cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ), cem_raw_array_declaration(typ, "data") + ";");
+    cem_emit_wrapper_struct(self, typ, cem_raw_array_declaration(typ, "data") + ";");
 }
 
 /**
@@ -374,7 +388,7 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, need: CDeclarationNee
     let row_view = ord(typ.kind) == ord(TY_SLICE) && ord((typ.inner as Type*).kind) == ord(TY_ARRAY);
     if (ord(need) == ord(C_NAME) && cem_wrapper_has_tag(typ)) {
         if (ss_add(self.wrapper_forwards, name)) {
-            ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
+            ccb_emit(self.out, "#ifndef " + cem_wrapper_guard(typ));
             ccb_emit(self.out, "typedef struct " + name + " " + name + ";");
             ccb_emit(self.out, "#endif");
         }
@@ -394,15 +408,15 @@ func cem_emit_type_dependency(self: CEmitter*, typ: Type*, need: CDeclarationNee
         cem_emit_type_dependency(self, element, element_need);
         let storage = cem_element_storage_type(element);
         if (row_view) {
-            ccb_emit(self.out, "#ifndef " + cem_upper_ascii(name) + "_DEFINED");
+            ccb_emit(self.out, "#ifndef " + cem_wrapper_guard(typ));
             ccb_emit(self.out, "typedef " + cem_raw_array_declaration(element, storage) + ";");
             ccb_emit(self.out, "#endif");
         }
-        cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ), "dea_int len; " + storage + " *data;");
+        cem_emit_wrapper_struct(self, typ, "dea_int len; " + storage + " *data;");
     } else {
         let inner = typ.inner as Type*;
         cem_emit_type_dependency(self, inner, C_LAYOUT);
-        cem_emit_wrapper_struct(self, name, cem_wrapper_has_tag(typ),
+        cem_emit_wrapper_struct(self, typ,
             "dea_bool has_value; " + cem_emit_type(inner) + " value;");
     }
     ss_remove(self.wrapper_visiting, name);

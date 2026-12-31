@@ -125,6 +125,19 @@ func cem_emit_optional_wrapper_for_defined_type(self: CEmitter*, inner: Type*) {
 }
 
 /**
+ * Complete optional layouts before an enclosing storage declaration.
+ *
+ * @param self Emitter to update.
+ * @param ty Stored type whose nominal value dependencies are already defined.
+ */
+func cem_emit_storage_type_wrappers(self: CEmitter*, ty: Type*) {
+    if (ord(ty.kind) == ord(TY_NULLABLE) && !cem_is_niche_nullable(ty)) {
+        let inner = ty.inner as Type*;
+        cem_emit_optional_wrapper(self, cem_opt_wrapper_name_for_inner(inner), inner);
+    }
+}
+
+/**
  * Collect optional wrappers from a map of resolved types.
  *
  * @param self Emitter to update.

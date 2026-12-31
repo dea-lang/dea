@@ -230,6 +230,8 @@ class TypeOrdering:
                 if struct_decl:
                     self.state.current_module = module_name
                     self.state.emitter.state.current_module = module_name
+                    for field in struct_info.fields:
+                        self.state.emitter.types.emit_storage_type_wrappers(field.type)
                     self.state.emitter.declarations.emit_struct(module_name, struct_decl, struct_info)
                     self.state.emitter.types.emit_optional_wrapper_for_defined_type(StructType(module_name, type_name))
             elif (module_name, type_name) in self.state.analysis.enum_infos:
@@ -238,5 +240,8 @@ class TypeOrdering:
                 if enum_decl:
                     self.state.current_module = module_name
                     self.state.emitter.state.current_module = module_name
+                    for variant in enum_info.variants.values():
+                        for field_type in variant.field_types:
+                            self.state.emitter.types.emit_storage_type_wrappers(field_type)
                     self.state.emitter.declarations.emit_enum(module_name, enum_decl, enum_info)
                     self.state.emitter.types.emit_optional_wrapper_for_defined_type(EnumType(module_name, type_name))

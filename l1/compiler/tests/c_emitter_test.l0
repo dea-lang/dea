@@ -763,24 +763,24 @@ func test_emitter_optional_wrapper_order() {
     cem_emit_wrappers(emitter);
 
     with (let expected = sb_create() => sb_free(expected)) {
-        sb_append(expected, "#ifndef DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
-        sb_append(expected, "#define DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED\n");
+        sb_append(expected, "#ifndef dea_opt_e___deaM4demo4mainE5Color_DEFINED\n");
+        sb_append(expected, "#define dea_opt_e___deaM4demo4mainE5Color_DEFINED\n");
         sb_append(expected,
             "typedef struct dea_opt_e___deaM4demo4mainE5Color " +
                 "{ dea_bool has_value; struct __deaM4demo4mainE5Color value; } dea_opt_e___deaM4demo4mainE5Color;\n");
-        sb_append(expected, "#endif /* DEA_OPT_E___DEAM4DEMO4MAINE5COLOR_DEFINED */\n");
+        sb_append(expected, "#endif /* dea_opt_e___deaM4demo4mainE5Color_DEFINED */\n");
         sb_append(expected, "\n");
         sb_append(expected, "#ifndef DEA_OPT_INT_DEFINED\n");
         sb_append(expected, "#define DEA_OPT_INT_DEFINED\n");
         sb_append(expected, "typedef struct { dea_bool has_value; dea_int value; } dea_opt_int;\n");
         sb_append(expected, "#endif /* DEA_OPT_INT_DEFINED */\n");
         sb_append(expected, "\n");
-        sb_append(expected, "#ifndef DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
-        sb_append(expected, "#define DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED\n");
+        sb_append(expected, "#ifndef dea_opt_s___deaM4demo4mainS5Point_DEFINED\n");
+        sb_append(expected, "#define dea_opt_s___deaM4demo4mainS5Point_DEFINED\n");
         sb_append(expected,
             "typedef struct dea_opt_s___deaM4demo4mainS5Point " +
                 "{ dea_bool has_value; struct __deaM4demo4mainS5Point value; } dea_opt_s___deaM4demo4mainS5Point;\n");
-        sb_append(expected, "#endif /* DEA_OPT_S___DEAM4DEMO4MAINS5POINT_DEFINED */\n");
+        sb_append(expected, "#endif /* dea_opt_s___deaM4demo4mainS5Point_DEFINED */\n");
         sb_append(expected, "\n");
         sb_append(expected, "#ifndef DEA_OPT_SHORT_DEFINED\n");
         sb_append(expected, "#define DEA_OPT_SHORT_DEFINED\n");
@@ -1116,10 +1116,37 @@ func test_emitter_name_request_stops_at_wrapper() {
 }
 
 /**
+ * Keep wrapper guard identities distinct through forward declaration and completion.
+ */
+func test_emitter_case_distinct_wrapper_guards() {
+    with (let emitter = cem_create() => cem_free(emitter),
+          let lower = type_new_nullable(type_new_struct("demo", "Box")) => type_free(lower),
+          let upper = type_new_nullable(type_new_struct("demo", "BOX")) => type_free(upper),
+          let builtin = type_new_nullable(type_builtin_int()) => type_free(builtin)) {
+        assert(cem_wrapper_guard(builtin) == "DEA_OPT_INT_DEFINED", "runtime builtin guard");
+        assert(cem_wrapper_guard(lower) != cem_wrapper_guard(upper), "nominal guard identities");
+        cem_emit_type_dependency(emitter, lower, C_NAME);
+        cem_emit_type_dependency(emitter, upper, C_NAME);
+        let declared = cem_get_output(emitter);
+        assert(contains_s(declared, "#ifndef " + cem_wrapper_guard(lower)), "lower forward guard");
+        assert(contains_s(declared, "#ifndef " + cem_wrapper_guard(upper)), "upper forward guard");
+        cem_emit_type_dependency(emitter, lower, C_LAYOUT);
+        cem_emit_type_dependency(emitter, upper, C_LAYOUT);
+        let completed = cem_get_output(emitter);
+        assert(contains_s(completed, "struct " + cem_emit_type(lower) + " { "), "lower layout");
+        assert(contains_s(completed, "struct " + cem_emit_type(upper) + " { "), "upper layout");
+        cem_emit_type_dependency(emitter, lower, C_LAYOUT);
+        cem_emit_type_dependency(emitter, upper, C_NAME);
+        assert(cem_get_output(emitter) == completed, "wrapper requests are idempotent");
+    }
+}
+
+/**
  * Main entry point for the module.
  */
 func main() {
     test_emitter_name_request_stops_at_wrapper();
+    test_emitter_case_distinct_wrapper_guards();
     test_string_escape_encodes_control_and_quote_bytes();
     test_code_builder_tracks_indentation();
     test_emitter_name_mangling();

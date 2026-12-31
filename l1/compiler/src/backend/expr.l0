@@ -581,14 +581,13 @@ func be_try_emit_evaluated_const_initializer(self: Backend*, expr_id: ExprId, ex
 func be_try_emit_let_initializer(self: Backend*, expr_id: ExprId, expected_type: Type*) -> string? {
     if (ord(expected_type.kind) == ord(TY_NULLABLE)) {
         with (let natural = be_expr_type(self, expr_id) => type_free_opt(natural)) {
-            // Numeric payloads still need a present tag when no widening is required.
-            if (natural != null && (tr_type_is_integer(natural as Type*) ||
-                type_is_builtin(natural as Type*, "float") || type_is_builtin(natural as Type*, "double") ||
-                type_numeric_widening_injections(expected_type, natural as Type*) >= 0)) {
+            // Construct each added layer around the complete natural value.
+            if (natural != null && ord((natural as Type*).kind) != ord(TY_NULL)) {
                 if (ord((natural as Type*).kind) == ord(TY_NULLABLE)) {
                     return null; // Inspect the source tag during module initialization.
                 }
                 let payload = be_try_emit_let_initializer(self, expr_id, expected_type.inner as Type*)?;
+                if (cem_is_niche_nullable(expected_type)) return payload;
                 return "{.has_value = 1, .value = " + payload + "}";
             }
         }

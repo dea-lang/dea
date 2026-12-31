@@ -1,0 +1,50 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module case_guards;
+import std.assert;
+struct Box { text: string; }
+struct BOX { text: string; }
+type A = Box?;
+type B = BOX?;
+
+/**
+ * Read the first nominal type through added optional layers.
+ *
+ * @param value Wrapped first nominal value.
+ * @return Its text when present.
+ */
+func lower(value: A?) -> string? { let original = value?; let box = original?; return box.text; }
+
+/**
+ * Read the case-distinct nominal type through added optional layers.
+ *
+ * @param value Wrapped second nominal value.
+ * @return Its text when present.
+ */
+func upper(value: B?) -> string? { let original = value?; let box = original?; return box.text; }
+
+/**
+ * Keep case-distinct optional, array and slice wrapper definitions independent.
+ *
+ * @return Zero after reading both nominal identities through their wrappers.
+ */
+func main() -> int {
+    let a: A = Box("lower");
+    let b: B = BOX("upper");
+    let x = a as A?;
+    let y = b as B?;
+    let aa: Box[1] = [Box("array lower")];
+    let bb: BOX[1] = [BOX("array upper")];
+    let sa = slice(aa, 0, 1);
+    let sb = slice(bb, 0, 1);
+    let again = a as A?;
+    assert(x != null && y != null && again != null, "distinct optional guards");
+    let ax = lower(x);
+    let by = upper(y);
+    assert(ax != null && (ax as string) == "lower" && by != null && (by as string) == "upper", "optional values");
+    assert(sa[0].text == "array lower" && sb[0].text == "array upper", "array and slice guards");
+    return 0;
+}

@@ -105,7 +105,8 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     return stdout, stderr
 
 
-@pytest.mark.parametrize("name", ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"))
+@pytest.mark.parametrize("name", ("optional_unwrap_cast/nested_optional", "optional_unwrap_cast/implicit_nested",
+                 "optional_unwrap_cast/nested_layout", "linear_map/raw_map"))
 def test_pointer_safety_fixture_ownership(name, analyze_single, compile_and_run, tmp_path):
     """Keep nested optional owners and raw map allocations balanced.
 

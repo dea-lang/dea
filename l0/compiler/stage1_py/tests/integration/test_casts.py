@@ -32,7 +32,7 @@ def test_optional_unwrap_conversion_checks_presence(name, codegen_single, compil
     assert not success and "unwrap of empty optional" in stderr, stderr
 
 
-@pytest.mark.parametrize("name", ("present", "nested_optional"))
+@pytest.mark.parametrize("name", ("present", "nested_optional", "implicit_nested", "nested_layout"))
 def test_present_optional_unwrap_conversions(name, codegen_single, compile_and_run, tmp_path):
     """Retain pointer identity, numeric widening and single evaluation."""
     source = (UNWRAP_FIXTURES / f"{name}.l0").read_text(encoding="utf-8")
@@ -229,3 +229,22 @@ def  test_casts_wrong_enum_struct(tmp_path):
     assert len(result.diagnostics) == 4
 
     assert len([d for d in result.diagnostics if "TYP-0230" in d.message]) == 4
+
+
+@pytest.mark.parametrize("name", ("nested_optional", "implicit_nested", "nested_layout"))
+@pytest.mark.parametrize("runtime_mode", ((), ("--check-basic",), ("--unchecked",)))
+def test_nested_optional_runtime_modes(name, runtime_mode, capfd):
+    """Preserve nested values and owners in every runtime checking mode.
+
+    Args:
+        name: Level-owned native fixture.
+        runtime_mode: Pointer validation options.
+        capfd: Captured compiler and child output.
+    """
+    compiler_root = UNWRAP_FIXTURES.parents[2] / "compiler"
+    with pytest.raises(SystemExit) as result:
+        l0c_main(["--run", *runtime_mode, "--sys-root", str(compiler_root / "shared/l0/stdlib"),
+                  "--runtime-include", str(compiler_root / "shared/runtime"),
+                  str(UNWRAP_FIXTURES / f"{name}.l0")])
+    output = capfd.readouterr()
+    assert result.value.code == 0, output.err

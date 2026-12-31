@@ -1,0 +1,120 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module implicit_nested;
+import std.string;
+import std.assert;
+
+type Text = string?;
+type Text2 = Text?;
+type Text3 = Text2?;
+struct Holder { value: Text3; }
+struct Box { text: string; }
+type MaybeBox = Box?;
+type Box2 = MaybeBox?;
+type Box3 = Box2?;
+struct HeldBox { value: Box3; }
+
+/**
+ * Read the preserved source optional.
+ *
+ * @param value Source inside two present layers.
+ * @return Original string optional.
+ */
+func content(value: Text3) -> Text { let middle = value?; return middle?; }
+
+/**
+ * Copy a borrowed parameter into two additional layers.
+ *
+ * @param value Borrowed source.
+ * @return Independent owner of the source contents.
+ */
+func lift(value: Text) -> Text3 { return value; }
+
+/**
+ * Clean a newly retained owner on a propagating exit.
+ *
+ * @param value Borrowed source.
+ * @param gate Optional continuation.
+ * @return Wrapped source when continuation succeeds.
+ */
+func early(value: Text, gate: bool?) -> Text3 {
+    let copied: Text3 = value;
+    let proceed = gate?;
+    if (proceed) return copied;
+    return null;
+}
+
+/**
+ * Inspect the payload without transferring its owner.
+ *
+ * @param value Borrowed nested optional.
+ * @return Whether all layers contain the expected text.
+ */
+func valid(value: Text3) -> bool {
+    let item = content(value);
+    return item != null && (item as string) == "heap payload";
+}
+
+/**
+ * Read all present aggregate layers.
+ *
+ * @param value Optional record inside added layers.
+ * @return Record text when present.
+ */
+func unbox(value: Box3) -> Text { let middle = value?; let inner = middle?; let box = inner?; return box.text; }
+
+/**
+ * Return a borrowed aggregate inside two additional layers.
+ *
+ * @param value Borrowed optional record.
+ * @return Independent wrapped owner.
+ */
+func lift_box(value: MaybeBox) -> Box3 { return value; }
+
+/**
+ * Exercise implicit retains across ownership boundaries and exits.
+ *
+ * @return Zero after every independent owner remains valid.
+ */
+func main() -> int {
+    let source: Text = concat_s("heap ", "payload");
+    let copied: Text3 = source;
+    let explicit = source as Text3;
+    let assigned: Text3 = null;
+    assigned = source;
+    let holder = Holder(source);
+    let heap = new Text3(source);
+    let returned = lift(source);
+    assert(valid(source), "implicit argument");
+    assert(early(source, null) == null, "propagating cleanup");
+    let empty: Text = null;
+    let wrapped_empty: Text3 = empty;
+    assert(wrapped_empty != null && content(wrapped_empty) == null, "preserve inner absence");
+    source = null;
+    assert(valid(copied) && valid(explicit) && valid(assigned), "local owners");
+    assert(valid(holder.value) && valid(*heap) && valid(returned), "boundary owners");
+    drop heap;
+    let original: MaybeBox = Box(concat_s("record ", "payload"));
+    let aggregate: Box3 = original;
+    let assigned_box: Box3 = null;
+    assigned_box = original;
+    let held_box = HeldBox(original);
+    let heap_box = new Box3(original);
+    let returned_box = lift_box(original);
+    original = null;
+    let record = unbox(aggregate);
+    assert(record != null && (record as string) == "record payload", "aggregate owner");
+    let one = unbox(assigned_box);
+    let two = unbox(held_box.value);
+    let three = unbox(*heap_box);
+    let four = unbox(returned_box);
+    drop heap_box;
+    assert(one != null && (one as string) == "record payload", "aggregate assignment");
+    assert(two != null && (two as string) == "record payload", "aggregate field");
+    assert(three != null && (three as string) == "record payload", "aggregate heap");
+    assert(four != null && (four as string) == "record payload", "aggregate return");
+    return 0;
+}

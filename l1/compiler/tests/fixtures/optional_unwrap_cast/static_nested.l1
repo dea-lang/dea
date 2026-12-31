@@ -1,0 +1,91 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module static_nested;
+import std.assert;
+
+const OFF: bool = false;
+const WORD: string = "static";
+struct Simple { flag: bool?; text: string?; }
+struct Holder { flag: bool???; text: string???; }
+enum Choice { Chosen(flag: bool???, text: string???); }
+let single_flag: bool? = false;
+let single_text: string? = "one";
+let simple = Simple(true, "one");
+let simple_flags: bool?[2] = [false, true];
+let simple_texts: string?[2] = ["one", "two"];
+let off: bool??? = OFF;
+let on: bool??? = true;
+let text: string??? = WORD;
+let holder = Holder(false, "static");
+let flags: bool???[2] = [true, false];
+let texts: string???[2] = ["static", "other"];
+let choice = Chosen(false, "static");
+let missing: bool??? = null;
+let inner_missing: bool??? = (null as bool?) as bool???;
+let number: int??? = 42;
+
+/**
+ * Recover the original Boolean optional through two present layers.
+ *
+ * @param value Nested optional.
+ * @return Preserved innermost optional.
+ */
+func flag(value: bool???) -> bool? { let middle = value?; return middle?; }
+
+/**
+ * Recover the original string optional through two present layers.
+ *
+ * @param value Nested optional.
+ * @return Preserved innermost optional.
+ */
+func content(value: string???) -> string? { let middle = value?; return middle?; }
+
+/**
+ * Read an optional integer through two added layers.
+ *
+ * @param value Nested integer optional.
+ * @return Preserved innermost optional.
+ */
+func integer(value: int???) -> int? { let middle = value?; return middle?; }
+
+/**
+ * Check static values and deferred controls after module initialization.
+ *
+ * @return Zero when every tag and payload is preserved.
+ */
+func main() -> int {
+    assert(single_flag != null && !(single_flag as bool), "single Boolean injection");
+    assert(single_text != null && (single_text as string) == "one", "single string injection");
+    assert(simple.flag != null && (simple.flag as bool) && simple.text != null &&
+        (simple.text as string) == "one", "single fields");
+    assert(simple_flags[0] != null && !(simple_flags[0] as bool) && simple_flags[1] != null &&
+        (simple_flags[1] as bool), "single Boolean array");
+    assert(simple_texts[1] != null && (simple_texts[1] as string) == "two", "single string array");
+    let f = flag(off);
+    let t = flag(on);
+    assert(f != null && !(f as bool) && t != null && (t as bool), "direct Boolean injection");
+    let s = content(text);
+    assert(s != null && (s as string) == "static", "direct string injection");
+    let hf = flag(holder.flag);
+    let hs = content(holder.text);
+    assert(hf != null && !(hf as bool) && hs != null && (hs as string) == "static", "static fields");
+    let a = flag(flags[0]);
+    let b = flag(flags[1]);
+    let c = content(texts[1]);
+    assert(a != null && (a as bool) && b != null && !(b as bool), "static Boolean array");
+    assert(c != null && (c as string) == "other", "static string array");
+    match (choice) {
+        Chosen(value, word) => {
+            let cf = flag(value);
+            let cs = content(word);
+            assert(cf != null && !(cf as bool) && cs != null && (cs as string) == "static", "static enum");
+        }
+    }
+    assert(missing == null && inner_missing != null && flag(inner_missing) == null, "absence states");
+    let n = integer(number);
+    assert(n != null && (n as int) == 42, "numeric control");
+    return 0;
+}

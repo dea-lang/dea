@@ -1674,15 +1674,7 @@ class Lowering:
         if natural_ty is None or not place_like:
             return self.convert._convert_expr_with_expected_type(c_expr, natural_ty, expected)
 
-        if self.state._types_equal(natural_ty, expected):
-            return self.lifetime._emit_copy_expr_with_retains(c_expr, expected)
-
-        if isinstance(expected, NullableType) and self.state._types_equal(expected.inner, natural_ty):
-            if self.state.emitter.types.is_niche_nullable(expected):
-                return c_expr
-            retained_inner = self.lifetime._emit_copy_expr_with_retains(c_expr, natural_ty)
-            return self.state.emitter.types.emit_some_value_for_nullable(expected, retained_inner)
-
+        c_expr = self.lifetime._emit_copy_expr_with_retains(c_expr, natural_ty)
         return self.convert._convert_expr_with_expected_type(c_expr, natural_ty, expected)
 
     def _emit_expr(self, expr: Expr, *, is_statement: bool = False) -> str:

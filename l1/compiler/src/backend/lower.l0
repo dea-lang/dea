@@ -1776,16 +1776,6 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                         return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);
                     }
                     let dst_inner = (dst_ty as Type*).inner as Type*;
-                    if (src_ty != null && type_equals(dst_inner, src_ty as Type*)) {
-                        if (cem_is_niche_nullable(dst_ty as Type*)) {
-                            return cem_emit_cast(c_dst, c_inner);
-                        }
-                        if ((be_is_place_expr(self, expr.expr_a) || be_is_borrowed_extraction(self, expr.expr_a)) &&
-                            analysis_has_arc_data(self.result, dst_inner)) {
-                            c_inner = be_emit_copy_expr_with_retains(self, c_inner, dst_inner);
-                        }
-                        return cem_emit_some_value_for_nullable(dst_ty as Type*, c_inner);
-                    }
                     if (src_ty != null && be_is_int_assignable(src_ty as Type*) && be_is_int_assignable(dst_inner)) {
                         let c_payload = c_inner;
                         if (!be_int_range_contains(dst_inner, src_ty as Type*)) {

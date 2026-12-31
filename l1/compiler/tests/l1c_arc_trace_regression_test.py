@@ -2732,7 +2732,9 @@ def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
 def test_nested_optional_and_raw_map(artifact_dir: Path) -> None:
     """Require balanced generated ownership for nested casts and padded map slots."""
     fixtures = L1_ROOT / "compiler/tests/fixtures"
-    for name in ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"):
+    for name in ("optional_unwrap_cast/nested_optional", "optional_unwrap_cast/implicit_nested",
+                 "optional_unwrap_cast/nested_layout", "optional_unwrap_cast/static_nested",
+                 "optional_unwrap_cast/case_guards", "linear_map/raw_map"):
         source = read_text(fixtures / f"{name}.l1")
         source = re.sub(r"module [a-z_]+;", "module main;", source, count=1)
         run_case(name.replace("/", "_"), source, artifact_dir)
