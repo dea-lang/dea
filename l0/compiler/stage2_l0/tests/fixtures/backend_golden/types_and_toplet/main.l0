@@ -1,5 +1,9 @@
 module main;
 
+type Maybe = Node?;
+struct Node { next: Maybe*?; }
+struct Pair { first: Maybe; second: Maybe; }
+
 struct Point {
     x: int;
     y: int;

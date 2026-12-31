@@ -46,6 +46,7 @@ class ModuleGeneration:
         # Emit header and forward declarations
         self.state.emitter.declarations.emit_header()
         self.state.emitter.declarations.emit_forward_decls()
+        self.state.emitter.types.emit_optional_wrapper_forwards()
 
         # Value-optionals of builtins (int?, bool?, string?) must exist before structs that use them.
         self.state.emitter.declarations.emit_section_comment("Optional wrapper types (builtins / early)")

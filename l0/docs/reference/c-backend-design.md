@@ -81,11 +81,11 @@ The generated C file is organized in this order in both stages:
 1. File header and includes (`stdint.h`, `stdbool.h`, `stddef.h`, `dea_siphash.h`, `l0_runtime.h`), with optional trace
    defines (`L0_TRACE_ARC`, `L0_TRACE_MEMORY`) emitted before `l0_runtime.h` when enabled via CLI. `l0_runtime.h`
    includes the public declarations from `dea_rt.h` and supplies their single header-only implementation owner.
-2. Forward declarations for all structs/enums
-3. Optional wrapper typedefs (early phase: builtins)
+2. Forward declarations for nominal types and typedefs for all optional wrappers that need a later layout
+3. Anonymous optional wrapper definitions for builtin-only payloads
 4. Struct/enum definitions in dependency order, completing each stored field or payload's optional wrapper chain before
    opening its enclosing definition
-5. Optional wrapper typedefs (late phase: user-defined value types)
+5. Completion of any remaining optional wrapper layouts
 6. Top-level `let` declarations (`static` globals)
 7. Function declarations (including extern declarations)
 8. Non-extern function definitions
@@ -128,10 +128,21 @@ subset produces `TYP-0054` at the offending expression.
 
 - `T*` lowers to pointer type in C.
 - `T*?` uses niche representation: also a pointer type, `NULL` represents L0 `null`.
-- Value nullable (`T?`, where `T` is not pointer-shaped) lowers to wrapper typedef:
-  - `typedef struct { l0_bool has_value; T value; } l0_opt_*;`
+- A value optional stores `l0_bool has_value` followed by the payload. Builtin-only wrappers retain anonymous structs
+  and uppercase runtime guards. Every other wrapper has a struct tag identical to its case-sensitive typedef name.
 
-Wrapper typedefs are emitted in two phases so dependencies are valid.
+Both stages track declared names separately from completed layouts. Given `type Maybe = Node?;` and
+`struct Node { next: Maybe*?; }` in module `main`, the pointer can refer to an incomplete wrapper. The wrapper itself
+stores a complete node.
+
+```c
+typedef struct l0_opt_s_l0_main_Node l0_opt_s_l0_main_Node;
+struct l0_main_Node { l0_opt_s_l0_main_Node* next; };
+struct l0_opt_s_l0_main_Node { l0_bool has_value; struct l0_main_Node value; };
+```
+
+Completing the struct leaves the typedef in place. A standalone definition uses the same tag and supplies the typedef
+itself. By-value recursion through an optional still fails with `SIG-0040`.
 
 A null literal takes its C representation from its destination type, including through grouping parentheses. For a
 single-value allocation such as `new S((null))`, the allocated slot supplies that type.

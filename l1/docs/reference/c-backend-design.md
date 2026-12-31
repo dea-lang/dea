@@ -321,6 +321,32 @@ present around the complete source, including Boolean `false` and string literal
 enum payloads and array elements preserve the same tags as equivalent deferred initialization. Existing optional source
 values use runtime initialization when their presence must be inspected.
 
+### Callable and optional type names
+
+The emitter names a function pointer `dea_func_<key>`. The key starts with `fn_<arity>` and appends
+`_<length>_<component>` for the result, then for each parameter in declaration order. The decimal length counts the
+bytes in the complete component key. Nested callables use the same encoding recursively. A zero-argument callable has
+only a result component.
+
+| L1 signature                    | Generated C typedef                       |
+| ------------------------------- | ----------------------------------------- |
+| `func() -> int`                 | `dea_func_fn_0_3_int`                     |
+| `func(int, int) -> int`         | `dea_func_fn_2_3_int_3_int_3_int`         |
+| `func(func(int) -> int) -> int` | `dea_func_fn_1_3_int_16_fn_1_3_int_3_int` |
+| `func(int) -> func(int) -> int` | `dea_func_fn_1_16_fn_1_3_int_3_int_3_int` |
+
+Aliases resolve before naming. Safe and unsafe callbacks with equivalent C signatures share a typedef. A variadic tail
+has the same descriptor as its fixed-slice equivalent, so those signatures also share a typedef. Semantic compatibility
+and unsafe-call checks still apply.
+
+Array and slice components use their exact generated C identifiers in callable keys and enclosing `dea_opt_*` names. For
+example, arrays of one safe or unsafe `func(int) -> int` have distinct C types `__deaA1_F1ii` and `__deaA1_XF1ii`. Their
+optionals must therefore use distinct typedefs even though the elements share one function-pointer typedef.
+
+Regenerate C and rebuild affected providers and consumers together after upgrading. Rebuild the compiler and bundled
+interfaces with `make build` and let normal preparation refresh managed native inputs. The former flattened typedefs
+have no compatibility aliases. LBI link symbols, interface serialization and semantic fingerprints are unchanged.
+
 ### C declaration order
 
 Each translation unit collects the synthesized types required by its selected declarations, imported signatures and

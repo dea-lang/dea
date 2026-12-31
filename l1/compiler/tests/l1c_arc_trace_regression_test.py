@@ -2729,6 +2729,13 @@ def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
     assert_true("op=alloc_string " in stderr, "comparison fixture must allocate", artifact_dir)
 
 
+def test_callable_identities(artifact_dir: Path) -> None:
+    """Exercise nested callbacks stored alongside a heap string."""
+    fixture = L1_ROOT / "compiler/tests/fixtures/callable_identities/main.l1"
+    _, stderr, _, _ = run_case("callable_identities", read_text(fixture), artifact_dir)
+    assert_true("op=alloc_string " in stderr, "callback aggregate must allocate", artifact_dir)
+
+
 def test_nested_optional_and_raw_map(artifact_dir: Path) -> None:
     """Require balanced generated ownership for nested casts and padded map slots."""
     fixtures = L1_ROOT / "compiler/tests/fixtures"
@@ -2747,6 +2754,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_callable_identities,
         test_nested_optional_and_raw_map,
         test_assignment_ownership,
         test_evaluation_order_cleanup,

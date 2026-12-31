@@ -36,7 +36,7 @@ def invoke(compiler: Path, args: list[str], expected: int | None = 0) -> subproc
 
 def check_separate_wrapper_identities(compiler: Path, cc: str, root: Path, interfaces: Path,
                                       empty_sources: Path) -> None:
-    """Compile case-distinct providers and consume their interface-only wrappers.
+    """Consume case-distinct wrappers and nested callbacks using only provider artifacts.
 
     Args:
         compiler: Selected canonical compiler.
@@ -47,32 +47,46 @@ def check_separate_wrapper_identities(compiler: Path, cc: str, root: Path, inter
     """
     provider = root / "guards.l1"
     provider.write_text("""module guards;
-export Box, BOX, A, B, make_a, make_b;
+export Box, BOX, A, B, make_a, make_b, Binary, Higher, provide, apply;
 struct Box { text: string; }
 struct BOX { text: string; }
 type A = Box?;
 type B = BOX?;
 func make_a() -> A? { return Box("lower"); }
 func make_b() -> B? { return BOX("upper"); }
+type Binary = func(int, int) -> int;
+type Higher = func(func(int) -> int) -> int;
+func add(x: int, y: int) -> int { return x + y; }
+func provide() -> Binary { return add; }
+func apply(op: func(int) -> int) -> int { return op(41); }
 """, encoding="utf-8")
     compile_args = ["--compile", "--c-compiler", cc, "--no-managed-stdlib", "--sys-root", str(empty_sources),
                     "--runtime-include", str(compiler.parent.parent / "include"), "-I", str(interfaces)]
-    invoke(compiler, [*compile_args, "-o", str(root / "guards.o"), str(provider)])
-    provider.unlink()
     client = root / "guard_client.l1"
     client.write_text("""module guard_client;
 import guards;
 func lower(value: A?) -> string? { let original = value?; let box = original?; return box.text; }
 func upper(value: B?) -> string? { let original = value?; let box = original?; return box.text; }
+func inc(x: int) -> int { return x + 1; }
 func main() -> int {
     let a = lower(make_a());
     let b = upper(make_b());
     if (a == null || b == null) return 1;
     if ((a as string) != "lower" || (b as string) != "upper") return 2;
+    let binary: Binary = provide();
+    let higher: Higher = apply;
+    if (binary(19, 23) != 42 || higher(inc) != 42) return 3;
     return 0;
 }
 """, encoding="utf-8")
-    invoke(compiler, [*compile_args, "-I", str(root), "-o", str(root / "guard_client.o"), str(client)])
+    client_args = [*compile_args, "-I", str(root), "-o", str(root / "guard_client.o"), str(client)]
+    # Compile-only must reject a missing interface even while provider source is available.
+    missing = invoke(compiler, client_args, 1)
+    assert "[DRV-0074]" in missing.stderr and "'guards'" in missing.stderr, missing.stderr
+    assert not (root / "guard_client.o").exists()
+    invoke(compiler, [*compile_args, "-o", str(root / "guards.o"), str(provider)])
+    provider.unlink()
+    invoke(compiler, client_args)
     executable = root / ("guard-program.exe" if os.name == "nt" else "guard-program")
     invoke(compiler, ["--link", "--c-compiler", cc, "--runtime-lib", str(compiler.parent.parent / "lib"),
                       "--runtime-include", str(compiler.parent.parent / "include"), "--no-auto-prepare",
@@ -87,10 +101,16 @@ def main() -> int:
     compiler = stage1_compiler()
     cc = real_c_compiler()
     native = native_driver_args(compiler, cc)
+    # Direct, aliased and nested uses must all request the same typedef once.
+    callable_args = ["--gen", str(FIXTURES / "callable_identities/main.l1")]
+    generated = invoke(compiler, callable_args).stdout
+    assert generated == invoke(compiler, callable_args).stdout
+    for key in ("fn_1_3_int_3_int", "fn_2_3_int_3_int_3_int", "fn_1_3_int_16_fn_1_3_int_3_int"):
+        assert generated.count(f"(*dea_func_{key})(") == 1, key
     for mode in ([], ["--check-basic"], ["--unchecked"]):
         for fixture in ("optional_unwrap_cast/nested_optional", "optional_unwrap_cast/implicit_nested",
                         "optional_unwrap_cast/nested_layout", "optional_unwrap_cast/static_nested",
-                        "optional_unwrap_cast/case_guards", "linear_map/raw_map"):
+                        "optional_unwrap_cast/case_guards", "callable_identities/main", "linear_map/raw_map"):
             invoke(compiler, ["--run", "--c-compiler", cc, *native, *mode, str(FIXTURES / f"{fixture}.l1")])
     with tempfile.TemporaryDirectory(prefix="l1-pointer-safety-") as temporary:
         root = Path(temporary)

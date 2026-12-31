@@ -810,7 +810,7 @@ func test_emitter_nested_nullable_pointer_representations() {
     assert(cem_emit_type(int_ptr_opt) == "dea_int*", "int*? C type mismatch");
     assert(cem_emit_type(int_ptr_opt_opt) == "dea_opt_n_p_int", "int*?? C type mismatch");
     assert(cem_emit_type(int_opt_ptr_opt) == "dea_opt_int*", "int?*? C type mismatch");
-    assert(cem_emit_type(int_opt_array_opt) == "dea_opt_a3_n_int", "int?[3]? C type mismatch");
+    assert(cem_emit_type(int_opt_array_opt) == "dea_opt___deaA3_Qi", "int?[3]? C type mismatch");
 
     let result = cet_empty_analysis_result();
     result.signatures = sig_make_tables();
@@ -836,13 +836,13 @@ func test_emitter_nested_nullable_pointer_representations() {
         "expected int*?? wrapper");
     assert(contains_s(output, "typedef struct __deaA3_Qi { dea_opt_int data[3]; } __deaA3_Qi;"),
         "expected int?[3] wrapper");
-    assert(contains_s(output, "typedef struct { dea_bool has_value; __deaA3_Qi value; } dea_opt_a3_n_int;"),
+    assert(contains_s(output, "typedef struct { dea_bool has_value; __deaA3_Qi value; } dea_opt___deaA3_Qi;"),
         "expected int?[3]? wrapper");
     assert(find_s(output, "dea_opt_int value") > find_s(output, "} dea_opt_int;"),
         "expected int? wrapper before int?? payload use");
     assert(find_s(output, "} __deaA3_Qi;") > find_s(output, "} dea_opt_int;"),
         "expected int? wrapper before int?[3] payload use");
-    assert(find_s(output, "} dea_opt_a3_n_int;") > find_s(output, "} __deaA3_Qi;"),
+    assert(find_s(output, "} dea_opt___deaA3_Qi;") > find_s(output, "} __deaA3_Qi;"),
         "expected int?[3] wrapper before int?[3]? payload use");
 
     cem_free(emitter);
@@ -1039,9 +1039,46 @@ func test_emitter_unsafe_function_types_share_c_abi() {
     let unsafe_ty = type_new_func(unsafe_params, type_builtin_int(), true);
 
     assert(cem_emit_type(safe_ty) == cem_emit_type(unsafe_ty), "safe/unsafe function types should share C typedef spelling");
+    assert(!type_equals(safe_ty, unsafe_ty), "C typedef sharing must preserve distinct semantic types");
+    with (let safe_array = type_new_array(type_clone(safe_ty), 1) => type_free(safe_array),
+          let raw_array = type_new_array(type_clone(unsafe_ty), 1) => type_free(raw_array),
+          let safe_slice = type_new_slice(type_clone(safe_ty)) => type_free(safe_slice),
+          let raw_slice = type_new_slice(type_clone(unsafe_ty)) => type_free(raw_slice)) {
+        assert(cem_opt_key_for_type(safe_array) == cem_emit_type(safe_array) &&
+            cem_opt_key_for_type(raw_array) == cem_emit_type(raw_array) &&
+            cem_opt_key_for_type(safe_array) != cem_opt_key_for_type(raw_array),
+            "array keys must retain the exact generated C identities");
+        assert(cem_opt_key_for_type(safe_slice) == cem_emit_type(safe_slice) &&
+            cem_opt_key_for_type(raw_slice) == cem_emit_type(raw_slice) &&
+            cem_opt_key_for_type(safe_slice) != cem_opt_key_for_type(raw_slice),
+            "slice keys must retain the exact generated C identities");
+    }
 
     type_free(safe_ty);
     type_free(unsafe_ty);
+}
+
+/**
+ * Check boundaries between nested results and parameters with identical scalar leaves.
+ */
+func test_emitter_nested_callable_keys() {
+    let unary_params = ptr_vec_create(1);
+    ptr_vec_push(unary_params, type_builtin_int() as void*);
+    with (let unary = type_new_func(unary_params, type_builtin_int(), false) => type_free(unary),
+          let zero = type_new_func(ptr_vec_create(0), type_builtin_int(), false) => type_free(zero)) {
+        let nested_params = ptr_vec_create(1);
+        ptr_vec_push(nested_params, type_clone(unary) as void*);
+        let factory_params = ptr_vec_create(1);
+        ptr_vec_push(factory_params, type_builtin_int() as void*);
+        with (let higher = type_new_func(nested_params, type_builtin_int(), false) => type_free(higher),
+              let factory = type_new_func(factory_params, type_clone(unary), false) => type_free(factory),
+              let again = type_clone(higher) => type_free(again)) {
+            assert(cem_opt_key_for_type(zero) == "fn_0_3_int", "zero-arity key mismatch");
+            assert(cem_opt_key_for_type(higher) == "fn_1_3_int_16_fn_1_3_int_3_int", "nested parameter key mismatch");
+            assert(cem_opt_key_for_type(factory) == "fn_1_16_fn_1_3_int_3_int_3_int", "nested result key mismatch");
+            assert(cem_emit_type(again) == cem_emit_type(higher), "equivalent signatures must reuse one name");
+        }
+    }
 }
 
 /** Tests module lifecycle output contains no retired metadata anchors. */
@@ -1172,6 +1209,7 @@ func main() {
     test_emitter_slice_descriptor_emission();
     test_emitter_top_level_forms_match_stage1_shape();
     test_emitter_unsafe_function_types_share_c_abi();
+    test_emitter_nested_callable_keys();
     test_emitter_module_lifecycle_has_no_metadata_anchors();
     test_emitter_module_filters_handle_composed_keys();
     printl_s("c_emitter_test: all tests passed");

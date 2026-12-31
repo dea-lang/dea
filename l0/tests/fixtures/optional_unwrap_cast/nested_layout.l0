@@ -13,6 +13,16 @@ type Ptr3 = Ptr2?;
 type MaybeBox = Box?;
 type Box2 = MaybeBox?;
 type Box3 = Box2?;
+type Maybe = Node?;
+type Next = Maybe;
+type MaybeChain = Chain?;
+type MaybeLeft = Left?;
+type MaybeRight = Right?;
+struct Node { next: Maybe*?; other: Next*?; nested: Ptr3*?; text: string; }
+enum Chain { Link(next: MaybeChain*?); End; }
+struct Left { right: MaybeRight*?; }
+struct Right { left: MaybeLeft*?; }
+struct Links { node: Maybe; chain: Chain?; }
 struct Holder { pointer: Ptr3; record: Box3; }
 enum Carrier { Carried(value: Box3, pointer: Ptr3); }
 struct Box { text: string; }
@@ -40,6 +50,31 @@ func content(value: Box3) -> string? { let middle = value?; let inner = middle?;
  */
 func main() -> int {
     let pointer: Ptr = null;
+    let tail = new Maybe(Node(null, null, null, concat_s("node ", "payload")));
+    let end = new MaybeChain(End);
+    let slot = new Ptr3(pointer as Ptr3);
+    let links = Links(Node(tail, tail, slot, "head"), Link(end));
+    let node = links.node as Node;
+    assert(node.next != null && node.other != null, "aliased optional pointers");
+    let leaf = *(node.next as Maybe*);
+    assert((leaf as Node).text == "node payload", "recursive record");
+    assert(absent(*(node.nested as Ptr3*)) as bool, "nested pointer");
+    match (links.chain as Chain) {
+        Link(next) => {
+            let last = *(next as MaybeChain*);
+            assert(ord(last as Chain) == ord(End), "recursive enum");
+        }
+        End => { assert(false, "missing link"); }
+    }
+    let left = new MaybeLeft(Left(null));
+    let right = new MaybeRight(Right(left));
+    *left = Left(right);
+    assert(((*left) as Left).right != null && ((*right) as Right).left != null, "mutual recursion");
+    drop right;
+    drop left;
+    drop slot;
+    drop end;
+    drop tail;
     let original: MaybeBox = Box(concat_s("layout ", "payload"));
     let holder = Holder(pointer as Ptr3, original as Box3);
     let carried = Carried(original as Box3, pointer as Ptr3);

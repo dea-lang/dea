@@ -1211,6 +1211,33 @@ func bt_count_substring(text: string, needle: string) -> int {
 }
 
 /**
+ * Require exactly one declaration and layout for aliased recursive pointer targets.
+ */
+func test_recursive_optional_declarations() {
+    with (let filenames = sv_create(1) => sv_free(filenames),
+          let sources = sv_create(1) => sv_free(sources),
+          let cfg = log_config_create(LL_ERROR, false) => drop cfg,
+          let opts = cg_options_create() => cg_options_free(opts)) {
+        sv_push(filenames, "demo/main.l0");
+        sv_push(sources, "module demo.main; type Maybe = Node?; " +
+            "struct Node { next: Maybe*?; } struct Roots { first: Maybe; second: Node?; }");
+        let result = bt_analyze_sources("demo.main", filenames, sources);
+        assert(!analysis_has_errors(result), "recursive pointer must have finite storage");
+        let generated = backend_generate(result, opts, cfg);
+        let name = "l0_opt_s_l0_demo_main_Node";
+        let forward = "typedef struct " + name + " " + name + ";";
+        let layout = "struct " + name + " { l0_bool has_value; struct l0_demo_main_Node value; };";
+        assert(bt_count_substring(generated, forward) == 1 && bt_count_substring(generated, layout) == 1,
+            "aliased optional must have exactly one name and layout");
+        let pointer = find_s(generated, name + "* next;");
+        assert(find_s(generated, forward) < pointer && pointer < find_s(generated, layout) &&
+            find_s(generated, layout) < find_s(generated, "struct l0_demo_main_Roots {"),
+            "declare before recursive pointer and complete before value fields");
+        analysis_result_free(result);
+    }
+}
+
+/**
  * Count proof computations separately from map entries on dynamic chains.
  *
  * @param op Logical operator.
@@ -1301,6 +1328,7 @@ func main() {
     test_analysis_has_arc_data_for_struct_and_nullable_pointer();
     test_structural_type_equality();
     test_backend_generate_types_and_top_level_lets();
+    test_recursive_optional_declarations();
     test_backend_generate_basic_control_flow();
     test_backend_generate_checked_negation();
     test_backend_generate_loop_exit_case_lowering();

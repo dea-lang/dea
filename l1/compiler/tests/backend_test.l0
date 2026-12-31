@@ -2148,9 +2148,9 @@ func test_backend_generate_fixed_arrays() {
             "expected int[3] wrapper typedef");
         assert(contains_s(generated, "typedef struct __deaA2_A3_i { dea_int data[2][3]; } __deaA2_A3_i;"),
             "expected flattened int[2][3] wrapper typedef");
-        assert(contains_s(generated, "typedef struct { dea_bool has_value; __deaA3_i value; } dea_opt_a3_int;"),
+        assert(contains_s(generated, "typedef struct { dea_bool has_value; __deaA3_i value; } dea_opt___deaA3_i;"),
             "expected nullable int[3] wrapper typedef");
-        assert(find_s(generated, "} dea_opt_a3_int;") > find_s(generated, "} __deaA3_i;"),
+        assert(find_s(generated, "} dea_opt___deaA3_i;") > find_s(generated, "} __deaA3_i;"),
             "expected int[3] wrapper before nullable int[3] wrapper");
         assert(contains_s(generated, "__deaA3_i a = ((__deaA3_i){.data = {1, 2}});"),
             "expected contextual array literal initializer");
@@ -2227,8 +2227,8 @@ func test_backend_generate_array_field_type_order() {
         sv_push(box_deps, "typedef struct __deaA2_A3_i {");
         sv_push(box_deps, "typedef struct __deaA2_M5orderS4Leaf {");
         sv_push(box_deps, "typedef struct __deaA2_QM5orderS4Leaf {");
-        sv_push(box_deps, "typedef struct dea_opt_a2_s___deaM5orderS4Leaf " +
-                "{ dea_bool has_value; __deaA2_M5orderS4Leaf value; } dea_opt_a2_s___deaM5orderS4Leaf;");
+        sv_push(box_deps, "typedef struct dea_opt___deaA2_M5orderS4Leaf " +
+                "{ dea_bool has_value; __deaA2_M5orderS4Leaf value; } dea_opt___deaA2_M5orderS4Leaf;");
         sv_push(box_deps, "typedef struct __deaA2_PM5orderS4Leaf {");
         sv_push(box_deps, "typedef struct __deaA2_i __deaA2_i;");
         for (let i = 0; i < sv_size(box_deps); i = i + 1) {
@@ -2295,7 +2295,7 @@ func test_backend_composite_declaration_order() {
         assert(!analysis_has_errors(result), "composite declaration fixture should analyze");
         let generated = bt_generate_entry(result, opts, cfg);
         let descriptor = "struct __deaWi {";
-        let callable = "typedef dea_int (*dea_func_int_sl_int)(__deaWi);";
+        let callable = "typedef dea_int (*dea_func_fn_1_3_int_7___deaWi)(__deaWi);";
         let rows = "typedef struct __deaA2_Wi { __deaWi data[2]; } __deaA2_Wi;";
         let descriptor_pos = find_s(generated, descriptor);
         let descriptor_name_pos = find_s(generated, "typedef struct __deaWi");

@@ -530,6 +530,10 @@ file-watch design, and concurrency now belong to L2.
 
 ## Active standalone plans
 
+- Shared Bug Fix
+  [work/plans/bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities]
+  declares L0 optional wrapper names before recursive pointer uses and distinguishes nested L1 callable signatures and
+  their enclosing C types.
 - Feature [2026-12-22-startup-analysis-precision-noref][startup-precision] proposes to reduce false positives in
   `TYP-0055` by inspecting visible aggregate layouts, propagating constant arguments and tracking indirect call targets,
   with zero runtime overhead.
@@ -547,11 +551,12 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness    | Plan                                                                                               | Remaining gate                                                         |
-| ------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| ready        | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available.                |
-| ready        | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.                 |
-| almost-ready | [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices]          | Shared fixes are closed; API and implementation design review remains. |
+| Readiness    | Plan                                                                                                               | Remaining gate                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| implemented  | [work/plans/bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities] | Linux, macOS ARM and Windows UCRT64 validation, then ADR updates.      |
+| ready        | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                                   | The startup checker and regression cases are available.                |
+| ready        | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage]                 | The required library APIs are available for the audit.                 |
+| almost-ready | [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices]                          | Shared fixes are closed; API and implementation design review remains. |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -784,3 +789,4 @@ update to be promoted to an initiative or plan:
 [warm-preparation-validation]: ../work/plans/features/closed/2026-09-13-warm-preparation-validation-reuse-noref.md
 [wide-int]: ../work/plans/features/closed/2026-04-13-l1-uint-long-ulong-bigint-builtins-noref.md
 [wide-math]: ../work/plans/features/closed/2026-04-14-l1-std-math-wide-integer-followup-noref.md
+[wrapper-identities]: ../../work/plans/bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md

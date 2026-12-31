@@ -30,6 +30,7 @@ struct CEmitter {
     tmp_counter: int;
     active_line_directive: string;
     opt_wrappers: StringPtrMap*; // wrapper name -> Type*
+    opt_forwarded: StringSet*;
     opt_emitted: StringSet*;
 }
 
@@ -73,7 +74,7 @@ func cem_opt_wrapper_map_free(items: StringPtrMap*) {
  * @return New emitter.
  */
 func cem_create() -> CEmitter* {
-    return new CEmitter(null, null, ccb_create(), 0, "", spm_create(), ss_create());
+    return new CEmitter(null, null, ccb_create(), 0, "", spm_create(), ss_create(), ss_create());
 }
 
 /**
@@ -83,8 +84,10 @@ func cem_create() -> CEmitter* {
  */
 func cem_reset_optional_wrappers(self: CEmitter*) {
     cem_opt_wrapper_map_free(self.opt_wrappers);
+    ss_free(self.opt_forwarded);
     ss_free(self.opt_emitted);
     self.opt_wrappers = spm_create();
+    self.opt_forwarded = ss_create();
     self.opt_emitted = ss_create();
 }
 
@@ -95,6 +98,7 @@ func cem_reset_optional_wrappers(self: CEmitter*) {
  */
 func cem_free(self: CEmitter*) {
     cem_opt_wrapper_map_free(self.opt_wrappers);
+    ss_free(self.opt_forwarded);
     ss_free(self.opt_emitted);
     ccb_free(self.out);
     drop self;

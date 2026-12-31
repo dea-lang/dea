@@ -24,7 +24,21 @@ func cem_is_niche_nullable(t: Type*) -> bool {
 }
 
 /**
- * Produce the stable wrapper-key suffix for an optional inner type.
+ * Append a length-delimited result or parameter key to a callable identity.
+ *
+ * @param sb Destination for the enclosing signature.
+ * @param component Resolved result or parameter type.
+ */
+func cem_append_callable_component(sb: StringBuffer*, component: Type*) {
+    let key = cem_opt_key_for_type(component);
+    sb_append(sb, "_");
+    sb_append_int(sb, len_s(key));
+    sb_append(sb, "_");
+    sb_append(sb, key);
+}
+
+/**
+ * Produce the stable C type key used by optional wrappers and callable typedefs.
  *
  * @param t Inner type to encode.
  * @return Stable wrapper-key suffix.
@@ -46,21 +60,20 @@ func cem_opt_key_for_type(t: Type*) -> string {
         return "n_" + cem_opt_key_for_type(t.inner as Type*);
     }
     if (ord(t.kind) == ord(TY_ARRAY)) {
-        return "a" + int_to_string(t.array_len) + "_" + cem_opt_key_for_type(t.inner as Type*);
+        return cem_array_wrapper_name_for_type(t);
     }
     if (ord(t.kind) == ord(TY_SLICE)) {
-        return "sl_" + cem_opt_key_for_type(t.inner as Type*);
+        return cem_slice_wrapper_name_for_type(t);
     }
     if (ord(t.kind) == ord(TY_FUNC)) {
         with (let sb = sb_create() => sb_free(sb)) {
-            sb_append(sb, cem_opt_key_for_type(t.result as Type*));
+            // Effects do not change a C prototype. Variadic tails are already slice descriptors.
             let params = t.params as VectorBase*;
+            sb_append(sb, "fn_");
+            sb_append_int(sb, vec_size(params));
+            cem_append_callable_component(sb, t.result as Type*);
             for (let i = 0; i < vec_size(params); i = i + 1) {
-                sb_append(sb, "_");
-                sb_append(sb, cem_opt_key_for_type(ptr_vec_get(params, i) as Type*));
-            }
-            if (vec_size(params) == 0) {
-                sb_append(sb, "_void");
+                cem_append_callable_component(sb, ptr_vec_get(params, i) as Type*);
             }
             return sb_to_string(sb);
         }

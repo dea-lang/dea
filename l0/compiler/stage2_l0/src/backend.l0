@@ -36,6 +36,7 @@ func backend_generate(result: AnalysisResult*, opts: CodegenOptions*, cfg: LogCo
         log_debug(cfg, "Emitting header and forward declarations");
         cem_emit_header(self.emitter, opts);
         cem_emit_forward_decls(self.emitter);
+        cem_emit_optional_wrapper_forwards(self.emitter);
         cem_emit_section_comment(self.emitter, "Optional wrapper types (builtins / early)");
         cem_emit_optional_wrappers(self.emitter, true);
         be_emit_type_definitions(self);

@@ -12,16 +12,39 @@
 #include "l0_runtime.h"
 
 /* Forward declarations */
+struct l0_main_Node;
+struct l0_main_Pair;
 struct l0_main_Point;
 struct l0_main_MaybePoint;
 
+typedef struct l0_opt_s_l0_main_Node l0_opt_s_l0_main_Node;
 /* Optional wrapper types (builtins / early) */
 /* Type definitions (dependency-ordered) */
+#ifndef L0_DEFINED_l0_main_Node
+#define L0_DEFINED_l0_main_Node
+struct l0_main_Node {
+    l0_opt_s_l0_main_Node* next;
+};
+#endif
+
+#ifndef l0_opt_s_l0_main_Node_DEFINED
+#define l0_opt_s_l0_main_Node_DEFINED
+struct l0_opt_s_l0_main_Node { l0_bool has_value; struct l0_main_Node value; };
+#endif /* l0_opt_s_l0_main_Node_DEFINED */
+
 #ifndef L0_DEFINED_l0_main_Point
 #define L0_DEFINED_l0_main_Point
 struct l0_main_Point {
     l0_int x;
     l0_int y;
+};
+#endif
+
+#ifndef L0_DEFINED_l0_main_Pair
+#define L0_DEFINED_l0_main_Pair
+struct l0_main_Pair {
+    l0_opt_s_l0_main_Node first;
+    l0_opt_s_l0_main_Node second;
 };
 #endif
 

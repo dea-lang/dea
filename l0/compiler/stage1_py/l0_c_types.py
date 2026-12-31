@@ -14,6 +14,7 @@ class CTypes:
     names: CNames
     state: CEmitterState
     _opt_wrappers: dict[str, Type] = field(default_factory=dict)
+    _opt_forwarded: set[str] = field(default_factory=set)
     _opt_emitted: set[str] = field(default_factory=set)
 
     def emit_sizeof_type(self, typ: Type) -> str:
@@ -210,8 +211,16 @@ class CTypes:
             return self._is_early_inner(inner.inner)
         return False
 
+    def emit_optional_wrapper_forwards(self) -> None:
+        """Declare tags and typedefs for pointer referents before nominal layouts."""
+        for name, inner in sorted(self._opt_wrappers.items()):
+            if self._is_early_inner(inner) or name in self._opt_forwarded or name in self._opt_emitted:
+                continue
+            self.state.out.emit(f"typedef struct {name} {name};")
+            self._opt_forwarded.add(name)
+
     def _emit_optional_wrapper(self, name: str, inner: Type) -> None:
-        """Emit one collected optional wrapper typedef.
+        """Complete one optional wrapper, supplying its typedef if needed.
 
         Args:
             name: Wrapper typedef name.
@@ -225,10 +234,16 @@ class CTypes:
         c_inner = self.emit_type(inner)
 
         # Builtins share guards with dea_rt.h. User type identities are case-sensitive.
-        guard = f"{name.upper() if self._is_early_inner(inner) else name}_DEFINED"
+        early = self._is_early_inner(inner)
+        guard = f"{name.upper() if early else name}_DEFINED"
         self.state.out.emit(f"#ifndef {guard}")
         self.state.out.emit(f"#define {guard}")
-        self.state.out.emit(f"typedef struct {{ l0_bool has_value; {c_inner} value; }} {name};")
+        layout = f"{{ l0_bool has_value; {c_inner} value; }}"
+        if name in self._opt_forwarded:
+            self.state.out.emit(f"struct {name} {layout};")
+        else:
+            tag = "" if early else f" {name}"
+            self.state.out.emit(f"typedef struct{tag} {layout} {name};")
         self.state.out.emit(f"#endif /* {guard} */")
         self.state.out.emit()
         self._opt_emitted.add(name)
@@ -257,6 +272,7 @@ class CTypes:
     def prepare_optional_wrappers(self) -> None:
         """Scan all compilation unit types and collect required optional wrappers."""
         self._opt_wrappers.clear()
+        self._opt_forwarded.clear()
         self._opt_emitted.clear()
 
         for ty in self.state.analysis.local_annotation_types:
@@ -290,15 +306,13 @@ class CTypes:
                 self._collect_opt_wrappers_from_type(t)
 
     def emit_optional_wrappers(self, *, early: bool) -> None:
-        """Emit C typedef declarations for collected optional wrapper types.
+        """Emit collected optional wrapper layouts for one phase.
 
         Args:
             early: If True, emit wrappers for builtins only.
-                   If False, emit wrappers for user-defined structs/enums.
+                   If False, complete remaining wrappers.
         """
-        # Emit typedefs for all needed wrappers whose inner types are ready at this phase.
-        items = sorted(self._opt_wrappers.items(), key=lambda kv: kv[0])
-        for name, inner in items:
+        for name, inner in sorted(self._opt_wrappers.items()):
             if self._is_early_inner(inner) != early:
                 continue
             self._emit_optional_wrapper(name, inner)

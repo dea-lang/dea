@@ -219,6 +219,11 @@ Sources are [docs/decisions/0030-valid-default-initialization.md][defaults],
   - **L0 Stage 2** The Types suite checks both codes. ARC checks successful unwrap.
   - **L1** The Types suite checks both codes. ARC checks successful unwrap.
 
+- **Preserve type identity in generated C.** Both L0 stages declare optional names before recursive pointer uses and
+  require complete layouts for value storage. L1 keeps nested callback signatures and their array and slice types
+  distinguishable across module boundaries. The native and ARC fixtures are tracked in
+  [work/plans/bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities].
+
 - **Evaluate eager operands once in written order, preserving earlier values across mutations.** Skip lazy operands and
   stop at propagating `?`.
 
@@ -525,3 +530,4 @@ L1 conversion contract.
 [vectors]: ../../../docs/decisions/0032-string-vector-ownership.md
 [widening]: ../../../docs/specs/language/nullable-numeric-widening.md
 [with]: ../../../l0/docs/decisions/0010-with-statement-cleanup.md
+[wrapper-identities]: ../bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md

@@ -1,0 +1,163 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module main;
+import std.assert;
+import std.string;
+
+type Unary = func(int) -> int;
+type Raw = unsafe func(int) -> int;
+type Binary = func(int, int) -> int;
+type Higher = func(Unary) -> int;
+type Factory = func(int) -> Unary;
+type Deep = func(Factory) -> Higher;
+type MaybeBinary = Binary?;
+type MaybeHigher = Higher?;
+struct Box { value: int; }
+struct BOX { value: int; }
+struct Callbacks { binary: MaybeBinary?; higher: MaybeHigher?; label: string; }
+
+/**
+ * Add two operands.
+ *
+ * @param x First operand.
+ * @param y Second operand.
+ * @return Their sum.
+ */
+func add(x: int, y: int) -> int { return x + y; }
+
+/**
+ * Increment a value.
+ *
+ * @param x Input value.
+ * @return Its successor.
+ */
+func inc(x: int) -> int { return x + 1; }
+
+/**
+ * Exercise the unsafe callback type.
+ *
+ * @param x Input value.
+ * @return Its predecessor.
+ */
+unsafe func dec(x: int) -> int { return x - 1; }
+
+/**
+ * Supply a callback argument.
+ *
+ * @return The test input.
+ */
+func seed() -> int { return 41; }
+
+/**
+ * Invoke the supplied callback.
+ *
+ * @param op Operation to apply.
+ * @return Callback result.
+ */
+func apply(op: Unary) -> int { return op(seed()); }
+
+/**
+ * Produce a callable result.
+ *
+ * @param value Expected seed.
+ * @return Increment operation.
+ */
+func make(value: int) -> Unary { assert(value == 41, "factory input"); return inc; }
+
+/**
+ * Consume and return nested callables.
+ *
+ * @param factory Operation provider.
+ * @return Higher-order operation.
+ */
+func choose(factory: Factory) -> Higher {
+    let op = factory(seed());
+    assert(op(1) == 2, "factory result");
+    return apply;
+}
+
+/**
+ * Read the first nominal input.
+ *
+ * @param box First box.
+ * @return Stored value.
+ */
+func lower(box: Box) -> int { return box.value; }
+
+/**
+ * Read the case-distinct input.
+ *
+ * @param box Second box.
+ * @return Stored value.
+ */
+func upper(box: BOX) -> int { return box.value; }
+
+/**
+ * Invoke the first safe operation.
+ *
+ * @param ops Nonempty callback slice.
+ * @return Result for input five.
+ */
+func first_safe(ops: Unary[]) -> int { let op = ops[0]; return op(5); }
+
+/**
+ * Invoke the first unsafe operation.
+ *
+ * @param ops Nonempty callback slice.
+ * @return Result for input five.
+ */
+unsafe func first_raw(ops: Raw[]) -> int { let op = ops[0]; return op(5); }
+
+/**
+ * Invoke both callbacks after unwrapping each layer.
+ *
+ * @param pair Stored operations.
+ * @return Sum of the results when both are present.
+ */
+func invoke(pair: Callbacks) -> int? {
+    let first = pair.binary?;
+    let second = pair.higher?;
+    let binary = first?;
+    let higher = second?;
+    return binary(40, 2) + higher(inc);
+}
+
+/**
+ * Check callable identities across storage and invocation boundaries.
+ *
+ * @return Zero after every result matches.
+ */
+func main() -> int {
+    let zero: func() -> int = seed;
+    let binary: Binary = add;
+    let higher: func(func(int) -> int) -> int = apply;
+    let deep: Deep = choose;
+    let selected = deep(make);
+    assert(binary(zero(), 1) == 42 && higher(inc) == 42 && selected(inc) == 42, "callables");
+    let a: MaybeBinary = binary;
+    let b: MaybeHigher = higher;
+    let pair = Callbacks(a as MaybeBinary?, b as MaybeHigher?, concat_s("call", "backs"));
+    let total = invoke(pair);
+    assert(pair.label == "callbacks" && total != null && (total as int) == 84, "optional fields");
+    let read: func(Box) -> int = lower;
+    let other: func(BOX) -> int = upper;
+    assert(read(Box(1)) == 1 && other(BOX(2)) == 2, "nominal arguments");
+    let safe: Unary[1] = [inc];
+    let raw: Raw[1] = [dec];
+    let sa: Unary[1]? = safe;
+    let ra: Raw[1]? = raw;
+    let sv: Unary[] = safe;
+    let rv: Raw[] = raw;
+    let from_slice: func(Unary[]) -> int = first_safe;
+    let unsafe_slice: unsafe func(Raw[]) -> int = first_raw;
+    let from_array = (sa as Unary[1])[0];
+    assert(from_array(3) == 4 && from_slice(sv) == 6, "safe containers");
+    unsafe {
+        let unsafe_array = (ra as Raw[1])[0];
+        assert(unsafe_array(3) == 2 && unsafe_slice(rv) == 4, "unsafe containers");
+    }
+    return 0;
+}

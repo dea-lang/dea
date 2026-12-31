@@ -80,7 +80,27 @@ func cem_is_early_inner(inner: Type*) -> bool {
 }
 
 /**
- * Emit one collected optional-wrapper typedef.
+ * Declare tags and typedefs for pointer referents before nominal layouts.
+ *
+ * @param self Emitter with collected wrappers.
+ */
+func cem_emit_optional_wrapper_forwards(self: CEmitter*) {
+    with (let names = spm_keys(self.opt_wrappers) => sv_free(names)) {
+        sv_sort(names);
+        for (let i = 0; i < sv_size(names); i = i + 1) {
+            let name = sv_get(names, i);
+            let inner = spm_get(self.opt_wrappers, name) as Type*;
+            if (cem_is_early_inner(inner) || ss_has(self.opt_forwarded, name) || ss_has(self.opt_emitted, name)) {
+                continue;
+            }
+            ccb_emit(self.out, "typedef struct " + name + " " + name + ";");
+            ss_add(self.opt_forwarded, name);
+        }
+    }
+}
+
+/**
+ * Complete one optional wrapper, supplying its typedef if needed.
  *
  * @param self Emitter to update.
  * @param name Wrapper typedef name.
@@ -96,14 +116,20 @@ func cem_emit_optional_wrapper(self: CEmitter*, name: string, inner: Type*) {
         cem_emit_optional_wrapper(self, cem_opt_wrapper_name_for_inner(payload), payload);
     }
     let guard_name = name;
+    let tag = " " + name;
     if (cem_is_early_inner(inner)) {
         guard_name = cem_upper_ascii(name);
+        tag = "";
     }
     let guard = guard_name + "_DEFINED";
-    let c_inner = cem_emit_type(inner);
+    let layout = "{ l0_bool has_value; " + cem_emit_type(inner) + " value; }";
     ccb_emit(self.out, "#ifndef " + guard);
     ccb_emit(self.out, "#define " + guard);
-    ccb_emit(self.out, "typedef struct { l0_bool has_value; " + c_inner + " value; } " + name + ";");
+    if (ss_has(self.opt_forwarded, name)) {
+        ccb_emit(self.out, "struct " + name + " " + layout + ";");
+    } else {
+        ccb_emit(self.out, "typedef struct" + tag + " " + layout + " " + name + ";");
+    }
     ccb_emit(self.out, "#endif /* " + guard + " */");
     ccb_emit(self.out, "");
     ss_add(self.opt_emitted, name);
@@ -221,10 +247,10 @@ func cem_prepare_optional_wrappers(self: CEmitter*) {
 }
 
 /**
- * Emit collected optional-wrapper typedefs for one phase.
+ * Emit collected optional wrapper layouts for one phase.
  *
  * @param self Emitter to update.
- * @param early `true` for builtin-only wrappers, `false` for user-defined wrappers.
+ * @param early `true` for builtin-only wrappers, `false` for remaining wrappers.
  */
 func cem_emit_optional_wrappers(self: CEmitter*, early: bool) {
     with (let names = spm_keys(self.opt_wrappers) => sv_free(names)) {

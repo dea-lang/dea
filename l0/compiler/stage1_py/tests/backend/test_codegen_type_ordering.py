@@ -243,7 +243,7 @@ def test_value_optional_creates_dependency(codegen_single, compile_and_run, tmp_
     # Verify Point and its optional wrapper are defined before Container.
     point_pos = c_code.find("struct l0_main_Point {")
     wrapper_pos = c_code.find(
-        "typedef struct { l0_bool has_value; struct l0_main_Point value; } l0_opt_s_l0_main_Point;"
+        "struct l0_opt_s_l0_main_Point { l0_bool has_value; struct l0_main_Point value; };"
     )
     container_pos = c_code.find("struct l0_main_Container {")
 
@@ -452,10 +452,28 @@ def test_nested_optional_storage_precedes_aggregate_use(codegen_single, compile_
     source = fixture.read_text(encoding="utf-8").replace("module nested_layout;", "module main;", 1)
     generated, diagnostics = codegen_single("main", source)
     assert generated is not None, diagnostics
-    for name in ("l0_opt_n_n_p_int", "l0_opt_n_n_s_l0_main_Box"):
-        definition = f"}} {name};"
-        assert generated.count(definition) == 1, name
-        for consumer in ("struct l0_main_Holder {", "struct l0_main_Carrier {"):
+    for key, consumers in (
+        ("s_l0_main_Node", ("struct l0_main_Links {",)),
+        ("e_l0_main_Chain", ("struct l0_main_Links {",)),
+        ("s_l0_main_Left", ()),
+        ("s_l0_main_Right", ()),
+        ("n_p_int", ("struct l0_opt_n_n_p_int {",)),
+        ("n_n_p_int", ("struct l0_main_Holder {", "struct l0_main_Carrier {")),
+        ("s_l0_main_Box", ("struct l0_opt_n_s_l0_main_Box {",)),
+        ("n_s_l0_main_Box", ("struct l0_opt_n_n_s_l0_main_Box {",)),
+        ("n_n_s_l0_main_Box", ("struct l0_main_Holder {", "struct l0_main_Carrier {")),
+    ):
+        name = f"l0_opt_{key}"
+        forward = f"typedef struct {name} {name};"
+        definition = f"struct {name} {{ l0_bool has_value;"
+        assert generated.count(forward) == generated.count(definition) == 1, name
+        assert generated.index(forward) < generated.index("/* Type definitions (dependency-ordered) */")
+        for consumer in consumers:
             assert generated.index(definition) < generated.index(consumer), (name, consumer)
+    for key in ("s_l0_main_Node", "e_l0_main_Chain", "n_n_p_int"):
+        name = f"l0_opt_{key}"
+        assert generated.index(f"{name}* ") < generated.index(f"struct {name} {{")
+    assert "l0_opt_p_int" not in generated
+    assert "typedef struct { l0_bool has_value; l0_bool value; } l0_opt_bool;" in generated
     success, _, stderr = compile_and_run(generated, tmp_path, strict_c99=True)
     assert success, stderr

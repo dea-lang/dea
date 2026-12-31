@@ -767,9 +767,9 @@ func test_run_function_pointer_build_and_keep_c() {
 
     let c_text = read_file(c_path);
     assert(c_text != null, "function_pointer_main kept C file should exist");
-    assert(contains_s(c_text as string, "typedef dea_int (*dea_func_int_int_int)(dea_int, dea_int);"),
+    assert(contains_s(c_text as string, "typedef dea_int (*dea_func_fn_2_3_int_3_int_3_int)(dea_int, dea_int);"),
         "function pointer typedef missing");
-    assert(contains_s(c_text as string, "dea_func_int_int_int op = __deaM21function_pointer_mainN3addF2iii;"),
+    assert(contains_s(c_text as string, "dea_func_fn_2_3_int_3_int_3_int op = __deaM21function_pointer_mainN3addF2iii;"),
         "function pointer local declaration mismatch");
     assert(contains_s(c_text as string, "(op == other)"), "function pointer equality lowering mismatch");
     assert(contains_s(c_text as string, "_rt_panic(\"call through null function pointer\")"),
@@ -813,7 +813,7 @@ func test_run_variadic_build_and_keep_c() {
         "ordinary variadic call should materialize a pack array");
     assert(contains_s(c_text as string, ".data = (values).data"),
         "array spread should pass a slice descriptor without repacking");
-    assert(contains_s(c_text as string, "typedef dea_int (*dea_func_int_int_sl_int)(dea_int, __deaWi);"),
+    assert(contains_s(c_text as string, "typedef dea_int (*dea_func_fn_2_3_int_3_int_7___deaWi)(dea_int, __deaWi);"),
         "variadic function pointer should share the slice-level C ABI typedef");
     assert(contains_s(c_text as string, "__deaA1_F1ii"),
         "int callback variadic pack should encode its complete function signature");

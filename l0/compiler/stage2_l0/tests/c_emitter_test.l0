@@ -512,6 +512,14 @@ func test_emitter_optional_wrappers_emit_early_then_late() {
     let emitter = cem_create();
     cem_set_analysis(emitter, result);
     cem_prepare_optional_wrappers(emitter);
+    cem_emit_optional_wrapper_forwards(emitter);
+    cem_emit_optional_wrapper_forwards(emitter);
+    let forwards = "typedef struct l0_opt_e_l0_demo_main_Color l0_opt_e_l0_demo_main_Color;\n" +
+        "typedef struct l0_opt_s_l0_demo_main_Point l0_opt_s_l0_demo_main_Point;\n";
+    assert(cem_get_output(emitter) == forwards, "emit only non-builtin names, once in sorted order");
+
+    // A fresh collection without forwards must supply the same tags in its typedefs.
+    cem_prepare_optional_wrappers(emitter);
     cem_emit_optional_wrappers(emitter, true);
     cem_emit_optional_wrappers(emitter, false);
 
@@ -524,16 +532,18 @@ func test_emitter_optional_wrappers_emit_early_then_late() {
         sb_append(expected, "#ifndef l0_opt_e_l0_demo_main_Color_DEFINED\n");
         sb_append(expected, "#define l0_opt_e_l0_demo_main_Color_DEFINED\n");
         sb_append(expected,
-            "typedef struct { l0_bool has_value; struct l0_demo_main_Color value; } l0_opt_e_l0_demo_main_Color;\n");
+            "typedef struct l0_opt_e_l0_demo_main_Color { l0_bool has_value; struct l0_demo_main_Color value; } " +
+            "l0_opt_e_l0_demo_main_Color;\n");
         sb_append(expected, "#endif /* l0_opt_e_l0_demo_main_Color_DEFINED */\n");
         sb_append(expected, "\n");
         sb_append(expected, "#ifndef l0_opt_s_l0_demo_main_Point_DEFINED\n");
         sb_append(expected, "#define l0_opt_s_l0_demo_main_Point_DEFINED\n");
         sb_append(expected,
-            "typedef struct { l0_bool has_value; struct l0_demo_main_Point value; } l0_opt_s_l0_demo_main_Point;\n");
+            "typedef struct l0_opt_s_l0_demo_main_Point { l0_bool has_value; struct l0_demo_main_Point value; } " +
+            "l0_opt_s_l0_demo_main_Point;\n");
         sb_append(expected, "#endif /* l0_opt_s_l0_demo_main_Point_DEFINED */\n");
         sb_append(expected, "\n");
-        assert(cem_get_output(emitter) == sb_to_string(expected), "optional wrapper emission mismatch");
+        assert(cem_get_output(emitter) == forwards + sb_to_string(expected), "optional wrapper emission mismatch");
     }
 
     cem_free(emitter);

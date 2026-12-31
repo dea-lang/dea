@@ -218,7 +218,7 @@ def test_value_optional_cycle(tmp_path):
 
     # Should have cycle error - value-optional still creates dependency
     assert result.has_errors()
-    assert any("cycle" in diag.message.lower() for diag in result.diagnostics)
+    assert any("[SIG-0040]" in diag.message and "cycle" in diag.message.lower() for diag in result.diagnostics)
 
 
 # ============================================================================

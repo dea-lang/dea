@@ -305,9 +305,10 @@ zero-argument form is `func() -> U`, and `void` remains the result type for func
 references to top-level functions have the function pointer type matching their signature, so they can be stored in
 variables, passed as arguments, returned, and called indirectly.
 
-Function pointer types are pointer-valued ABI objects. Generated C represents each distinct signature with a
-`dea_func_*` typedef over a plain C function pointer. Two function pointer types are compatible only when parameter
-arity, parameter types, result type, and the presence or absence of the `unsafe` marker match exactly.
+Function pointer types are pointer-valued ABI objects. Generated C uses `dea_func_*` typedefs over plain C function
+pointers. Equivalent C signatures can share a typedef across safe and unsafe functions or variadic and fixed-slice
+functions. L1 compatibility still requires matching arity, parameter types, result type, variadic status and `unsafe`
+marker. See [l1/docs/reference/c-backend-design.md](c-backend-design.md#callable-and-optional-type-names).
 
 Nullability follows the existing `T?` model. Because `func(...) -> U?` means a non-null function pointer returning
 nullable `U`, a nullable function pointer is written with parentheses: `(func(...) -> U)?`. The same rule applies to
