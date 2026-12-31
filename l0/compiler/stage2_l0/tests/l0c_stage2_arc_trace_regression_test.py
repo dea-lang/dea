@@ -2063,6 +2063,15 @@ def test_nullable_ownership(artifact_dir: Path) -> None:
             assert_equal(actions, ["free", "free", "noop-null"], "present, absent and null drops", artifact_dir)
 
 
+def test_nested_optional_and_raw_map(artifact_dir: Path) -> None:
+    """Require balanced generated ownership for nested casts and padded map slots."""
+    fixtures = L0_ROOT / "tests/fixtures"
+    for name in ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"):
+        source = read_text(fixtures / f"{name}.l0")
+        source = re.sub(r"module [a-z_]+;", "module main;", source, count=1)
+        run_case(name.replace("/", "_"), source, artifact_dir)
+
+
 def main() -> int:
     """Program entrypoint."""
 
@@ -2070,6 +2079,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_nested_optional_and_raw_map,
         test_assignment_ownership,
         test_evaluation_order_cleanup,
         test_cleanup_paths_balance_header_strings,

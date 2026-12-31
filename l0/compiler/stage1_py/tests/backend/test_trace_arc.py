@@ -105,6 +105,20 @@ def _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path):
     return stdout, stderr
 
 
+@pytest.mark.parametrize("name", ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"))
+def test_pointer_safety_fixture_ownership(name, analyze_single, compile_and_run, tmp_path):
+    """Keep nested optional owners and raw map allocations balanced.
+
+    Args:
+        name: Level-owned native fixture to exercise.
+        analyze_single: Python compiler analysis fixture.
+        compile_and_run: Host C execution fixture.
+        tmp_path: Directory for generated code and trace output.
+    """
+    fixture = Path(__file__).resolve().parents[4] / f"tests/fixtures/{name}.l0"
+    _run_balanced_fixture(fixture, analyze_single, compile_and_run, tmp_path)
+
+
 def test_string_vector_cleanup(analyze_single, compile_and_run, tmp_path):
     """Check shared heap references and slot reuse across clear and free.
 

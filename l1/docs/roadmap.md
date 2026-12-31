@@ -533,6 +533,9 @@ file-watch design, and concurrency now belong to L2.
   Stdlib Tier 2 audit that records portable systems capability and C99-family coverage without promising literal C99 API
   parity. It is meant to run after the main stdlib additions land and to be completed before declaring L1 stable;
   affected entries will need to be maintained alongside later stdlib changes.
+- Feature [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices] drafts ordinary byte
+  slice companions for string construction and data hashing. It is scheduled after the shared pointer safety fixes, with
+  API names and the copying/runtime ABI tradeoff left for later design.
 
 ## Open plan readiness
 
@@ -540,10 +543,11 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                          |
-| --------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available. |
-| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.  |
+| Readiness | Plan                                                                                               | Remaining gate                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available.                                   |
+| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.                                    |
+| not-ready | [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices]          | Shared pointer safety fixes must close, followed by API and implementation design review. |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -661,6 +665,7 @@ update to be promoted to an initiative or plan:
 [case-builtin-literals]: ../work/plans/bug-fixes/closed/2026-06-08-stage1-case-builtin-literal-support-noref.md
 [case-else-recovery]: ../work/plans/bug-fixes/closed/2026-08-25-stage1-case-stray-else-recovery-boundary-noref.md
 [cheap-string-slices]: ../../l2/work/plans/features/2026-06-21-cheap-string-slices-noref.md
+[checked-byte-slices]: ../work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md
 [compile-foundation]: ../work/plans/features/closed/2026-04-24-separate-compilation-driver-surface-noref.md
 [compile-only]: ../work/plans/features/closed/2026-07-17-compile-only-artifact-production-noref.md
 [compiler-contracts]: ../work/plans/tools/closed/2026-10-25-compiler-function-contracts-noref.md

@@ -46,13 +46,26 @@ preserves the obligation across aliases and separate compilation.
   checks, ARC cleanup and slice escape restrictions. Unchecked execution retains the existing pointer validation
   opt-out.
 
+Unchecked byte range APIs carry the unsafe marker, including `std.string::bytes_to_s`,
+`sys.rt::rt_string_from_byte_array` and `sys.hash::rt_hash_data`. Their callers prove the readable initialized extent
+and lifetime. Wrappers with a bounded input may establish that proof locally and retain an ordinary signature. The
+runtime C extern ABI is unchanged, while Dea function types, mangled library symbols and interfaces require dependent
+rebuilds.
+
 ## Related Plans
 
+- [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
+
 - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
+
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
+
 - [l1/work/plans/features/closed/2026-05-08-unsafe-function-marker-noref.md][unsafe-marker]
+
 - [l1/work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md][ptr-indexing]
+
 - [l1/work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md][initiative]
+
 - [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
 
 ## Current Docs
@@ -64,6 +77,7 @@ preserves the obligation across aliases and separate compilation.
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
+[pointer-fixes]: ../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [ptr-indexing]: ../../work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md
 [recovery]: ../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [unsafe-marker]: ../../work/plans/features/closed/2026-05-08-unsafe-function-marker-noref.md

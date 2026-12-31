@@ -108,12 +108,15 @@ func byte_to_s(b: byte) -> string {
 
 /**
  * Creates a string from a byte array of a given length.
+ * Keep the initialized readable range live throughout the call; it is copied
+ * synchronously into an independent string. A zero length returns the empty
+ * string without reading storage. Negative lengths panic.
  *
- * @param bytes The pointer to the byte array.
+ * @param bytes Caller-provided initialized storage readable for the supplied length.
  * @param len The number of bytes to include.
  * @return New string containing the provided bytes.
  */
-func bytes_to_s(bytes: byte*, len: int) -> string {
+unsafe func bytes_to_s(bytes: byte*, len: int) -> string {
     return rt_string_from_byte_array(bytes, len);
 }
 

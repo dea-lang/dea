@@ -929,3 +929,19 @@ func type_slice_shape_error(ty: Type*) -> int {
     if (ty.inner != null) return type_slice_shape_error(ty.inner as Type*);
     return 0;
 }
+
+/**
+ * Recognize nullable injection around an unchanged source value.
+ *
+ * @param dst Destination type.
+ * @param src Natural source type.
+ * @return Whether one or more nullable wrappers enclose the complete source.
+ */
+func type_is_nullable_injection(dst: Type*, src: Type*) -> bool {
+    let target = dst;
+    while (ord(target.kind) == ord(TY_NULLABLE)) {
+        target = target.inner as Type*;
+        if (type_equals(target, src)) return true;
+    }
+    return false;
+}

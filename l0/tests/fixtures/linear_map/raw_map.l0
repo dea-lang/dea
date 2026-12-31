@@ -1,0 +1,90 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module raw_map;
+import std.linear_map;
+import std.assert;
+import std.string;
+import sys.memory;
+
+/**
+ * Exercise byte payloads without assuming their typed alignment.
+ *
+ * @param key_size Number of raw key bytes.
+ * @param value_size Number of raw value bytes.
+ */
+func exercise(key_size: int, value_size: int) {
+    let map = lm_create(key_size, value_size, 0);
+    let key = rt_alloc(key_size + 1) as void*;
+    let value = rt_alloc(value_size + 1) as void*;
+    for (let i = 0; i < 12; i = i + 1) {
+        rt_memset(key, i, key_size + 1);
+        rt_memset(value, i + 20, value_size + 1);
+        lm_set(map, key, value);
+    }
+    let expected = 12;
+    if (key_size == 0) expected = 1;
+    assert(lm_len(map) == expected, "map length");
+    for (let i = 0; i < 12; i = i + 1) {
+        rt_memset(key, i, key_size + 1);
+        let actual = lm_get(map, key);
+        assert(actual != null, "present raw key");
+        let j = i;
+        if (key_size == 0) j = 11;
+        rt_memset(value, j + 20, value_size + 1);
+        assert(rt_memcmp(actual as void*, value, value_size) == 0, "raw value bytes");
+        assert(lm_contains_key(map, key), "contains key");
+        assert(lm_contains_value(map, value), "contains value");
+    }
+    rt_memset(key, 0, key_size + 1);
+    rt_memset(value, 99, value_size + 1);
+    lm_set(map, key, value);
+    assert(lm_len(map) == expected, "replacement length");
+    assert(rt_memcmp(lm_get(map, key) as void*, value, value_size) == 0, "replacement value");
+    for (let i = 0; i < 12; i = i + 1) {
+        rt_memset(key, i, key_size + 1);
+        lm_remove(map, key);
+    }
+    assert(lm_len(map) == 0, "remove all");
+    assert(lm_get(map, key) == null && !lm_remove(map, key), "missing key");
+    lm_set(map, key, value);
+    assert(lm_len(map) == 1, "reuse after removal");
+    rt_free(value);
+    rt_free(key);
+    lm_free(map);
+}
+
+/**
+ * Cover odd strides, growth, replacement, removal and empty payloads.
+ *
+ * @return Zero on success.
+ */
+func main() -> int {
+    exercise(1, 1);
+    exercise(1, 4);
+    exercise(3, 5);
+    exercise(sizeof(int), sizeof(int));
+    exercise(0, 0);
+    exercise(0, 1);
+    exercise(1, 0);
+    exercise(8, 0);
+    let strings = sslm_create(0);
+    let key = concat_s("heap ", "key");
+    sslm_set(strings, key, concat_s("first ", "value"));
+    sslm_set(strings, "second", concat_s("second ", "value"));
+    sslm_set(strings, key, concat_s("replacement ", "value"));
+    let found = sslm_get(strings, key);
+    assert(found != null && (found as string) == "replacement value", "typed string value");
+    assert(sslm_remove(strings, "second") && sslm_len(strings) == 1, "typed string removal");
+    sslm_free(strings);
+    let integers = islm_create(0);
+    islm_set(integers, 7, concat_s("integer ", "value"));
+    islm_set(integers, 8, concat_s("second ", "integer"));
+    assert(islm_remove(integers, 7), "typed integer removal");
+    let int_value = islm_get(integers, 8);
+    assert(int_value != null && (int_value as string) == "second integer", "typed integer value");
+    islm_free(integers);
+    return 0;
+}

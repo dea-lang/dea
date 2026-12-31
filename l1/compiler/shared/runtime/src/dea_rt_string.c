@@ -716,7 +716,7 @@ dea_string rt_string_from_byte(dea_byte b) {
  * terminator is added for C interoperability.
  * Panics if len is negative.
  *
- * Dea signature: `extern func rt_string_from_byte_array(bytes: byte*, len: int) -> string;`
+ * Dea signature: `unsafe extern func rt_string_from_byte_array(bytes: byte*, len: int) -> string;`
  *
  * @param bytes Pointer to bytes.
  * @param len Length.

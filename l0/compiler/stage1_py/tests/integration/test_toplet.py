@@ -700,3 +700,28 @@ def test_execute_toplet_nested_struct(tmp_path):
 
     run_result = subprocess.run([str(exe_path)], capture_output=True, text=True)
     assert run_result.returncode == 30
+
+
+@pytest.mark.parametrize("target, source", (("int*", "void*"), ("int*?", "void*")))
+def test_toplet_recovery_hint(tmp_path, target, source):
+    """Keep the contextual mismatch code and explain explicit recovery."""
+    write_tmp(tmp_path, "recovery.l0", f"module recovery; type Raw = {source}; type Typed = {target}; let raw: Raw? = null; let typed: Typed? = raw;")
+    driver = L0Driver()
+    driver.search_paths.add_project_root(tmp_path)
+    result = driver.analyze("recovery")
+    errors = [d.message for d in result.diagnostics if d.kind == "error"]
+    assert any("TYP-0310" in error and "as T*" in error for error in errors), errors
+
+
+@pytest.mark.parametrize("initializer, code", (("raw", "TYP-0310"), ("raw as int*?", "TYP-0054")))
+def test_toplet_recovery_hint_controls(tmp_path, initializer, code):
+    """Keep unrelated mismatches and the static initializer restriction distinct."""
+    raw_type = "bool" if initializer == "raw" else "void*?"
+    raw_value = "false" if initializer == "raw" else "null"
+    write_tmp(tmp_path, "control.l0", f"module control; let raw: {raw_type} = {raw_value}; let ptr: int*? = {initializer};")
+    driver = L0Driver()
+    driver.search_paths.add_project_root(tmp_path)
+    result = driver.analyze("control")
+    errors = [d.message for d in result.diagnostics if d.kind == "error"]
+    assert any(code in error for error in errors), errors
+    assert all("as T*" not in error for error in errors), errors

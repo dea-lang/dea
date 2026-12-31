@@ -92,12 +92,15 @@ extern func rt_string_slice(s: string, start: int, end: int) -> string;
 
 /**
  * Create a string from a byte array of given length.
+ * Keep the initialized readable range live throughout the call; it is copied
+ * synchronously into an independent string. A zero length returns the empty
+ * string without reading storage. Negative lengths panic.
  *
- * @param bytes The pointer to the byte array.
+ * @param bytes Caller-provided initialized storage readable for the supplied length.
  * @param len The length of the array.
  * @return New string containing the provided bytes.
  */
-extern func rt_string_from_byte_array(bytes: byte*, len: int) -> string;
+unsafe extern func rt_string_from_byte_array(bytes: byte*, len: int) -> string;
 
 /**
  * Create a string from a single byte value.

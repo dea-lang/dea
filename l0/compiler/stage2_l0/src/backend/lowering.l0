@@ -1010,6 +1010,13 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 }
 
                 if (ord((dst_ty as Type*).kind) == ord(TY_NULLABLE)) {
+                    if (src_ty != null && type_is_nullable_injection(dst_ty as Type*, src_ty as Type*)) {
+                        if ((be_is_place_expr(self, expr.expr_a) || be_is_borrowed_extraction(self, expr.expr_a)) &&
+                            analysis_has_arc_data(self.result, src_ty as Type*)) {
+                            c_inner = be_emit_copy_expr_with_retains(self, c_inner, src_ty as Type*);
+                        }
+                        return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);
+                    }
                     // A pointer niche carries absence. Construct any outer optional layers as present.
                     if (be_pointer_type_or_null(src_ty) != null && !cem_is_niche_nullable(dst_ty as Type*)) {
                         return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);

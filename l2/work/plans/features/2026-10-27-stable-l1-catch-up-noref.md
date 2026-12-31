@@ -58,6 +58,15 @@ explicit recovery from `void*` and audit existing casts, including `ptr_vec_get`
 `unsafe` blocks for recovery, raw-pointer indexing and unsafe calls where the implementation establishes the
 preconditions. Preserve caller obligations on `unsafe func` signatures.
 
+The shared pointer safety fixes also make `std.string::bytes_to_s`, `sys.rt::rt_string_from_byte_array` and
+`sys.hash::rt_hash_data` unsafe in L1. Source inspection finds byte conversion calls in
+`l2/compiler/src/compiler_filesystem.l1` and `l2/compiler/src/preparation.l1`, plus raw data hashing in
+`l2/compiler/tests/linear_map_base_test.l1`. Audit their readable initialized extents and lifetimes, then migrate calls
+and callback types at activation. Rebuild dependent objects and semantic interfaces because the Dea string-wrapper
+symbol and function type change; the runtime C extern ABI is unchanged. The source inspection establishes migration
+sites, not L2 build or test results. See
+[work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes].
+
 Finish this phase when `make build` succeeds and the `.l1` implementation tests pass with the selected bootstrap. Keep
 the rules that `l2c` applies to `.l2` programs unchanged during this phase.
 
@@ -117,6 +126,7 @@ or IFF implementation, self-hosting, release productization, tags, remote writes
 
 [diagnostics]: ../../../../docs/specs/compiler/diagnostic-code-catalog.md
 [independent-compiler]: ../../../docs/decisions/0001-independent-canonical-compiler.md
+[pointer-fixes]: ../../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [recovery]: 2026-12-27-explicit-raw-pointer-recovery-noref.md
 [roadmap]: ../../../docs/roadmap.md
 [shared-recovery]: ../../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md

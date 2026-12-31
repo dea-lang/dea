@@ -409,6 +409,13 @@ Before dereferencing a recovered pointer, ensure the storage is live, suitably a
 recovered type. A raw conversion transfers no ownership. See
 [l1/docs/reference/ownership.md](ownership.md#raw-and-foreign-memory-boundaries).
 
+### Nested optional construction
+
+Adding optional layers constructs present outer values around the complete source, including its existing absence
+states. This applies to already optional pointers, strings and aggregates. For aliases `One = string?`, `Two = One?` and
+`Three = Two?`, `value as Three` preserves the `One` payload inside two new present layers. Evaluate the source once,
+retain borrowed ARC contents in their natural type and transfer owned temporary contents into the new wrappers.
+
 ### Explicit optional unwrap with conversion
 
 An explicit cast from `T?` to a non-optional type removes one optional layer. The compiler checks presence before

@@ -390,6 +390,13 @@ to L0.
   `TYP-0782` and context restoration. The Driver suite checks imported calls from source and interfaces. Typing cannot
   prove foreign code or callback preconditions.
 
+- **Raw byte ranges require caller proofs.** L1 marks `std.string::bytes_to_s`, `sys.rt::rt_string_from_byte_array` and
+  `sys.hash::rt_hash_data` unsafe. Direct and callback calls retain the marker through source imports and semantic
+  interfaces. Bounded buffer wrappers establish their own extents. Raw linear map headers use an aligned stride in L0
+  and L1; payloads remain byte storage without an arbitrary typed alignment guarantee.
+  [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes] records the audit and
+  validation evidence.
+
 - **Require positive constant `int` array bounds.** Copy arrays by value, retaining nested ARC elements on copy and
   releasing overwritten elements. The Types suite checks `TYP-0815` through `TYP-0817`. ARC checks nested copies, slot
   replacement and loop exits. The ARC suite matches terminal frees against the reverse allocation order of three array
@@ -509,6 +516,7 @@ L1 conversion contract.
 [l1-design]: ../../../l1/docs/reference/design-decisions.md
 [l1-owners]: ../../../l1/docs/reference/ownership.md
 [order]: ../../../docs/decisions/0031-expression-evaluation-order.md
+[pointer-fixes]: ../bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [shifts]: ../../../docs/decisions/0028-integer-shift-boundaries.md
 [unsafe]: ../../../l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md
 [validation]: ../tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md

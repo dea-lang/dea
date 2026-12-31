@@ -37,13 +37,11 @@ class ValueLifetime:
 
         src_ty = self.state.analysis.expr_types.get(id(expr.expr))
         dst_ty = self.state.analysis.expr_types.get(id(expr))
-        if (
-            isinstance(dst_ty, NullableType)
-            and self.state._types_equal(src_ty, dst_ty.inner)
-            and not self.state.emitter.types.is_niche_nullable(dst_ty)
-            and self.state.analysis.has_arc_data(dst_ty.inner)
-        ):
-            return False
+        target = dst_ty
+        while isinstance(target, NullableType):
+            target = target.inner
+            if self.state._types_equal(src_ty, target) and self.state.analysis.has_arc_data(target):
+                return False
         return self.state._is_place_expr(expr.expr) or self._is_borrowed_extraction(expr.expr)
 
     def _needs_arc_temp(self, expr: Expr) -> bool:

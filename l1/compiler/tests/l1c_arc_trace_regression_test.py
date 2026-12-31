@@ -2729,6 +2729,15 @@ def test_comparison_temporary_cleanup(artifact_dir: Path) -> None:
     assert_true("op=alloc_string " in stderr, "comparison fixture must allocate", artifact_dir)
 
 
+def test_nested_optional_and_raw_map(artifact_dir: Path) -> None:
+    """Require balanced generated ownership for nested casts and padded map slots."""
+    fixtures = L1_ROOT / "compiler/tests/fixtures"
+    for name in ("optional_unwrap_cast/nested_optional", "linear_map/raw_map"):
+        source = read_text(fixtures / f"{name}.l1")
+        source = re.sub(r"module [a-z_]+;", "module main;", source, count=1)
+        run_case(name.replace("/", "_"), source, artifact_dir)
+
+
 def main() -> int:
     """Program entrypoint."""
 
@@ -2736,6 +2745,7 @@ def main() -> int:
     keep_artifacts = os.environ.get("KEEP_ARTIFACTS", "0") == "1"
 
     checks = [
+        test_nested_optional_and_raw_map,
         test_assignment_ownership,
         test_evaluation_order_cleanup,
         test_cleanup_paths_balance_header_strings,

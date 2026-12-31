@@ -1,0 +1,148 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module nested_optional;
+import std.string;
+
+type Ptr = int*?;
+type Ptr2 = Ptr?;
+type Ptr3 = Ptr2?;
+type Ptr4 = Ptr3?;
+type Text = string?;
+type Text2 = Text?;
+type Text3 = Text2?;
+struct Box { text: string; }
+struct Holder { value: Text3; }
+type MaybeBox = Box?;
+type Box2 = MaybeBox?;
+type Box3 = Box2?;
+let calls: int = 0;
+
+/**
+ * Observe absence inside two newly added optional layers.
+ *
+ * @param value Injected pointer optional.
+ * @return Whether the preserved source is absent.
+ */
+func pointer_absent(value: Ptr4) -> bool? {
+    let outer = value?;
+    let source = outer?;
+    return source == null;
+}
+
+/**
+ * Recover the original string optional without changing its state.
+ *
+ * @param value Injected string optional.
+ * @return The preserved source.
+ */
+func text(value: Text3) -> Text { let middle = value?; return middle?; }
+
+/**
+ * Read the string in an optional record.
+ *
+ * @param value Injected record optional.
+ * @return The record's string when every layer is present.
+ */
+func box_text(value: Box3) -> Text {
+    let middle = value?;
+    let original = middle?;
+    let box = original?;
+    return box.text;
+}
+
+/**
+ * Create a counted owned value for call and short-circuit tests.
+ *
+ * @return A heap string in an optional.
+ */
+func counted() -> Text {
+    calls = calls + 1;
+    return concat_s("nested ", "payload");
+}
+
+/**
+ * Inspect an owned argument.
+ *
+ * @param value Injected string optional.
+ * @return Whether the preserved string is present.
+ */
+func consume(value: Text3) -> bool { return text(value) != null; }
+
+/**
+ * Compare an optional payload using operations shared by both levels.
+ *
+ * @param value Optional string to inspect.
+ * @param expected Required payload text.
+ * @return Whether the value is present and equal to the expected text.
+ */
+func is_text(value: Text, expected: string) -> bool {
+    return value != null && (value as string) == expected;
+}
+
+/**
+ * Construct layers from a borrowed parameter at a return boundary.
+ *
+ * @param value Source string optional.
+ * @return The source inside two present layers.
+ */
+func wrap(value: Text) -> Text3 { return value as Text3; }
+
+/**
+ * Exercise propagation before constructing owned result layers.
+ *
+ * @param value Source string optional.
+ * @return Absence or the payload recovered from the nested result.
+ */
+func propagate(value: Text) -> Text {
+    let unwrapped = value?;
+    return text((unwrapped as Text) as Text3);
+}
+
+/**
+ * Exercise optional representation, evaluation and ownership.
+ *
+ * @return Zero when all source states and owners are preserved.
+ */
+func main() -> int {
+    let missing: Ptr2 = null;
+    let lifted = missing as Ptr4;
+    let absent = pointer_absent(lifted);
+    if (absent == null || !(absent as bool)) return 1;
+    let empty: Text = null;
+    if (text(empty as Text3) != null) return 2;
+    let value = counted();
+    let copied = value as Text3;
+    value = null;
+    let recovered = text(copied);
+    if (recovered == null || (recovered as string) != "nested payload") return 3;
+    let skipped = false && consume(counted() as Text3);
+    if (skipped || calls != 1) return 4;
+    if (!consume(counted() as Text3) || calls != 2) return 5;
+    let chain = (empty as Text2) as Text3;
+    if (text(chain) != null) return 6;
+    let record: MaybeBox = Box(concat_s("record ", "payload"));
+    let record_copy = record as Box3;
+    record = null;
+    let field = box_text(record_copy);
+    if (field == null || (field as string) != "record payload") return 7;
+    let source = Box(concat_s("field ", "payload"));
+    let from_field = source.text as Text3;
+    source.text = "replaced";
+    if (!is_text(text(from_field), "field payload")) return 8;
+    let assigned: Text3 = null;
+    assigned = wrap(counted());
+    if (!is_text(text(assigned), "nested payload")) return 9;
+    let holder = Holder(counted() as Text3);
+    if (!is_text(text(holder.value), "nested payload")) return 10;
+    let heap = new Text3(counted() as Text3);
+    let heap_value = text(*heap);
+    drop heap;
+    if (!is_text(heap_value, "nested payload")) return 11;
+    if (propagate(empty) != null) return 12;
+    let propagated = propagate(counted());
+    if (propagated == null || !is_text(propagated, "nested payload")) return 13;
+    return 0;
+}

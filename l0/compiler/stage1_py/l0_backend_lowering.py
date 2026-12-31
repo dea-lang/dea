@@ -1871,11 +1871,10 @@ class Lowering:
 
                 # value-optional: construct wrapper
                 if (
-                    self.state.analysis.has_arc_data(dst_ty.inner)
+                    src_ty is not None and self.state.analysis.has_arc_data(src_ty)
                     and (self.state._is_place_expr(expr.expr) or self.lifetime._is_borrowed_extraction(expr.expr))
                 ):
-                    retained = self.lifetime._emit_copy_expr_with_retains(c_inner, dst_ty.inner)
-                    return self.state.emitter.types.emit_some_value_for_nullable(dst_ty, retained)
+                    c_inner = self.lifetime._emit_copy_expr_with_retains(c_inner, src_ty)
                 return self.convert._convert_expr_with_expected_type(c_inner, src_ty, dst_ty)
 
             # Check presence before converting the extracted payload.

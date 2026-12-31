@@ -48,12 +48,14 @@ extern func rt_hash_string(value: string) -> int;
  * Hash raw data given a pointer and its length.
  * The pointer must be non-null even when `size` is zero; a zero-length hash
  * does not read the pointed-to storage. Panics when `size` is negative.
+ * Keep the initialized readable range live and unchanged throughout the call;
+ * the function retains no pointer to it.
  *
- * @param data The pointer to the data.
+ * @param data Non-null caller-provided initialized storage readable for `size` bytes.
  * @param size The size of the data in bytes.
  * @return The hash code.
  */
-extern func rt_hash_data(data: void*, size: int) -> int;
+unsafe extern func rt_hash_data(data: void*, size: int) -> int;
 
 /**
  * Hash an optional boolean value.

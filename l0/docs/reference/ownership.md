@@ -223,6 +223,11 @@ classification. A non-niche ARC `T -> T?` wrap remains an ownership-producing bo
 exactly once, including when its source is itself an unwrap or identity-cast chain. Further casts of that new owner
 preserve its temporary ownership.
 
+Adding multiple optional layers follows the same rule, including when the source is already optional. Copy and retain
+using the complete natural source type before wrapping it in present outer layers. Preserve all existing absence tags.
+Owned call results transfer into the wrappers; they do not acquire a second retain for each new layer. These rules also
+apply to aggregates with ARC-managed fields.
+
 **When would you need a manual retain?** Only if you are moving the unwrapped value across a **raw, non-assignment
 boundary**, for example storing it via `rt_memcpy` into a manually managed buffer. In normal L0 code, you should not
 need to add `rt_string_retain` after `opt as string`.

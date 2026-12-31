@@ -246,7 +246,7 @@ dea_int rt_hash_string(dea_string value) {
  * Hash raw data.
  * Panics if data is null or size is negative.
  *
- * Dea signature: `extern func rt_hash_data(data: void*, size: int) -> int;`
+ * Dea signature: `unsafe extern func rt_hash_data(data: void*, size: int) -> int;`
  *
  * @param data Pointer to data.
  * @param size Data size.

@@ -284,7 +284,7 @@ func be_is_borrowed_extraction(self: Backend*, expr_id: ExprId) -> bool {
           let dst_ty = be_expr_type(self, expr_id) => type_free_opt(dst_ty)) {
         if (src_ty != null && dst_ty != null && ord((dst_ty as Type*).kind) == ord(TY_NULLABLE) &&
             (dst_ty as Type*).inner != null &&
-            type_equals(src_ty as Type*, (dst_ty as Type*).inner as Type*) &&
+            type_is_nullable_injection(dst_ty as Type*, src_ty as Type*) &&
             !cem_is_niche_nullable(dst_ty as Type*) &&
             analysis_has_arc_data(self.result, (dst_ty as Type*).inner as Type*)) {
             return false;

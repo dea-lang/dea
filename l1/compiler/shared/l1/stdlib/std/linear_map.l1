@@ -13,6 +13,7 @@ import std.string;
 import sys.hash;
 
 import std.vector;
+import std.integer;
 
 /**
  * Linear map implementation using linear search.
@@ -50,7 +51,12 @@ func _lm_grow(self: LinearMapBase*) {
     // make sure we keep the length <= 80% of capacity
     let cap = vec_capacity(self.entries);
     if (self.entries.length * 5 >= cap * 4) {
-        vec_reserve(self.entries, cap * 2);
+        let next_capacity = checked_mul_int(cap, 2);
+        assert(next_capacity != null, "linear map: capacity overflow");
+        if (cap == 0) next_capacity = 1;
+        let allocation_size = checked_mul_int(self.entries.arr.element_size, next_capacity as int);
+        assert(allocation_size != null, "linear map: allocation size overflow");
+        vec_reserve(self.entries, next_capacity as int);
     }
     vec_grow(self.entries);
 }
@@ -182,12 +188,32 @@ unsafe func _lm_set_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase*, 
  * @param key_size Size of the key in bytes.
  * @param value_size Size of the value in bytes.
  * @param initial_capacity Initial number of entries.
+ * Raw entry headers are aligned independently of the packed byte payloads.
+ * Returned payload addresses carry no arbitrary typed alignment guarantee.
+ *
  * @return A pointer to the newly created map.
  */
 func lm_create(key_size: int, value_size: int, initial_capacity: int) -> LinearMapBase* {
-    let entry_size = sizeof(LinearMapEntryBase) + key_size + value_size;
+    assert(key_size >= 0 && value_size >= 0, "linear map: negative payload size");
+    let header_size = sizeof(LinearMapEntryBase);
+    let key_end = checked_add_int(header_size, key_size);
+    assert(key_end != null, "linear map: entry size overflow");
+    let payload_end = checked_add_int(key_end as int, value_size);
+    assert(payload_end != null, "linear map: entry size overflow");
+    // Raw element selection requires an addressable byte even for an empty value.
+    if (value_size == 0) {
+        payload_end = checked_add_int(payload_end as int, 1);
+        assert(payload_end != null, "linear map: entry size overflow");
+    }
+    let entry_size = align_up(payload_end as int, header_size);
+    assert(entry_size != null, "linear map: aligned entry size overflow");
+    assert(initial_capacity >= 0, "linear map: negative initial capacity");
+    let backing_capacity = initial_capacity;
+    if (backing_capacity == 0) backing_capacity = 1;
+    let allocation_size = checked_mul_int(entry_size as int, backing_capacity);
+    assert(allocation_size != null, "linear map: allocation size overflow");
     let self = new LinearMapBase(
-        vec_create(entry_size, initial_capacity),
+        vec_create(entry_size as int, initial_capacity),
         key_size,
         value_size
     );
@@ -258,7 +284,7 @@ unsafe func lm_remove(self: LinearMapBase*, key_ptr: void*) -> bool {
                 let last_index = self.entries.length - 1;
                 if (i != last_index) {
                     let last_entry_ptr = _lm_entry_by_index(self, last_index);
-                    let entry_size = sizeof(LinearMapEntryBase) + self.key_size + self.value_size;
+                    let entry_size = self.entries.arr.element_size;
                     rt_memcpy(entry_ptr, last_entry_ptr, entry_size); // move last entry to the removed spot
                 }
                 vec_zap(self.entries, last_index); // clear the last entry

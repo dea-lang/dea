@@ -86,6 +86,7 @@ def require_dea_signature_inventory() -> None:
     """Require the extern-only module to expose exactly the reviewed ABI."""
 
     source = HASH_MODULE.read_text(encoding="utf-8")
+    assert re.search(r"\bunsafe\s+extern\s+func\s+rt_hash_data\b", source)
     matches = re.findall(
         r"\bextern\s+func\s+(rt_hash_[a-z_]+)\s*\(([^)]*)\)\s*->\s*([^;]+);",
         source,

@@ -93,8 +93,9 @@ class ExpressionTypeChecker:
             target = expected.inner if isinstance(expected, NullableType) else expected
             value = self.compat._const_int_value(decl.value) if target == self.state.byte_type else None
             if value is None:
+                hint = " (use an explicit 'as T*' cast)" if self.compat._pointer_recovery(expected, actual) else ""
                 self.state._error(decl, f"[TYP-0310] initializer for '{decl.name}' type mismatch: "
-                                        f"{format_type(expected)} and {format_type(actual)}")
+                                        f"{format_type(expected)} and {format_type(actual)}{hint}")
                 return
             if not 0 <= value <= 255:
                 self.state._error(decl, f"[TYP-0700] integer literal {value} is outside 0..255 for target type 'byte'")

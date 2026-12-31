@@ -32,10 +32,11 @@ def test_optional_unwrap_conversion_checks_presence(name, codegen_single, compil
     assert not success and "unwrap of empty optional" in stderr, stderr
 
 
-def test_present_optional_unwrap_conversions(codegen_single, compile_and_run, tmp_path):
+@pytest.mark.parametrize("name", ("present", "nested_optional"))
+def test_present_optional_unwrap_conversions(name, codegen_single, compile_and_run, tmp_path):
     """Retain pointer identity, numeric widening and single evaluation."""
-    source = (UNWRAP_FIXTURES / "present.l0").read_text(encoding="utf-8")
-    generated, diagnostics = codegen_single("present", source)
+    source = (UNWRAP_FIXTURES / f"{name}.l0").read_text(encoding="utf-8")
+    generated, diagnostics = codegen_single(name, source)
     assert generated is not None, diagnostics
     success, _, stderr = compile_and_run(generated, tmp_path, strict_c99=True)
     assert success, stderr

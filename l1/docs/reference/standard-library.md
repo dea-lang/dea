@@ -501,7 +501,7 @@ rejected defensively. Non-positive counts remain no-ops.
 
 ### `std.linear_map`
 
-**Imports:** `sys.rt`, `sys.memory`, `std.assert`, `std.string`, `sys.hash`, `std.vector`
+**Imports:** `sys.rt`, `sys.memory`, `std.assert`, `std.string`, `sys.hash`, `std.vector`, `std.integer`
 
 | Type/Function           | Signature                                                                        | Description                                 |
 | ----------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -517,6 +517,13 @@ rejected defensively. Non-positive counts remain no-ops.
 The raw `lm_set`, `lm_get`, `lm_remove`, `lm_contains_key` and `lm_contains_value` operations require an unsafe context.
 Supply readable key and value storage of the sizes used to create the map. Inputs to `lm_set` must stay valid through
 growth and must not overlap the destination. The typed string and integer specializations retain ordinary signatures.
+
+Raw entries use an aligned header stride with packed key and value byte ranges. Negative sizes and unrepresentable
+allocation sizes fail before allocation. Zero-length payloads remain valid, with backing storage for an addressable
+empty value. Padding is excluded from hashes and comparisons. A payload address returned by `lm_get` has no arbitrary
+typed alignment guarantee. Copy bytes or establish alignment and representation before recovery as `T*`. String/string
+and int/string specializations retain their separate typed layouts. Rebuild consumers that inspect the raw map backing
+stride.
 
 ### `std.io`
 
@@ -862,7 +869,7 @@ See [l1/docs/decisions/0045-direct-os-errors-and-io-results.md][os-results].
 | `concat_s`      | `func(a: string, b: string) -> string`                    | Concatenates strings (equivalent to `+`).                                |
 | `slice_s`       | `func(s: string, start: int, end: int) -> string`         | Returns substring `[start, end)`.                                        |
 | `byte_to_s`     | `func(b: byte) -> string`                                 | Creates one-character string from a byte value.                          |
-| `bytes_to_s`    | `func(bytes: byte*, len: int) -> string`                  | Creates string from byte buffer.                                         |
+| `bytes_to_s`    | `unsafe func(bytes: byte*, len: int) -> string`           | Creates string from byte buffer.                                         |
 | `find_s`        | `func(haystack: string, needle: string) -> int`           | Returns first match index or `-1`.                                       |
 | `find_last_s`   | `func(haystack: string, needle: string) -> int`           | Returns last match index or `-1` (`len_s(haystack)` for empty needle).   |
 | `find_from_s`   | `func(haystack: string, needle: string, pos: int) -> int` | Returns first match index at/after `pos`, or `-1`. Requires `pos >= 0`.  |
@@ -1240,7 +1247,7 @@ The normal and traced runtime symbol manifests contain the same direct-error sur
 | `rt_string_compare`           | `func(a: string, b: string) -> int`               | Compares strings lexicographically.                                                                        |
 | `rt_string_concat`            | `func(a: string, b: string) -> string`            | Concatenates two strings.                                                                                  |
 | `rt_string_slice`             | `func(s: string, start: int, end: int) -> string` | Returns a string slice by byte range.                                                                      |
-| `rt_string_from_byte_array`   | `func(bytes: byte*, len: int) -> string`          | Creates a string from raw bytes.                                                                           |
+| `rt_string_from_byte_array`   | `unsafe func(bytes: byte*, len: int) -> string`   | Creates a string from raw bytes.                                                                           |
 | `rt_string_from_byte`         | `func(b: byte) -> string`                         | Creates a one-byte string.                                                                                 |
 | `rt_string_retain`            | `func(s: string) -> void`                         | Increments heap-string refcount.                                                                           |
 | `rt_string_release`           | `func(s: string) -> void`                         | Decrements heap-string refcount.                                                                           |
@@ -1359,19 +1366,30 @@ release.
 
 These are runtime-backed hash externs declared directly in `sys.hash`.
 
-| Function             | Signature                             | Description                                               |
-| -------------------- | ------------------------------------- | --------------------------------------------------------- |
-| `rt_hash_bool`       | `func(value: bool) -> int`            | Hashes a bool value.                                      |
-| `rt_hash_byte`       | `func(value: byte) -> int`            | Hashes a byte value.                                      |
-| `rt_hash_int`        | `func(value: int) -> int`             | Hashes an int value.                                      |
-| `rt_hash_string`     | `func(value: string) -> int`          | Hashes a string value.                                    |
-| `rt_hash_data`       | `func(data: void*, size: int) -> int` | Hashes non-null raw byte data.                            |
-| `rt_hash_opt_bool`   | `func(opt: bool?) -> int`             | Hashes a canonical optional bool.                         |
-| `rt_hash_opt_byte`   | `func(opt: byte?) -> int`             | Hashes a canonical optional byte.                         |
-| `rt_hash_opt_int`    | `func(opt: int?) -> int`              | Hashes a canonical optional int.                          |
-| `rt_hash_opt_string` | `func(opt: string?) -> int`           | Hashes contents with optional-presence domain separation. |
-| `rt_hash_ptr`        | `func(ptr: void*) -> int`             | Hashes a non-null raw pointer value.                      |
-| `rt_hash_opt_ptr`    | `func(opt: void*?) -> int`            | Hashes a present optional raw pointer.                    |
+| Function             | Signature                                    | Description                                               |
+| -------------------- | -------------------------------------------- | --------------------------------------------------------- |
+| `rt_hash_bool`       | `func(value: bool) -> int`                   | Hashes a bool value.                                      |
+| `rt_hash_byte`       | `func(value: byte) -> int`                   | Hashes a byte value.                                      |
+| `rt_hash_int`        | `func(value: int) -> int`                    | Hashes an int value.                                      |
+| `rt_hash_string`     | `func(value: string) -> int`                 | Hashes a string value.                                    |
+| `rt_hash_data`       | `unsafe func(data: void*, size: int) -> int` | Hashes non-null raw byte data.                            |
+| `rt_hash_opt_bool`   | `func(opt: bool?) -> int`                    | Hashes a canonical optional bool.                         |
+| `rt_hash_opt_byte`   | `func(opt: byte?) -> int`                    | Hashes a canonical optional byte.                         |
+| `rt_hash_opt_int`    | `func(opt: int?) -> int`                     | Hashes a canonical optional int.                          |
+| `rt_hash_opt_string` | `func(opt: string?) -> int`                  | Hashes contents with optional-presence domain separation. |
+| `rt_hash_ptr`        | `func(ptr: void*) -> int`                    | Hashes a non-null raw pointer value.                      |
+| `rt_hash_opt_ptr`    | `func(opt: void*?) -> int`                   | Hashes a present optional raw pointer.                    |
+
+### Raw byte range contracts
+
+`std.string::bytes_to_s`, `sys.rt::rt_string_from_byte_array` and `sys.hash::rt_hash_data` require an unsafe context.
+For positive counts, supply initialized readable storage for the complete range and keep it valid throughout the call.
+Negative lengths retain their existing failures. `rt_hash_data` requires a non-null address even for an empty range. The
+marker adds no dynamic extent proof. Bounded buffer/string wrappers establish the preconditions internally.
+
+Rebuild bundled interfaces, prepared modules and dependent objects after these signature changes. The
+`std.string::bytes_to_s` Dea symbol changes because its function type includes the unsafe marker. Runtime C extern names
+and signatures remain unchanged. Checked slice companions are separate planned work.
 
 [byte-buffer-decision]: ../decisions/0052-owned-dynamic-byte-buffers.md
 [filesystem]: filesystem.md

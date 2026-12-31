@@ -161,7 +161,7 @@ backing storage is also rejected defensively. Non-positive counts remain no-ops.
 
 ### `std.linear_map`
 
-**Imports:** `sys.rt`, `sys.memory`, `std.assert`, `std.string`, `sys.hash`, `std.vector`
+**Imports:** `sys.rt`, `sys.memory`, `std.assert`, `std.string`, `sys.hash`, `std.vector`, `std.integer`
 
 | Type/Function           | Signature                                                                        | Description                                 |
 | ----------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -173,6 +173,13 @@ backing storage is also rejected defensively. Non-positive counts remain no-ops.
 | `sslm_*`                | `create/free/len/set/get/contains/remove/key_at/value_at`                        | ARC-aware string map API.                   |
 | `IntStringLinearMap`    | `struct IntStringLinearMap { base: LinearMapBase*; }`                            | `int -> string` specialization.             |
 | `islm_*`                | `create/free/len/set/get/contains/remove/key_at/value_at`                        | ARC-aware int/string map API.               |
+
+Raw entries use an aligned header stride with packed key and value byte ranges. Negative sizes and unrepresentable
+allocation sizes fail before allocation. Zero-length payloads remain valid, with backing storage for an addressable
+empty value. Padding is excluded from hashes and comparisons. A payload address returned by `lm_get` has no arbitrary
+typed alignment guarantee. Copy bytes or establish alignment and representation before recovery as `T*`. String/string
+and int/string specializations retain their separate typed layouts. Rebuild consumers that inspect the raw map backing
+stride.
 
 ### `std.io`
 
