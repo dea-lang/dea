@@ -25,12 +25,12 @@ For canonical ownership behavior around `new`/`drop`, ARC strings, and container
                              v
 +---------------------------------------------------------+
 |                      sys.* Modules                      |
-|      hash, rt (runtime API), memory                     |
+|             hash, rt (runtime API), memory              |
 +---------------------------------------------------------+
                              |
                              v
 +---------------------------------------------------------+
-| C Runtime (dea_rt.h API; l0_runtime.h implementation)  |
+|  C Runtime (dea_rt.h API; l0_runtime.h implementation)  |
 +---------------------------------------------------------+
 ```
 
