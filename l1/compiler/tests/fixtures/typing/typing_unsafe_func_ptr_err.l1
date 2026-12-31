@@ -23,3 +23,30 @@ func main() -> int {
     let maybe_plain: (func(int) -> int)? = unsafe_inc; // TYP-0780
     return takes_safe(unsafe_inc); // TYP-0780
 }
+
+type Operation = unsafe func(int) -> int;
+type Erased = void*;
+
+/**
+ * Check that a nested block restores its enclosing context on exit.
+ *
+ * @param raw Untyped address.
+ * @param candidate Possibly absent function.
+ * @param p Typed pointer.
+ */
+func outside(raw: Erased?, candidate: Operation?, p: int*) {
+    let cb = unsafe_inc;
+    unsafe {
+        unsafe { cb(0); }
+        let local = raw as int*?;
+        if (local != null) p[0] = (candidate as Operation)(0);
+    }
+    unsafe_inc(1); // TYP-0782
+    cb(1); // TYP-0782
+    (candidate as Operation)(1); // TYP-0782
+    let bad = raw as int*?; // TYP-0781
+    let unwrapped = raw as int*; // TYP-0781
+    p[0] = 2; // TYP-0214
+}
+
+let forbidden: int = unsafe_inc(1); // TYP-0782

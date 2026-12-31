@@ -106,7 +106,7 @@ func _ss_alloc(cap: int) -> StringSet* {
  * @return The state byte of the slot.
  */
 func _ss_get_state(self: StringSet*, i: int) -> byte {
-    return *(arr_get(self.states, i) as byte*);
+    unsafe { return *(arr_get(self.states, i) as byte*); }
 }
 
 /**
@@ -117,8 +117,10 @@ func _ss_get_state(self: StringSet*, i: int) -> byte {
  * @param s The state byte to set.
  */
 func _ss_set_state(self: StringSet*, i: int, s: byte) {
-    let p = arr_get(self.states, i) as byte*;
-    *p = s;
+    unsafe {
+        let p = arr_get(self.states, i) as byte*;
+        *p = s;
+    }
 }
 
 /**
@@ -129,7 +131,7 @@ func _ss_set_state(self: StringSet*, i: int, s: byte) {
  * @return The hash value of the slot.
  */
 func _ss_get_hash(self: StringSet*, i: int) -> int {
-    return *(arr_get(self.hashes, i) as int*);
+    unsafe { return *(arr_get(self.hashes, i) as int*); }
 }
 
 /**
@@ -140,8 +142,10 @@ func _ss_get_hash(self: StringSet*, i: int) -> int {
  * @param h The hash value to set.
  */
 func _ss_set_hash(self: StringSet*, i: int, h: int) {
-    let p = arr_get(self.hashes, i) as int*;
-    *p = h;
+    unsafe {
+        let p = arr_get(self.hashes, i) as int*;
+        *p = h;
+    }
 }
 
 /**
@@ -152,7 +156,7 @@ func _ss_set_hash(self: StringSet*, i: int, h: int) {
  * @return The key string of the slot.
  */
 func _ss_get_key(self: StringSet*, i: int) -> string {
-    return *(arr_get(self.keys, i) as string*);
+    unsafe { return *(arr_get(self.keys, i) as string*); }
 }
 
 /**
@@ -163,8 +167,10 @@ func _ss_get_key(self: StringSet*, i: int) -> string {
  * @param k The key string to set.
  */
 func _ss_set_key_retain(self: StringSet*, i: int, k: string) {
-    let p = arr_get(self.keys, i) as string*;
-    *p = k;
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        *p = k;
+    }
 }
 
 /**
@@ -174,8 +180,10 @@ func _ss_set_key_retain(self: StringSet*, i: int, k: string) {
  * @param i The slot index.
  */
 func _ss_release_key(self: StringSet*, i: int) {
-    let p = arr_get(self.keys, i) as string*;
-    rt_string_release(*p);
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        rt_string_release(*p);
+    }
     arr_zap(self.keys, i);
 }
 
@@ -263,24 +271,26 @@ func _ss_rehash(self: StringSet*) {
     self.keys   = arr_create(sizeof(string), new_cap);
 
     for (let i: int = 0; i < old_cap; i = i + 1) {
-        let sp = arr_get(old_states, i) as byte*;
-        if (*sp == HS_OCCUPIED) {
-            let h  = *(arr_get(old_hashes, i) as int*);
-            let kp = arr_get(old_keys, i) as string*;
+        unsafe {
+            let sp = arr_get(old_states, i) as byte*;
+            if (*sp == HS_OCCUPIED) {
+                let h  = *(arr_get(old_hashes, i) as int*);
+                let kp = arr_get(old_keys, i) as string*;
 
-            let idx = _hs_slot(h, new_cap);
-            while (_ss_get_state(self, idx) != HS_EMPTY) {
-                idx = (idx + 1) % new_cap;
+                let idx = _hs_slot(h, new_cap);
+                while (_ss_get_state(self, idx) != HS_EMPTY) {
+                    idx = (idx + 1) % new_cap;
+                }
+
+                _ss_set_state(self, idx, HS_OCCUPIED);
+                _ss_set_hash(self, idx, h);
+
+                /* Move key ownership */
+                let dest_kp = arr_get(self.keys, idx) as string*;
+                rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
+
+                self.count = self.count + 1;
             }
-
-            _ss_set_state(self, idx, HS_OCCUPIED);
-            _ss_set_hash(self, idx, h);
-
-            /* Move key ownership */
-            let dest_kp = arr_get(self.keys, idx) as string*;
-            rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
-
-            self.count = self.count + 1;
         }
     }
 
@@ -396,9 +406,11 @@ func ss_clear(self: StringSet*) {
             _ss_release_key(self, i);
         }
     }
-    rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
-    rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
-    rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
+    unsafe {
+        rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
+        rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
+        rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
+    }
     self.count = 0;
     self.tomb_count = 0;
 }

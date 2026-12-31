@@ -148,7 +148,7 @@ def valid_source(module_name: str) -> str:
         }}
 
         func main() -> int {{
-            return exercise();
+            unsafe {{ return exercise(); }}
         }}
     """
 
@@ -181,7 +181,7 @@ def invalid_source(module_name: str, *, empty: bool) -> str:
         }}
 
         func main() -> int {{
-            return exercise();
+            unsafe {{ return exercise(); }}
         }}
     """
 
@@ -207,7 +207,7 @@ def left_overlap_source(module_name: str) -> str:
         }}
 
         func main() -> int {{
-            return exercise();
+            unsafe {{ return exercise(); }}
         }}
     """
 

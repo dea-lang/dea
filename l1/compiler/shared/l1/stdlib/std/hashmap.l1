@@ -118,8 +118,10 @@ func _spm_alloc(cap: int) -> StringPtrMap* {
  * @return The state byte of the slot.
  */
 func _spm_get_state(self: StringPtrMap*, i: int) -> byte {
-    let p = arr_get(self.states, i) as byte*;
-    return *p;
+    unsafe {
+        let p = arr_get(self.states, i) as byte*;
+        return *p;
+    }
 }
 
 /**
@@ -130,8 +132,10 @@ func _spm_get_state(self: StringPtrMap*, i: int) -> byte {
  * @param s The state byte to set.
  */
 func _spm_set_state(self: StringPtrMap*, i: int, s: byte) {
-    let p = arr_get(self.states, i) as byte*;
-    *p = s;
+    unsafe {
+        let p = arr_get(self.states, i) as byte*;
+        *p = s;
+    }
 }
 
 /**
@@ -142,8 +146,10 @@ func _spm_set_state(self: StringPtrMap*, i: int, s: byte) {
  * @return The hash value of the slot.
  */
 func _spm_get_hash(self: StringPtrMap*, i: int) -> int {
-    let p = arr_get(self.hashes, i) as int*;
-    return *p;
+    unsafe {
+        let p = arr_get(self.hashes, i) as int*;
+        return *p;
+    }
 }
 
 /**
@@ -154,8 +160,10 @@ func _spm_get_hash(self: StringPtrMap*, i: int) -> int {
  * @param h The hash value to set.
  */
 func _spm_set_hash(self: StringPtrMap*, i: int, h: int) {
-    let p = arr_get(self.hashes, i) as int*;
-    *p = h;
+    unsafe {
+        let p = arr_get(self.hashes, i) as int*;
+        *p = h;
+    }
 }
 
 /**
@@ -166,8 +174,10 @@ func _spm_set_hash(self: StringPtrMap*, i: int, h: int) {
  * @return The key string of the slot.
  */
 func _spm_get_key(self: StringPtrMap*, i: int) -> string {
-    let p = arr_get(self.keys, i) as string*;
-    return *p;
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        return *p;
+    }
 }
 
 /**
@@ -178,8 +188,10 @@ func _spm_get_key(self: StringPtrMap*, i: int) -> string {
  * @param k The key string to set.
  */
 func _spm_set_key_retain(self: StringPtrMap*, i: int, k: string) {
-    let p = arr_get(self.keys, i) as string*;
-    *p = k;
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        *p = k;
+    }
 }
 
 /**
@@ -189,8 +201,10 @@ func _spm_set_key_retain(self: StringPtrMap*, i: int, k: string) {
  * @param i The slot index.
  */
 func _spm_release_key(self: StringPtrMap*, i: int) {
-    let p = arr_get(self.keys, i) as string*;
-    rt_string_release(*p);
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        rt_string_release(*p);
+    }
     arr_zap(self.keys, i);
 }
 
@@ -202,8 +216,10 @@ func _spm_release_key(self: StringPtrMap*, i: int) {
  * @return The value pointer of the slot.
  */
 func _spm_get_value(self: StringPtrMap*, i: int) -> void* {
-    let p = arr_get(self.values, i) as void**;
-    return *p;
+    unsafe {
+        let p = arr_get(self.values, i) as void**;
+        return *p;
+    }
 }
 
 /**
@@ -214,8 +230,10 @@ func _spm_get_value(self: StringPtrMap*, i: int) -> void* {
  * @param v The value pointer to set.
  */
 func _spm_set_value(self: StringPtrMap*, i: int, v: void*) {
-    let p = arr_get(self.values, i) as void**;
-    *p = v;
+    unsafe {
+        let p = arr_get(self.values, i) as void**;
+        *p = v;
+    }
 }
 
 /* ---------------------------------
@@ -310,26 +328,28 @@ func _spm_rehash(self: StringPtrMap*) {
     self.values = arr_create(sizeof(void*), new_cap);
 
     for (let i: int = 0; i < old_cap; i = i + 1) {
-        let sp = arr_get(old_states, i) as byte*;
-        if (*sp == HM_OCCUPIED) {
-            let h  = *(arr_get(old_hashes, i) as int*);
-            let kp = arr_get(old_keys, i) as string*;
-            let vp = arr_get(old_values, i) as void**;
+        unsafe {
+            let sp = arr_get(old_states, i) as byte*;
+            if (*sp == HM_OCCUPIED) {
+                let h  = *(arr_get(old_hashes, i) as int*);
+                let kp = arr_get(old_keys, i) as string*;
+                let vp = arr_get(old_values, i) as void**;
 
-            let idx = _hm_slot(h, new_cap);
-            while (_spm_get_state(self, idx) != HM_EMPTY) {
-                idx = (idx + 1) % new_cap;
+                let idx = _hm_slot(h, new_cap);
+                while (_spm_get_state(self, idx) != HM_EMPTY) {
+                    idx = (idx + 1) % new_cap;
+                }
+
+                _spm_set_state(self, idx, HM_OCCUPIED);
+                _spm_set_hash(self, idx, h);
+                _spm_set_value(self, idx, *vp);
+
+                /* Move key ownership: raw byte copy, no retain/release pair */
+                let dest_kp = arr_get(self.keys, idx) as string*;
+                rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
+
+                self.count = self.count + 1;
             }
-
-            _spm_set_state(self, idx, HM_OCCUPIED);
-            _spm_set_hash(self, idx, h);
-            _spm_set_value(self, idx, *vp);
-
-            /* Move key ownership: raw byte copy, no retain/release pair */
-            let dest_kp = arr_get(self.keys, idx) as string*;
-            rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
-
-            self.count = self.count + 1;
         }
     }
 
@@ -467,10 +487,12 @@ func spm_clear(self: StringPtrMap*) {
             _spm_release_key(self, i);
         }
     }
-    rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
-    rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
-    rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
-    rt_memset(self.values.data, 0, self.capacity * sizeof(void*));
+    unsafe {
+        rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
+        rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
+        rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
+        rt_memset(self.values.data, 0, self.capacity * sizeof(void*));
+    }
     self.count = 0;
     self.tomb_count = 0;
 }
@@ -620,7 +642,7 @@ func _sim_alloc(cap: int) -> StringIntMap* {
  * @return The state byte of the slot.
  */
 func _sim_get_state(self: StringIntMap*, i: int) -> byte {
-    return *(arr_get(self.states, i) as byte*);
+    unsafe { return *(arr_get(self.states, i) as byte*); }
 }
 
 /**
@@ -631,8 +653,10 @@ func _sim_get_state(self: StringIntMap*, i: int) -> byte {
  * @param s The state byte to set.
  */
 func _sim_set_state(self: StringIntMap*, i: int, s: byte) {
-    let p = arr_get(self.states, i) as byte*;
-    *p = s;
+    unsafe {
+        let p = arr_get(self.states, i) as byte*;
+        *p = s;
+    }
 }
 
 /**
@@ -643,7 +667,7 @@ func _sim_set_state(self: StringIntMap*, i: int, s: byte) {
  * @return The hash value of the slot.
  */
 func _sim_get_hash(self: StringIntMap*, i: int) -> int {
-    return *(arr_get(self.hashes, i) as int*);
+    unsafe { return *(arr_get(self.hashes, i) as int*); }
 }
 
 /**
@@ -654,8 +678,10 @@ func _sim_get_hash(self: StringIntMap*, i: int) -> int {
  * @param h The hash value to set.
  */
 func _sim_set_hash(self: StringIntMap*, i: int, h: int) {
-    let p = arr_get(self.hashes, i) as int*;
-    *p = h;
+    unsafe {
+        let p = arr_get(self.hashes, i) as int*;
+        *p = h;
+    }
 }
 
 /**
@@ -666,7 +692,7 @@ func _sim_set_hash(self: StringIntMap*, i: int, h: int) {
  * @return The key string of the slot.
  */
 func _sim_get_key(self: StringIntMap*, i: int) -> string {
-    return *(arr_get(self.keys, i) as string*);
+    unsafe { return *(arr_get(self.keys, i) as string*); }
 }
 
 /**
@@ -677,8 +703,10 @@ func _sim_get_key(self: StringIntMap*, i: int) -> string {
  * @param k The key string to set.
  */
 func _sim_set_key_retain(self: StringIntMap*, i: int, k: string) {
-    let p = arr_get(self.keys, i) as string*;
-    *p = k;
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        *p = k;
+    }
 }
 
 /**
@@ -688,8 +716,10 @@ func _sim_set_key_retain(self: StringIntMap*, i: int, k: string) {
  * @param i The slot index.
  */
 func _sim_release_key(self: StringIntMap*, i: int) {
-    let p = arr_get(self.keys, i) as string*;
-    rt_string_release(*p);
+    unsafe {
+        let p = arr_get(self.keys, i) as string*;
+        rt_string_release(*p);
+    }
     arr_zap(self.keys, i);
 }
 
@@ -701,7 +731,7 @@ func _sim_release_key(self: StringIntMap*, i: int) {
  * @return The value of the slot.
  */
 func _sim_get_value(self: StringIntMap*, i: int) -> int {
-    return *(arr_get(self.values, i) as int*);
+    unsafe { return *(arr_get(self.values, i) as int*); }
 }
 
 /**
@@ -712,8 +742,10 @@ func _sim_get_value(self: StringIntMap*, i: int) -> int {
  * @param v The value to set.
  */
 func _sim_set_value(self: StringIntMap*, i: int, v: int) {
-    let p = arr_get(self.values, i) as int*;
-    *p = v;
+    unsafe {
+        let p = arr_get(self.values, i) as int*;
+        *p = v;
+    }
 }
 
 /* ---------------------------------
@@ -802,25 +834,27 @@ func _sim_rehash(self: StringIntMap*) {
     self.values = arr_create(sizeof(int), new_cap);
 
     for (let i: int = 0; i < old_cap; i = i + 1) {
-        let sp = arr_get(old_states, i) as byte*;
-        if (*sp == HM_OCCUPIED) {
-            let h  = *(arr_get(old_hashes, i) as int*);
-            let kp = arr_get(old_keys, i) as string*;
-            let vp = arr_get(old_values, i) as int*;
+        unsafe {
+            let sp = arr_get(old_states, i) as byte*;
+            if (*sp == HM_OCCUPIED) {
+                let h  = *(arr_get(old_hashes, i) as int*);
+                let kp = arr_get(old_keys, i) as string*;
+                let vp = arr_get(old_values, i) as int*;
 
-            let idx = _hm_slot(h, new_cap);
-            while (_sim_get_state(self, idx) != HM_EMPTY) {
-                idx = (idx + 1) % new_cap;
+                let idx = _hm_slot(h, new_cap);
+                while (_sim_get_state(self, idx) != HM_EMPTY) {
+                    idx = (idx + 1) % new_cap;
+                }
+
+                _sim_set_state(self, idx, HM_OCCUPIED);
+                _sim_set_hash(self, idx, h);
+                _sim_set_value(self, idx, *vp);
+
+                let dest_kp = arr_get(self.keys, idx) as string*;
+                rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
+
+                self.count = self.count + 1;
             }
-
-            _sim_set_state(self, idx, HM_OCCUPIED);
-            _sim_set_hash(self, idx, h);
-            _sim_set_value(self, idx, *vp);
-
-            let dest_kp = arr_get(self.keys, idx) as string*;
-            rt_memcpy(dest_kp as void*, kp as void*, sizeof(string));
-
-            self.count = self.count + 1;
         }
     }
 
@@ -955,10 +989,12 @@ func sim_clear(self: StringIntMap*) {
             _sim_release_key(self, i);
         }
     }
-    rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
-    rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
-    rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
-    rt_memset(self.values.data, 0, self.capacity * sizeof(int));
+    unsafe {
+        rt_memset(self.states.data, 0, self.capacity * sizeof(byte));
+        rt_memset(self.hashes.data, 0, self.capacity * sizeof(int));
+        rt_memset(self.keys.data,   0, self.capacity * sizeof(string));
+        rt_memset(self.values.data, 0, self.capacity * sizeof(int));
+    }
     self.count = 0;
     self.tomb_count = 0;
 }

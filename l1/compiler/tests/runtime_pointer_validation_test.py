@@ -277,7 +277,7 @@ def byte_span_offset_source(module_name: str) -> str:
         }}
 
         func main() -> int {{
-            return classify();
+            unsafe {{ return classify(); }}
         }}
     """
 
@@ -353,7 +353,7 @@ def check_row_selection() -> None:
             if (result == null) return 4;
             return (result as int) - 9;
         }
-        func main() -> int { return exercise(rt_get_argv(1), rt_get_argv(2)); }
+        func main() -> int { unsafe { return exercise(rt_get_argv(1), rt_get_argv(2)); } }
     """
     paths = {}
     for kind, base in (("fixed", "(*p)"), ("slice", "rows")):
@@ -452,7 +452,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return read_bad();
+            unsafe { return read_bad(); }
         }
         """,
         "pointer index outside allocation",
@@ -472,7 +472,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return read_bad();
+            unsafe { return read_bad(); }
         }
         """,
         "negative pointer index",
@@ -492,7 +492,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return read_bad();
+            unsafe { return read_bad(); }
         }
         """,
         "misaligned pointer access",
@@ -512,7 +512,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return drop_bad();
+            unsafe { return drop_bad(); }
         }
         """,
         "pointer was not allocated by new",
@@ -532,7 +532,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return drop_bad();
+            unsafe { return drop_bad(); }
         }
         """,
         "action=panic-not-found",
@@ -552,7 +552,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return free_bad();
+            unsafe { return free_bad(); }
         }
         """,
         "new allocation must be released with drop",
@@ -574,7 +574,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return realloc_bad();
+            unsafe { return realloc_bad(); }
         }
         """,
         "new allocation cannot be reallocated",
@@ -597,7 +597,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return drop_bad();
+            unsafe { return drop_bad(); }
         }
         """,
         "drop pointee exceeds allocation size",
@@ -622,7 +622,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         support_c=FOREIGN_INT_PROVIDER,
@@ -641,7 +641,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "unregistered pointer access",
@@ -664,7 +664,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "read-only pointer write",
@@ -687,7 +687,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "conflicting tracked base",
@@ -709,7 +709,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "invalid byte extent",
@@ -734,7 +734,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "unregistered pointer access",
@@ -757,7 +757,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "foreign memory is not runtime-owned",
@@ -780,7 +780,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         "foreign memory is not runtime-owned",
@@ -899,7 +899,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return write_bad();
+            unsafe { return write_bad(); }
         }
         """,
         "read-only pointer write",
@@ -920,7 +920,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return write_bad();
+            unsafe { return write_bad(); }
         }
         """,
         "read-only pointer write",
@@ -944,7 +944,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return use_foreign();
+            unsafe { return use_foreign(); }
         }
         """,
         extra_flags=["--check-basic"],
@@ -967,7 +967,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return read_after_free();
+            unsafe { return read_after_free(); }
         }
         """,
         extra_flags=["--check-basic"],
@@ -988,7 +988,7 @@ def main() -> int:
         }
 
         func main() -> int {
-            return drop_bad();
+            unsafe { return drop_bad(); }
         }
         """,
         "unregistered pointer",

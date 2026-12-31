@@ -15,8 +15,9 @@ remains authoritative: these integrations deliberately accept incomplete code an
 | Universal Ctags  | `Dea`, `.l0`                     | `Dea`, `.l1`                     | `Dea`, `.l2`                     | `ctags/dea.ctags`   |
 | Tree-sitter      | Host-specific `.l0` mapping      | Host-specific `.l1` mapping      | Host-specific `.l2` mapping      | `tree-sitter-dea/`  |
 
-L2 currently shares the L1 structural grammar while retaining a distinct compiler language identity. `.l1`
-implementation files under `l2/` still use the L1 editor identity.
+L2 shares the L1 structural grammar while retaining a distinct compiler language identity. The shared parser recognizes
+L1 `unsafe { ... }` blocks even in buffers whose compiler does not support them. `.l1` implementation files under `l2/`
+still use the L1 editor identity.
 
 **Note:** JetBrains IDEs (IntelliJ IDEA, PyCharm, CLion, etc.) can use the VS Code/TextMate bundle for Dea syntax
 highlighting. See below for setup instructions.

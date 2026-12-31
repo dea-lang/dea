@@ -432,7 +432,7 @@ func etc_check_return(self: ExpressionTypeChecker*, stmt: StmtNode*, inline_head
                 etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected), unit.path, stmt.span);
             }
         } else if (ord(etc_check_expr_against_expected(self, expected, stmt.expr_a,
-            unit.path, stmt.span)) == ord(ASSIGN_REJECT)) {
+            unit.path, stmt.span, "TYP-0315")) == ord(ASSIGN_REJECT)) {
             etc_diag_error(self, "TYP-0315", "return type mismatch: expected " + type_format(expected),
                 unit.path, stmt.span);
         }
@@ -541,6 +541,12 @@ func etc_check_stmt_from(self: ExpressionTypeChecker*, stmt_id: StmtId, reachabl
     }
 
     match (stmt.kind) {
+        ST_UNSAFE => {
+            let saved_unsafe = self.in_unsafe_block;
+            self.in_unsafe_block = true;
+            flow = etc_check_stmt_from(self, stmt.stmt_a, reachable);
+            self.in_unsafe_block = saved_unsafe;
+        }
         ST_BLOCK => {
             if (!reachable) flow = FLOW_STOPS;
             let unreachable_warning_issued = false;
@@ -642,7 +648,7 @@ func etc_check_stmt_from(self: ExpressionTypeChecker*, stmt_id: StmtId, reachabl
             }
             if (left_ty != null && etc_check_writable(self, stmt.expr_a, false)) {
                 let assign_result = etc_check_expr_against_expected(self, left_ty as Type*, stmt.expr_b,
-                    unit.path, stmt.span);
+                    unit.path, stmt.span, "TYP-0311");
                 etc_capture_propagation(self, stmt);
                 if (ord(assign_result) == ord(ASSIGN_REJECT)) {
                     etc_diag_error(self, "TYP-0311", "assignment type mismatch", unit.path, stmt.span);

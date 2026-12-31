@@ -74,10 +74,12 @@ func open(path: string) -> OpenDirResult {
  */
 func next(dir: Dir*) -> NextResult {
     if (dir._handle == null) { return NextFailed(OsError(InvalidHandle, Runtime, 0 as long)); }
-    let result = rt_dir_next(dir._handle as void*);
-    if (result.state == 0) { return Entry(DirEntry(result.name, _fs_type(result.file_type))); }
-    if (result.state == 1) { return End; }
-    return NextFailed(_os_error_from_rt(result.error));
+    unsafe {
+        let result = rt_dir_next(dir._handle as void*);
+        if (result.state == 0) { return Entry(DirEntry(result.name, _fs_type(result.file_type))); }
+        if (result.state == 1) { return End; }
+        return NextFailed(_os_error_from_rt(result.error));
+    }
 }
 
 /**
@@ -92,7 +94,7 @@ func close(dir: Dir*) -> FsResult {
     if (dir._handle == null) { return FsOk; }
     let handle = dir._handle as void*;
     dir._handle = null;
-    return _fs_status(rt_dir_close(handle));
+    unsafe { return _fs_status(rt_dir_close(handle)); }
 }
 
 /**
@@ -141,7 +143,7 @@ func entries_size(entries: DirEntries*) -> int { return vec_size(entries._storag
  * @return An entry copy whose name remains valid after collection cleanup.
  */
 func entries_get(entries: DirEntries*, index: int) -> DirEntry {
-    return *(vec_get(entries._storage, index) as DirEntry*);
+    unsafe { return *(vec_get(entries._storage, index) as DirEntry*); }
 }
 
 /**
@@ -153,8 +155,10 @@ func entries_get(entries: DirEntries*, index: int) -> DirEntry {
  */
 func free_entries(entries: DirEntries*) {
     for (let i = 0; i < entries_size(entries); i = i + 1) {
-        let entry = vec_get(entries._storage, i) as DirEntry*;
-        rt_string_release(entry.name);
+        unsafe {
+            let entry = vec_get(entries._storage, i) as DirEntry*;
+            rt_string_release(entry.name);
+        }
     }
     vec_free(entries._storage);
     drop entries;
@@ -198,8 +202,10 @@ func read_all(path: string) -> EntriesResult {
                             free_dir(dir);
                             return EntriesFailed(OsError(FileTooLarge, Runtime, 0 as long));
                         }
-                        let slot = vec_push(entries._storage) as DirEntry*;
-                        *slot = entry;
+                        unsafe {
+                            let slot = vec_push(entries._storage) as DirEntry*;
+                            *slot = entry;
+                        }
                     }
                     End => { break; }
                     NextFailed(error) => {
@@ -227,11 +233,13 @@ func read_all(path: string) -> EntriesResult {
  */
 func _entries_swap(entries: DirEntries*, left: int, right: int) {
     if (left == right) { return; }
-    let left_slot = vec_get(entries._storage, left) as DirEntry*;
-    let right_slot = vec_get(entries._storage, right) as DirEntry*;
-    let saved = *left_slot;
-    *left_slot = *right_slot;
-    *right_slot = saved;
+    unsafe {
+        let left_slot = vec_get(entries._storage, left) as DirEntry*;
+        let right_slot = vec_get(entries._storage, right) as DirEntry*;
+        let saved = *left_slot;
+        *left_slot = *right_slot;
+        *right_slot = saved;
+    }
 }
 
 /**

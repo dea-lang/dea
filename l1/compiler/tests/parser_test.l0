@@ -1444,7 +1444,7 @@ func test_function_pointer_type_syntax_ok() {
  * Tests `unsafe` function syntax in declarations and function types.
  */
 func test_unsafe_function_syntax_ok() {
-    let src = "module main; unsafe extern func sink(cb: unsafe func(int) -> int) -> void; unsafe func helper(cb: unsafe func(int) -> int) -> int { return cb(1); } func main(cb: unsafe func(int) -> int) -> int { let chosen: unsafe func(int) -> int = helper; sink(chosen); return helper(cb); }";
+    let src = "module main; unsafe extern func sink(cb: unsafe func(int) -> int) -> void; unsafe func helper(cb: unsafe func(int) -> int) -> int { return cb(1); } func main(cb: unsafe func(int) -> int) -> int { let chosen: unsafe func(int) -> int = helper; unsafe { sink(chosen); return helper(cb); } }";
     let result = parse_module_source(src, "<test>");
     assert(!parse_has_errors(result), "Expected unsafe function syntax to parse");
     assert(result.root_module != null, "Expected parsed module");
@@ -1458,6 +1458,12 @@ func test_unsafe_function_syntax_ok() {
     assert(sink_decl.is_unsafe, "Expected unsafe extern flag");
     assert(helper_decl.is_unsafe, "Expected unsafe function flag");
     assert(!(main_decl.is_unsafe), "Expected safe main function");
+    let body = stmt_arena_get(result.stmt_arena, main_decl.body);
+    let region = stmt_arena_get(result.stmt_arena, id_vec_get(body.ids as VectorBase*, 1));
+    assert(ord(region.kind) == ord(ST_UNSAFE), "expected a distinct unsafe statement");
+    let nested = stmt_arena_get(result.stmt_arena, region.stmt_a);
+    assert(ord(nested.kind) == ord(ST_BLOCK) && vec_size(nested.ids as VectorBase*) == 2,
+        "expected the unsafe statement to own a lexical block");
 
     let sink_param = ptr_vec_get(sink_decl.params, 0) as Param*;
     assert(sink_param.type_ref.is_unsafe, "Expected unsafe function type parameter");
@@ -1472,6 +1478,7 @@ func test_unsafe_function_syntax_ok() {
 func test_unsafe_function_syntax_err() {
     expect_error_code("module main; unsafe struct Box { value: int; }", "PAR-0600");
     expect_error_code("module main; type Bad = unsafe int;", "PAR-0601");
+    expect_error_code("module main; func f() { unsafe return; }", "PAR-0603");
 }
 
 func test_mixed_named_args() {

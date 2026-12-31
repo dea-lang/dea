@@ -1,6 +1,6 @@
 # Dea/L1 Roadmap
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 This is the live direction document for the Dea/L1 subtree. It records the current L1 position, the assumptions that
 constrain future work, completed milestones that shape the baseline, active work, and backlog items that have not yet
@@ -555,10 +555,10 @@ L0 and L1 development can proceed even when a change breaks the current L2 build
 until the project maintainer declares L1 stable, selects a named release or dated baseline and explicitly starts L2
 development. L0 and L1 plans can close without L2 migration or test results.
 
-For example, [work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery] covers both
-L0 stages and the canonical L1 compiler. Catch-up will migrate the L2 compiler's `.l1` sources and implementation tests.
-The L2 language change follows catch-up under
-[l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][l2-recovery].
+Both L0 stages and the canonical L1 compiler require explicit pointer recovery under
+[work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery]. L1 also enforces
+unsafe contexts. Catch-up will migrate the L2 compiler's `.l1` sources and implementation tests. The L2 language change
+follows catch-up under [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][l2-recovery].
 
 The [l2/docs/roadmap.md][l2-roadmap] owns streams/buffering, file watching, networking, JSON, and concurrency. Owned
 slices and escaping buffer views, closures, generics, broader first-class C interoperability, and direct formatting
@@ -583,14 +583,13 @@ backlog does not imply missing work where L1 already has a narrower surface.
   use or expose the C varargs ABI.
 - Lambdas/closures, including capture, ownership, and lowering rules, are deferred to L2.
 - Generics and generic modules are deferred to L2.
-- Fixed-size typed arrays `T[N]`, raw-pointer indexing `ptr[i]` inside `unsafe func`, and the function-level `unsafe`
-  marker shipped under Initiative [0004-array-primitives-and-unsafe-marker][arrays-unsafe]. First-class,
-  escape-restricted slice types `T[]`, `len`, and `slice` shipped through Feature
-  [2026-05-19-stage1-slices-len-slice-intrinsics-noref][stage1-slices]. Dynamic buffers, shared buffers, address-of
-  (`&`), and broader pointer arithmetic were separate backlog items. Opaque dynamic byte buffers are implemented in
-  `std.bytes` under Initiative [0005-filesystem-and-stream-io][filesystem-io]; shared buffers, address-of, and broader
-  pointer arithmetic remain unpromoted. `std.bytes`, `std.array`, and `std.vector` remain library-level containers,
-  separate from `T[N]` and `T[]`.
+- Fixed-size typed arrays `T[N]`, raw-pointer indexing `ptr[i]` and the function-level `unsafe` marker shipped under
+  Initiative [0004-array-primitives-and-unsafe-marker][arrays-unsafe]. First-class, escape-restricted slice types `T[]`,
+  `len`, and `slice` shipped through Feature [2026-05-19-stage1-slices-len-slice-intrinsics-noref][stage1-slices].
+  Dynamic buffers, shared buffers, address-of (`&`), and broader pointer arithmetic were separate backlog items. Opaque
+  dynamic byte buffers are implemented in `std.bytes` under Initiative [0005-filesystem-and-stream-io][filesystem-io];
+  shared buffers, address-of, and broader pointer arithmetic remain unpromoted. `std.bytes`, `std.array`, and
+  `std.vector` remain library-level containers, separate from `T[N]` and `T[]`.
 - Anonymous embedded struct members remain unresolved design work tracked by Proposal
   [anonymous-embedded-struct-members][embedded-members]. `_ : StructType` is a candidate syntax, but construction,
   access, type conversion, ownership, layout, ABI, and interface semantics are not accepted. This proposal does not
@@ -750,7 +749,7 @@ update to be promoted to an initiative or plan:
 [scalar-const-flow]: ../work/plans/features/closed/2026-06-24-stage1-scalar-const-expression-flow-noref.md
 [separate-compilation]: ../work/initiatives/closed/0001-separate-compilation-and-linking.md
 [shared-fallbacks]: ../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md
-[shared-recovery]: ../../work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
+[shared-recovery]: ../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [single-statements]: ../work/plans/features/closed/2026-04-23-single-statement-loop-and-match-bodies-noref.md
 [slice-safety]: ../work/plans/bug-fixes/closed/2026-10-29-borrowed-slice-escape-noref.md
 [small-int]: ../work/plans/features/closed/2026-04-04-l1-small-int-builtins-on-dea-abi-noref.md

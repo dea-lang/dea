@@ -1,0 +1,23 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module absent_raw;
+
+/**
+ * Supply a raw pointer through a call.
+ *
+ * @return An absent pointer.
+ */
+func absent() -> void*? { return null; }
+
+/**
+ * Fail at the cast even if the recovered pointer is never dereferenced.
+ *
+ * @return Zero only if the presence check was skipped.
+ */
+func main() -> int {
+    let value = absent() as int*;
+    return 0;
+}

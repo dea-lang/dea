@@ -576,6 +576,10 @@ func ap_print_expr(id: ExprId, pr: ParseResult*, indent: int) {
 func ap_print_stmt(id: StmtId, pr: ParseResult*, indent: int) {
     let node = stmt_arena_get(pr.stmt_arena, id);
     match (node.kind) {
+        ST_UNSAFE => {
+            ap_print_line(indent, "UnsafeBlock()" + ap_span_suffix(node.span));
+            ap_print_stmt(node.stmt_a, pr, indent + 1);
+        }
         ST_BLOCK => {
             ap_print_line(indent, "Block()" + ap_span_suffix(node.span));
             if (node.ids != null) {

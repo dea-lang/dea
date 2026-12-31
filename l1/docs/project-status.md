@@ -1,6 +1,6 @@
 # L1 Project Status
 
-Version: 2026-12-10
+Version: 2026-12-31
 
 This document summarizes what is implemented in the Dea/L1 subtree today.
 
@@ -268,8 +268,9 @@ checks, including:
 - explicit nullability, `T` to `T?` wrapping, integer casts to nullable integer targets, `new` / `drop`, ARC-managed
   `string`, casts, postfix `expr?`, string value comparisons, same-type `T?` equality, same-type pointer identity
   equality, and `is(x, Variant)` enum tag checks
-- raw-pointer indexing `ptr[i]` inside `unsafe func`, checked dynamically in checked runtime builds, checked only
-  against exact hash-resident bases plus overflow/alignment in `--check-basic` builds, and lowered directly in
+- explicit `as T*` recovery from `void*` and calls to unsafe functions require an `unsafe func` body or `unsafe` block
+- raw-pointer indexing `ptr[i]` inside either unsafe context, checked dynamically in checked runtime builds, checked
+  only against exact hash-resident bases plus overflow/alignment in `--check-basic` builds, and lowered directly in
   `--unchecked` builds on non-null sized pointer bases
 - checked allocation provenance for raw, `new`, ARC, static, and explicitly registered foreign storage; generated drop
   cleanup is extent-aware, raw/new releases cannot be mixed, and `sys.memory` exposes unsafe foreign lifetime

@@ -92,7 +92,7 @@ func check_results() {
             for (progress = 0; progress <= 3; progress = progress + 1) {
                 for (let i = 0; i < 6; i = i + 1) { bytes::set(buffer, i, ('a' as int + i) as byte); }
                 let before = counter.calls;
-                result_matches(bytes::with_raw_range(buffer, 2, 3, context, action), progress);
+                unsafe { result_matches(bytes::with_raw_range(buffer, 2, 3, context, action), progress); }
                 assert(counter.calls == before + 1, "one callback for each nonempty range");
                 assert(bytes::size(buffer) == 6 && bytes::capacity(buffer) == original_capacity, "metadata unchanged");
                 for (let i = 0; i < 6; i = i + 1) {
@@ -103,13 +103,15 @@ func check_results() {
             }
             progress = 0;
             let before = counter.calls;
-            result_matches(bytes::with_raw_range(buffer, 6, 0, context, action), 0);
-            result_matches(bytes::with_raw_range(empty, 0, 0, context, action), 0);
+            unsafe {
+                result_matches(bytes::with_raw_range(buffer, 6, 0, context, action), 0);
+                result_matches(bytes::with_raw_range(empty, 0, 0, context, action), 0);
+            }
             assert(counter.calls == before + 2, "empty ranges still invoke callback once");
         }
         outcome = 0;
         progress = 0;
-        result_matches(bytes::with_raw_range(buffer, 0, 0, Context(null, wide), action), 0);
+        unsafe { result_matches(bytes::with_raw_range(buffer, 0, 0, Context(null, wide), action), 0); }
     }
 }
 
@@ -119,27 +121,29 @@ func check_results() {
 func check_provider() {
     with (let buffer = bytes::from_string("ABC") => bytes::free(buffer)) {
         let callback: bytes::ByteBufferRangeAction = provider::sum;
-        match (bytes::with_raw_range(buffer, 1, 2, Context(null, wide), callback)) {
-            RangeActionApplied(processed, value) => {
-                assert(processed == 2 && value != null && (value as long) == wide + 133 as long,
-                    "provider scalar result and wide nullable payload");
+        unsafe {
+            match (bytes::with_raw_range(buffer, 1, 2, Context(null, wide), callback)) {
+                RangeActionApplied(processed, value) => {
+                    assert(processed == 2 && value != null && (value as long) == wide + 133 as long,
+                        "provider scalar result and wide nullable payload");
+                }
+                _ => { assert(false, "provider sum result"); }
             }
-            _ => { assert(false, "provider sum result"); }
-        }
-        match (bytes::with_raw_range(buffer, 0, 0, Context(null, 0 as long), callback)) {
-            RangeActionApplied(processed, value) => {
-                assert(processed == 0 && value != null && (value as long) == 0 as long,
-                    "present zero differs from absent value");
+            match (bytes::with_raw_range(buffer, 0, 0, Context(null, 0 as long), callback)) {
+                RangeActionApplied(processed, value) => {
+                    assert(processed == 0 && value != null && (value as long) == 0 as long,
+                        "present zero differs from absent value");
+                }
+                _ => { assert(false, "empty provider sum result"); }
             }
-            _ => { assert(false, "empty provider sum result"); }
-        }
-        match (bytes::with_raw_range(buffer, 1, 1, Context(null, wide), provider::diagnostic)) {
-            RangeActionFailed(processed, error) => {
-                assert(processed == 1 && error.tag == 17 && error.code == -23 && error.detail == 41,
-                    "independent provider schema accepts overlapping numeric tags");
-                assert(error.value == wide, "independent diagnostic payload");
+            match (bytes::with_raw_range(buffer, 1, 1, Context(null, wide), provider::diagnostic)) {
+                RangeActionFailed(processed, error) => {
+                    assert(processed == 1 && error.tag == 17 && error.code == -23 && error.detail == 41,
+                        "independent provider schema accepts overlapping numeric tags");
+                    assert(error.value == wide, "independent diagnostic payload");
+                }
+                _ => { assert(false, "provider diagnostic result"); }
             }
-            _ => { assert(false, "provider diagnostic result"); }
         }
     }
 }
@@ -169,7 +173,7 @@ func invalid(scenario: string) {
         if (scenario == "stopped_large") { outcome = 1; progress = 4; }
         if (scenario == "failed_negative") { outcome = 2; progress = -1; }
         if (scenario == "failed_large") { outcome = 2; progress = 4; }
-        bytes::with_raw_range(buffer, start, count, Context(null, wide), action);
+        unsafe { bytes::with_raw_range(buffer, start, count, Context(null, wide), action); }
     }
     assert(false, "invalid range probe unexpectedly returned");
 }

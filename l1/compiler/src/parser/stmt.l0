@@ -798,6 +798,18 @@ func ps_parse_stmt(self: ParserState*) -> StmtId? {
         ps_emit_error(self, "PAR-0506", "'cleanup' without matching 'with'", ps_peek(self));
         return null;
     }
+    if (ps_check(self, ord(TT_UNSAFE))) {
+        let start = ps_span_start(self);
+        ps_advance(self);
+        if (!ps_check(self, ord(TT_LBRACE))) {
+            ps_emit_error(self, "PAR-0603", "expected '{' after 'unsafe'", ps_peek(self));
+            return null;
+        }
+        let block = ps_parse_block(self)?;
+        let node = stmt_node_create(ST_UNSAFE, ps_extend_span(self, start));
+        node.stmt_a = block;
+        return stmt_arena_add(self.stmt_arena, node);
+    }
     if (ps_check(self, ord(TT_LBRACE))) {
         return ps_parse_block(self);
     }

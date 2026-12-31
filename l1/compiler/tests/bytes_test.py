@@ -141,7 +141,7 @@ func rt_alloc(count: int) -> void*? {
  * @param count Requested byte extent.
  * @return Storage for the selected simulation, or the real resized allocation.
  */
-func rt_realloc(data: void*?, count: int) -> void*? {
+unsafe func rt_realloc(data: void*?, count: int) -> void*? {
     allocation_calls = allocation_calls + 1;
     if (fault == 2) { return null; }
     if (fault == 3) {

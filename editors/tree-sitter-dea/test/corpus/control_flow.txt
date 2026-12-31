@@ -424,3 +424,45 @@ func choose(x: int) {
           pattern: (pattern
             (wildcard_pattern))
           body: (block))))))
+
+==================
+L1 unsafe block
+==================
+
+module recovery;
+func read(raw: void*) -> int {
+    unsafe { return (raw as int*)[0]; }
+}
+
+---
+
+(source_file
+  (module_declaration
+    (module_path
+      (identifier)))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (type
+          (builtin_type)
+          (type_suffix
+            (pointer_type_suffix)))))
+    (type
+      (builtin_type))
+    (block
+      (unsafe_statement
+        (block
+          (simple_statement
+            (return_statement
+              (index_expression
+                (parenthesized_expression
+                  (cast_expression
+                    (qualified_identifier
+                      (identifier))
+                    (type
+                      (builtin_type)
+                      (type_suffix
+                        (pointer_type_suffix)))))
+                (integer_literal)))))))))

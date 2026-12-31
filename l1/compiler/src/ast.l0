@@ -637,6 +637,7 @@ enum StmtKind {
     ST_BREAK;
     ST_CONTINUE;
     ST_WITH;
+    ST_UNSAFE;
 }
 
 /**

@@ -1,7 +1,7 @@
 # ADR-0063: Synchronous Byte-Buffer Range Actions
 
 - Decision date: 2026-11-11
-- Last edited: 2026-11-20
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -41,8 +41,9 @@ pointer reinterpretation requires alignment, extent, and representation proofs. 
 not escape through results, context, globals, retained objects, or asynchronous work. Do not free, reallocate,
 structurally mutate, or reenter operations on the same buffer through aliases during the action. Coordinate conflicting
 concurrent access externally. The helper preserves logical size and capacity but does not pin storage or enforce
-lifetime and no-escape obligations statically. Source and interface consumers receive the same callback type checking;
-the unsafe marker is not a call-site permission gate.
+lifetime and no-escape obligations statically. Source and interface consumers receive the same callback type checking.
+Calling `with_raw_range` or invoking its unsafe callback requires an unsafe context under
+[ADR-0010](0010-unsafe-marker-and-raw-pointer-indexing.md).
 
 Range dispatch, context/result transport, and file adapters add no Dea heap allocation per transfer. Arbitrary actions
 may allocate under their own contracts. Stack/ABI copies, indirect-call cost, and native OS resource acquisition remain
@@ -68,6 +69,7 @@ buffer growth, asynchronous lifetime extension, rollback, or claim of zero execu
 
 ## Related Plans
 
+- [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
 - [l1/work/plans/refactors/closed/2026-11-10-byte-buffer-range-actions-noref.md][range-plan]
 - [l1/work/plans/features/closed/2026-08-30-secure-os-entropy-noref.md][entropy-plan]
 
@@ -83,4 +85,5 @@ buffer growth, asynchronous lifetime extension, rollback, or claim of zero execu
 [filesystem]: ../reference/filesystem.md
 [ownership]: ../reference/ownership.md
 [range-plan]: ../../work/plans/refactors/closed/2026-11-10-byte-buffer-range-actions-noref.md
+[recovery]: ../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [stdlib]: ../reference/standard-library.md

@@ -993,25 +993,56 @@ def main() -> int:
         pointers = DRIVER_FIXTURES.parent / "pointer_invariance"
         executed = run(compiler_command(compiler, cc, "--run", pointers, "accepted"), cwd=root, env=env)
         require_status(executed, 0, "exact pointer aliases and raw round trip")
+        ast = run([compiler, "--ast", pointers / "accepted.l1"], cwd=root, env=env)
+        require_status(ast, 0, "unsafe block AST")
+        if "UnsafeBlock()" not in ast.stdout:
+            raise MultiCuFailure("missing unsafe block in AST")
+        # Give the client only the compiled provider, so its unsafe marker must survive the interface.
+        provider = root / "unsafe-interfaces"
+        provider.mkdir()
+        compile_module(compiler, cc, env, pointers, provider, "unsafe_provider")
+        clients = root / "unsafe-clients"
+        clients.mkdir()
+        for name in ("accepted.l1", "rejected.l1"):
+            shutil.copyfile(pointers / name, clients / name)
+        compile_module(compiler, cc, env, clients, provider, "accepted", interface_root=provider)
         invalid_pointer = pointers / "rejected.l1"
         expected = sorted(
             (str(line), code)
             for line, text in enumerate(invalid_pointer.read_text(encoding="utf-8").splitlines(), 1)
             for code in re.findall(r"TYP-\d+", text)
         )
-        for mode in ("--check", "--gen"):
-            result = run([compiler, mode, invalid_pointer], cwd=root, env=env)
-            require_status(result, 1, "incompatible writable aliases")
+        for mode, args in (
+            ("--check", [invalid_pointer]),
+            ("--gen", [invalid_pointer]),
+            ("--gen", ["-I", provider, clients / "rejected.l1"]),
+        ):
+            result = run([compiler, mode, *args], cwd=root, env=env)
+            require_status(result, 1, "incompatible writable aliases and unsafe calls")
+            if "as T*" not in result.stderr:
+                raise MultiCuFailure(f"{mode}: missing pointer recovery hint")
             if result.stdout:
                 raise MultiCuFailure(f"{mode}: emitted output for incompatible pointers")
             actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
             if not expected or sorted(actual) != expected:
                 raise MultiCuFailure(f"{mode}: unexpected pointer diagnostics: {result.stderr}")
 
+        for code, body in (
+            ("TYP-0159", "unsafe { let local = 1; } return local;"),
+            ("TYP-0818", "let a: int[1] = [1]; let view: int[] = a; "
+                         "unsafe { let b: int[1] = [2]; view = b; } return view[0];"),
+        ):
+            scope = clients / "unsafe_scope.l1"
+            scope.write_text(f"module unsafe_scope; func main() -> int {{ {body} }}\n", encoding="utf-8")
+            result = run([compiler, "--check", scope], cwd=root, env=env)
+            require_status(result, 1, "unsafe block scope")
+            if f"[{code}]" not in result.stderr:
+                raise MultiCuFailure(f"unsafe block lost {code}: {result.stderr}")
+
         unwrap = DRIVER_FIXTURES.parent / "optional_unwrap_cast"
         executed = run(compiler_command(compiler, cc, "--run", unwrap, "present"), cwd=root, env=env)
         require_status(executed, 0, "present optional unwrap conversions")
-        for name in ("absent_ptr", "absent_numeric", "absent_callback"):
+        for name in ("absent_ptr", "absent_raw", "absent_numeric", "absent_callback"):
             for runtime_mode in ((), ("--check-basic",), ("--unchecked",)):
                 result = run(
                     compiler_command(compiler, cc, "--run", unwrap, name, *runtime_mode), cwd=root, env=env,

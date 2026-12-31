@@ -3,6 +3,7 @@
 ## Define the Dea safety model for L0 and L1
 
 - Date: 2026-12-17
+- Last edited: 2026-12-31
 - Status: In progress
 - Title: Specify existing safety guarantees, runtime checks and caller obligations for L0 and L1
 - Kind: Feature
@@ -374,15 +375,20 @@ Sources are [l0/docs/reference/design-decisions.md][l0-design] section 3.4,
 [l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md][unsafe]. Only the pointer-indexing comparison applies
 to L0.
 
-- **L0 rejects pointer indexing.** L1 requires an `unsafe func`, a sized non-null pointer and an `int` index. The caller
-  must establish the valid range. Stage 1 `type_checker/test_expr_typechecker_ops.py` and Stage 2
+- **L0 rejects pointer indexing.** L1 requires an unsafe context, a sized non-null pointer and an integer offset that
+  fits `int`. The caller must establish the valid range. Stage 1 `type_checker/test_expr_typechecker_ops.py` and Stage 2
   `l0c_stage2_pointer_indexing_reject_test.py` check `TYP-0212`. The L1 Types suite checks valid indexing and
   `TYP-0210`, `TYP-0211` and `TYP-0213` through `TYP-0215`. The L1 pointer suite checks negative and past-end access in
   full mode. The marker supplies no source-level bound.
 
-- **Unsafe function types remain distinct.** Ordinary functions may invoke them subject to their preconditions. The
-  Types suite accepts `typing_unsafe_func_ptr_ok` and checks four `TYP-0780` mismatches. Typing cannot prove foreign
-  code or callback preconditions.
+- **Typed recovery is explicit.** Both levels allow implicit pointer erasure to `void*`. Recovering `T*` requires
+  `as T*` even through aliases and nullable forms. The `pointer_invariance` fixtures exercise round trips, rejected
+  contextual conversions and retained absence. The cast leaves type, alignment, extent and lifetime with the caller.
+
+- **Unsafe function types remain distinct.** L1 requires an `unsafe func` body or lexical `unsafe` block for raw pointer
+  recovery, raw-pointer indexing and calls through unsafe signatures. The Types suite checks `TYP-0780` through
+  `TYP-0782` and context restoration. The Driver suite checks imported calls from source and interfaces. Typing cannot
+  prove foreign code or callback preconditions.
 
 - **Require positive constant `int` array bounds.** Copy arrays by value, retaining nested ARC elements on copy and
   releasing overwritten elements. The Types suite checks `TYP-0815` through `TYP-0817`. ARC checks nested copies, slot
@@ -469,8 +475,8 @@ L1 conversion contract.
    from static checks, checked integer operations, ARC and structured cleanup. Distinguish the compiler executable's own
    build profile from the mode selected for its output.
 3. Explain exact-base and interior-pointer checks, bounded quarantine, address reuse and the single-threaded tracker
-   assumption. Describe the lifetime and extent obligations of foreign registration. Explain that L1 permits ordinary
-   callers to invoke an `unsafe func` and that the caller must satisfy its preconditions.
+   assumption. Describe the lifetime and extent obligations of foreign registration. Explain the L0 recovery audit and
+   L1 unsafe contexts, including how a wrapper can establish caller preconditions locally.
 4. Write a short guide using checked examples. Follow a copied string and an aliased pointer across `drop`, trace
    partial acquisition through `with` and `?`, and contrast a valid L1 slice with a rejected escape. Show how to select
    a checking mode and interpret a diagnostic. Label invalid uses without executing unprotected accesses.

@@ -131,8 +131,10 @@ unsafe func _fill_action(data: byte*, count: int, context: RangeContext) -> Rang
  */
 func fill(buffer: bytes::ByteBuffer*, start: int, count: int) -> EntropyResult {
     let context = RangeContext(null, 0 as long);
-    let result = bytes::with_raw_range(buffer, start, count, context, _fill_action);
-    return _decode_entropy_result(result, count);
+    unsafe {
+        let result = bytes::with_raw_range(buffer, start, count, context, _fill_action);
+        return _decode_entropy_result(result, count);
+    }
 }
 
 /**

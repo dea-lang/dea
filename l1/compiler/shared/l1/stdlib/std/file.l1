@@ -335,7 +335,7 @@ unsafe func _borrow_handle(file: File*) -> void* { return file._handle; }
 func open(path: string, options: OpenOptions) -> OpenFileResult {
     let result = rt_file_open(path, _access_tag(options.access), _create_tag(options.create), options.append);
     if (!result.ok) { return OpenFileFailed(os::_os_error_from_rt(result.error)); }
-    return OpenedFile(_adopt_open_handle(result.handle as void*));
+    unsafe { return OpenedFile(_adopt_open_handle(result.handle as void*)); }
 }
 
 /**
@@ -349,7 +349,7 @@ func open(path: string, options: OpenOptions) -> OpenFileResult {
  * @return Closed or the first captured CloseFailed outcome.
  */
 func close(file: File*) -> CloseResult {
-    return _close_result(rt_file_close(file._handle));
+    unsafe { return _close_result(rt_file_close(file._handle)); }
 }
 
 /**
@@ -366,9 +366,11 @@ func close(file: File*) -> CloseResult {
 func free_open_file_result(result: OpenFileResult) -> CloseResult {
     match (result) {
         OpenedFile(file) => {
-            let outcome = _close_result(rt_file_free(file._handle));
-            drop file;
-            return outcome;
+            unsafe {
+                let outcome = _close_result(rt_file_free(file._handle));
+                drop file;
+                return outcome;
+            }
         }
         OpenFileFailed(error) => { return Closed; }
     }
@@ -390,7 +392,7 @@ func free_open_file_result(result: OpenFileResult) -> CloseResult {
  */
 func read_some(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int) -> os::ReadResult {
     let context = RangeContext(file._handle, 0 as long);
-    return _decode_file_read(bytes::with_raw_range(buffer, start, count, context, _read_action));
+    unsafe { return _decode_file_read(bytes::with_raw_range(buffer, start, count, context, _read_action)); }
 }
 
 /**
@@ -441,7 +443,7 @@ func read_exact(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int)
  */
 func write_some(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int) -> os::WriteResult {
     let context = RangeContext(file._handle, 0 as long);
-    return _decode_file_write(bytes::with_raw_range(buffer, start, count, context, _write_action));
+    unsafe { return _decode_file_write(bytes::with_raw_range(buffer, start, count, context, _write_action)); }
 }
 
 /**
@@ -486,7 +488,7 @@ func write_all(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int) 
  * @return The resulting absolute position, or a captured failure such as NotSeekable.
  */
 func seek(file: File*, offset: FileOffset, origin: SeekOrigin) -> OffsetResult {
-    return _offset_result(rt_file_seek(file._handle, offset, _origin_tag(origin)));
+    unsafe { return _offset_result(rt_file_seek(file._handle, offset, _origin_tag(origin))); }
 }
 
 /**
@@ -495,7 +497,9 @@ func seek(file: File*, offset: FileOffset, origin: SeekOrigin) -> OffsetResult {
  * @param file Live wrapper borrowed from an owning OpenFileResult.
  * @return The absolute position, or a captured failure such as NotSeekable.
  */
-func position(file: File*) -> OffsetResult { return _offset_result(rt_file_position(file._handle)); }
+func position(file: File*) -> OffsetResult {
+    unsafe { return _offset_result(rt_file_position(file._handle)); }
+}
 
 /**
  * Read once at an absolute file offset without changing the shared cursor.
@@ -512,7 +516,7 @@ func position(file: File*) -> OffsetResult { return _offset_result(rt_file_posit
  */
 func read_at(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int, offset: FileOffset) -> os::ReadResult {
     let context = RangeContext(file._handle, offset);
-    return _decode_file_read(bytes::with_raw_range(buffer, start, count, context, _read_at_action));
+    unsafe { return _decode_file_read(bytes::with_raw_range(buffer, start, count, context, _read_at_action)); }
 }
 
 /**
@@ -530,7 +534,7 @@ func read_at(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int, of
  */
 func write_at(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int, offset: FileOffset) -> os::WriteResult {
     let context = RangeContext(file._handle, offset);
-    return _decode_file_write(bytes::with_raw_range(buffer, start, count, context, _write_at_action));
+    unsafe { return _decode_file_write(bytes::with_raw_range(buffer, start, count, context, _write_at_action)); }
 }
 
 /**
@@ -539,7 +543,9 @@ func write_at(file: File*, buffer: bytes::ByteBuffer*, start: int, count: int, o
  * @param file Live wrapper borrowed from an owning OpenFileResult.
  * @return Its 64-bit size when available, or a captured failure.
  */
-func size(file: File*) -> OffsetResult { return _offset_result(rt_file_size(file._handle)); }
+func size(file: File*) -> OffsetResult {
+    unsafe { return _offset_result(rt_file_size(file._handle)); }
+}
 
 /**
  * Set the opened file's byte extent without changing the shared cursor.
@@ -549,7 +555,7 @@ func size(file: File*) -> OffsetResult { return _offset_result(rt_file_size(file
  * @return FsOk, or a captured failure.
  */
 func truncate(file: File*, new_size: FileOffset) -> fs::FsResult {
-    return fs::_fs_status(rt_file_truncate(file._handle, new_size));
+    unsafe { return fs::_fs_status(rt_file_truncate(file._handle, new_size)); }
 }
 
 /**
@@ -562,12 +568,14 @@ func truncate(file: File*, new_size: FileOffset) -> fs::FsResult {
  * @return The shared filesystem metadata record, or a captured failure.
  */
 func metadata(file: File*) -> fs::MetadataResult {
-    let result = rt_file_metadata(file._handle);
-    if (result.ok) {
-        return fs::FoundMetadata(fs::Metadata(fs::_fs_type(result.file_type), result.size,
-            result.mtime_sec, result.mtime_nsec));
+    unsafe {
+        let result = rt_file_metadata(file._handle);
+        if (result.ok) {
+            return fs::FoundMetadata(fs::Metadata(fs::_fs_type(result.file_type), result.size,
+                result.mtime_sec, result.mtime_nsec));
+        }
+        return fs::MetadataFailed(os::_os_error_from_rt(result.error));
     }
-    return fs::MetadataFailed(os::_os_error_from_rt(result.error));
 }
 
 /**
@@ -579,9 +587,11 @@ func metadata(file: File*) -> fs::MetadataResult {
  * @return Flushed for a live native handle, otherwise FlushFailed.
  */
 func flush(file: File*) -> os::FlushResult {
-    let result = rt_file_flush(file._handle);
-    if (result.ok) { return os::Flushed; }
-    return os::FlushFailed(os::_os_error_from_rt(result.error));
+    unsafe {
+        let result = rt_file_flush(file._handle);
+        if (result.ok) { return os::Flushed; }
+        return os::FlushFailed(os::_os_error_from_rt(result.error));
+    }
 }
 
 /**
@@ -593,7 +603,9 @@ func flush(file: File*) -> os::FlushResult {
  * @param file Live wrapper borrowed from an owning OpenFileResult.
  * @return FsOk, Unsupported, or another captured failure.
  */
-func sync_data(file: File*) -> fs::FsResult { return fs::_fs_status(rt_file_sync_data(file._handle)); }
+func sync_data(file: File*) -> fs::FsResult {
+    unsafe { return fs::_fs_status(rt_file_sync_data(file._handle)); }
+}
 
 /**
  * Request data and associated metadata synchronization.
@@ -601,4 +613,6 @@ func sync_data(file: File*) -> fs::FsResult { return fs::_fs_status(rt_file_sync
  * @param file Live wrapper borrowed from an owning OpenFileResult.
  * @return FsOk, Unsupported, or another captured failure under the host's guarantees.
  */
-func sync_all(file: File*) -> fs::FsResult { return fs::_fs_status(rt_file_sync_all(file._handle)); }
+func sync_all(file: File*) -> fs::FsResult {
+    unsafe { return fs::_fs_status(rt_file_sync_all(file._handle)); }
+}

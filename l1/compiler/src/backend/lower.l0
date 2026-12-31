@@ -1761,6 +1761,10 @@ func be_emit_expr(self: Backend*, expr_id: ExprId) -> string {
                 }
 
                 if (ord((dst_ty as Type*).kind) == ord(TY_NULLABLE)) {
+                    // A pointer niche carries absence. Construct any outer optional layers as present.
+                    if (be_pointer_type_or_null(src_ty) != null && !cem_is_niche_nullable(dst_ty as Type*)) {
+                        return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);
+                    }
                     if (src_ty != null && type_numeric_widening_injections(dst_ty as Type*, src_ty as Type*) >= 0) {
                         return be_convert_expr_with_expected_type(self, c_inner, src_ty, dst_ty as Type*);
                     }
@@ -2531,6 +2535,9 @@ func be_emit_stmt(self: Backend*, stmt_id: StmtId) {
     be_emit_line_directive(self, stmt.span);
 
     match (stmt.kind) {
+        ST_UNSAFE => {
+            be_emit_block_stmt(self, stmt.stmt_a);
+        }
         ST_BLOCK => {
             be_emit_block_stmt(self, stmt_id);
         }

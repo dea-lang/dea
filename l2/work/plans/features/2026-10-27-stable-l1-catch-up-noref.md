@@ -3,7 +3,7 @@
 ## Catch L2 up with the stable L1 baseline
 
 - Date: 2026-11-27
-- Last edited: 2026-12-27
+- Last edited: 2026-12-31
 - Status: Draft
 - Title: Catch L2 up with stable L1 compiler and standard-library work before sustained L2 development
 - Kind: Feature
@@ -23,7 +23,7 @@
 - Related:
   - [l2/docs/decisions/0001-independent-canonical-compiler.md][independent-compiler]
   - [l2/docs/roadmap.md][roadmap]
-  - [work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery]
+  - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared-recovery]
   - [l2/work/plans/features/2026-12-27-explicit-raw-pointer-recovery-noref.md][recovery]
 
 ## Summary and activation gate
@@ -52,9 +52,10 @@ The development L1 compiler reported nine errors on 2026-12-27, before the propo
   access and direct length mutation (`TYP-0312`, `TYP-0221`) with `sv_remove_last`. Check named argument ordering and
   verify the removed string is released exactly once.
 
-If the selected baseline includes the shared pointer changes, migrate `.l1` compiler sources and implementation tests.
-Require explicit recovery from `void*` and audit existing casts, including `ptr_vec_get` and `vec_get` results. Use
-narrow `unsafe` blocks for recovery, raw-pointer indexing and unsafe calls where the implementation establishes the
+The development L1 compiler enforces explicit pointer recovery and unsafe contexts. Migrate `.l1` compiler sources and
+implementation tests at catch-up. Include calls to `vec_push_bytes` and raw `lm_*` key/value operations. Require
+explicit recovery from `void*` and audit existing casts, including `ptr_vec_get` and `vec_get` results. Use narrow
+`unsafe` blocks for recovery, raw-pointer indexing and unsafe calls where the implementation establishes the
 preconditions. Preserve caller obligations on `unsafe func` signatures.
 
 Finish this phase when `make build` succeeds and the `.l1` implementation tests pass with the selected bootstrap. Keep
@@ -118,6 +119,6 @@ or IFF implementation, self-hosting, release productization, tags, remote writes
 [independent-compiler]: ../../../docs/decisions/0001-independent-canonical-compiler.md
 [recovery]: 2026-12-27-explicit-raw-pointer-recovery-noref.md
 [roadmap]: ../../../docs/roadmap.md
-[shared-recovery]: ../../../../work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
+[shared-recovery]: ../../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [widening]: 2026-12-22-nullable-numeric-widening-noref.md
 [wildcards]: ../../../../work/plans/bug-fixes/closed/2026-11-27-shared-wildcard-fallbacks-noref.md

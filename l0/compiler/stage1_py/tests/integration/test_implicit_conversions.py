@@ -643,6 +643,7 @@ def test_pointer_invariance(tmp_path, write_l0_file, search_paths, compile_and_r
             main([mode, str(rejected)])
         output = capsys.readouterr()
         assert failure.value.code == 1 and not output.out, output
+        assert "as T*" in output.err
         actual = re.findall(r":(\d+):\d+\(rejected\): error: \[(TYP-\d+)\]", output.err)
         assert expected and sorted(actual) == expected, output.err
 

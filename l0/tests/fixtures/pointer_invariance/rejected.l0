@@ -47,3 +47,34 @@ func rejected(slot: Ptr*, b: byte*, raw: void**, box_ptr: Box*) -> Ptr {
     let record = new Box(b); // TYP-0316
     return b; // TYP-0315
 }
+
+type Raw = void*;
+
+/**
+ * Relay a pointer without preserving its static type.
+ *
+ * @param raw Erased pointer.
+ * @return The same address.
+ */
+func relay(raw: Raw) -> Raw { return raw; }
+
+/**
+ * Check that every typed use requires explicit recovery.
+ *
+ * @param raw Erased pointer.
+ * @param maybe Nullable erased pointer.
+ * @param target Typed destination.
+ * @return Invalid implicit recovery.
+ */
+func recover(raw: Raw, maybe: Raw?, target: Ptr) -> Ptr {
+    let bad: Ptr = relay(target); // TYP-0310
+    let lifted: Maybe = raw; // TYP-0310
+    let nullable: Maybe = maybe; // TYP-0310
+    target = raw; // TYP-0311
+    accept(raw); // TYP-0312
+    let box = Box(raw); // TYP-0313
+    let item = Link(raw); // TYP-0314
+    let heap = new Ptr(raw); // TYP-0286
+    let record = new Box(raw); // TYP-0316
+    return raw; // TYP-0315
+}

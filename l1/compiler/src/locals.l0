@@ -499,6 +499,9 @@ func lc_visit_stmt(env: FunctionEnv*, stmt_id: StmtId, scope: Scope*) {
         ST_WITH => {
             lc_visit_with(env, stmt_id, stmt, scope);
         }
+        ST_UNSAFE => {
+            lc_visit_stmt(env, stmt.stmt_a, scope);
+        }
         ST_BLOCK => {
             let block_scope = lc_scope_create(scope);
             lc_scope_track(env, block_scope);

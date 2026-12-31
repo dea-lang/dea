@@ -21,8 +21,8 @@ func err_pointer_identity() {
     let b1: bool = t == u; // TYP-0172
     let b2: bool = t != u; // TYP-0172
 
-    let i: int* = ((new T(1)) as void*) as int*;
-    let l: long* = ((new T(1)) as void*) as long*;
+    let i: int* = new int(1);
+    let l: long* = new long(1);
 
     // int* vs long*
     let b3: bool = i == l; // TYP-0172

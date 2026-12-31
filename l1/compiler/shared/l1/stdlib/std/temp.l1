@@ -106,8 +106,10 @@ func create_file(parent: string?) -> TempFileResult {
         return TempFileFailed(Failure(_operation(result.operation), result.path, os::_os_error_from_rt(result.error)),
             _rollback(result));
     }
-    let handle = file::_adopt_open_handle(result.file_handle as void*);
-    return CreatedFile(result.path, handle, new TempFile(result.owner as void*, handle, result.path));
+    unsafe {
+        let handle = file::_adopt_open_handle(result.file_handle as void*);
+        return CreatedFile(result.path, handle, new TempFile(result.owner as void*, handle, result.path));
+    }
 }
 
 /**
@@ -154,9 +156,11 @@ func close_and_remove(result: TempFileResult) -> CleanupResult {
                 CloseFailed(error) => { prior = Failure(CloseHandle, owner.path, error); }
                 Closed => {}
             }
-            let outcome = _cleanup(rt_temp_remove(owner.owner), prior);
-            drop owner;
-            return outcome;
+            unsafe {
+                let outcome = _cleanup(rt_temp_remove(owner.owner), prior);
+                drop owner;
+                return outcome;
+            }
         }
     }
 }
@@ -171,9 +175,11 @@ func remove_tree(result: TempDirResult) -> CleanupResult {
     match (result) {
         TempDirFailed(primary, rollback) => { return CleanupResult(0 as long, null, null); }
         CreatedDir(path, owner) => {
-            let outcome = _cleanup(rt_temp_remove(owner.owner), null);
-            drop owner;
-            return outcome;
+            unsafe {
+                let outcome = _cleanup(rt_temp_remove(owner.owner), null);
+                drop owner;
+                return outcome;
+            }
         }
     }
 }

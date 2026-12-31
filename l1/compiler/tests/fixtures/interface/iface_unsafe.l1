@@ -18,6 +18,8 @@ unsafe func borrow(cb: UnsafeCb) -> UnsafeCb {
 }
 
 func main(cb: UnsafeCb) -> int {
-    let chosen: UnsafeCb = borrow(cb);
-    return chosen(1);
+    unsafe {
+        let chosen: UnsafeCb = borrow(cb);
+        return chosen(1);
+    }
 }

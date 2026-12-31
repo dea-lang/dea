@@ -63,8 +63,10 @@ func _lm_grow(self: LinearMapBase*) {
  * @return A pointer to the LinearMapEntryBase.
  */
 func _lm_entry_by_index(self: LinearMapBase*, index: int) -> LinearMapEntryBase* {
-    let entry_ptr = vec_get(self.entries, index) as LinearMapEntryBase*;
-    return entry_ptr;
+    unsafe {
+        let entry_ptr = vec_get(self.entries, index) as LinearMapEntryBase*;
+        return entry_ptr;
+    }
 }
 
 /**
@@ -75,8 +77,10 @@ func _lm_entry_by_index(self: LinearMapBase*, index: int) -> LinearMapEntryBase*
  * @return A pointer to the value data.
  */
 func _lm_value_by_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase*) -> void* {
-    let value_ptr = rt_array_element(entry_ptr, 1, sizeof(LinearMapEntryBase) + self.key_size); // get pointer to value
-    return value_ptr;
+    unsafe {
+        let value_ptr = rt_array_element(entry_ptr, 1, sizeof(LinearMapEntryBase) + self.key_size); // get pointer to value
+        return value_ptr;
+    }
 }
 
 /**
@@ -88,8 +92,10 @@ func _lm_value_by_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase*) ->
  */
 func _lm_key_by_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase *) -> void* {
     let __ = self.key_size; // suppress unused warning
-    let key_ptr = rt_array_element(entry_ptr, 1, sizeof(LinearMapEntryBase)); // get pointer to key
-    return key_ptr;
+    unsafe {
+        let key_ptr = rt_array_element(entry_ptr, 1, sizeof(LinearMapEntryBase)); // get pointer to key
+        return key_ptr;
+    }
 }
 
 /**
@@ -97,10 +103,10 @@ func _lm_key_by_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase *) -> 
  *
  * @param self The pointer to the LinearMapBase.
  * @param hkey The hash of the key.
- * @param key_ptr The pointer to the key data to compare.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
  * @return The found entry pointer, or null if not found.
  */
-func _lm_entry_by_hk_key(self: LinearMapBase*, hkey: int, key_ptr: void*) -> LinearMapEntryBase*? {
+unsafe func _lm_entry_by_hk_key(self: LinearMapBase*, hkey: int, key_ptr: void*) -> LinearMapEntryBase*? {
     for (let i: int = 0; i < self.entries.length; i = i + 1) {
         let entry_ptr = _lm_entry_by_index(self, i);
         if (entry_ptr.hash_key == hkey) {
@@ -118,10 +124,10 @@ func _lm_entry_by_hk_key(self: LinearMapBase*, hkey: int, key_ptr: void*) -> Lin
  *
  * @param self The pointer to the LinearMapBase.
  * @param hval The hash of the value.
- * @param value_ptr The pointer to the value data to compare.
+ * @param value_ptr Caller-provided storage readable for `self.value_size` bytes.
  * @return The found entry pointer, or null if not found.
  */
-func _lm_entry_by_hv_value(self: LinearMapBase*, hval: int, value_ptr: void*) -> LinearMapEntryBase*? {
+unsafe func _lm_entry_by_hv_value(self: LinearMapBase*, hval: int, value_ptr: void*) -> LinearMapEntryBase*? {
     for (let i: int = 0; i < self.entries.length; i = i + 1) {
         let entry_ptr = _lm_entry_by_index(self, i);
         if (entry_ptr.hash_value == hval) {
@@ -153,11 +159,11 @@ func _lm_new_entry(self: LinearMapBase*) -> void* {
  * @param self The pointer to the LinearMapBase.
  * @param entry_ptr The entry to modify.
  * @param hkey The hash of the key.
- * @param key_ptr The pointer to the source key data.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
  * @param hval The hash of the value.
- * @param value_ptr The pointer to the source value data.
+ * @param value_ptr Caller-provided storage readable for `self.value_size` bytes.
  */
-func _lm_set_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase*, hkey: int, key_ptr: void*, hval: int, value_ptr: void*) {
+unsafe func _lm_set_entry(self: LinearMapBase*, entry_ptr: LinearMapEntryBase*, hkey: int, key_ptr: void*, hval: int, value_ptr: void*) {
     entry_ptr.hash_key = hkey;
     entry_ptr.hash_value = hval;
     let dest_key_ptr = _lm_key_by_entry(self, entry_ptr);
@@ -212,10 +218,10 @@ func lm_len(self: LinearMapBase*) -> int {
  * Checks if the map contains the specified key.
  *
  * @param self The pointer to the LinearMapBase.
- * @param key_ptr The pointer to the key data.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
  * @return True if the key is present, false otherwise.
  */
-func lm_contains_key(self: LinearMapBase*, key_ptr: void*) -> bool {
+unsafe func lm_contains_key(self: LinearMapBase*, key_ptr: void*) -> bool {
     let hkey = rt_hash_data(key_ptr, self.key_size);
     let entry_ptr = _lm_entry_by_hk_key(self, hkey, key_ptr);
     return entry_ptr != null;
@@ -225,10 +231,10 @@ func lm_contains_key(self: LinearMapBase*, key_ptr: void*) -> bool {
  * Checks if the map contains the specified value.
  *
  * @param self The pointer to the LinearMapBase.
- * @param value_ptr The pointer to the value data.
+ * @param value_ptr Caller-provided storage readable for `self.value_size` bytes.
  * @return True if the value is present, false otherwise.
  */
-func lm_contains_value(self: LinearMapBase*, value_ptr: void*) -> bool {
+unsafe func lm_contains_value(self: LinearMapBase*, value_ptr: void*) -> bool {
     let hval = rt_hash_data(value_ptr, self.value_size);
     let entry_ptr = _lm_entry_by_hv_value(self, hval, value_ptr);
     return entry_ptr != null;
@@ -238,10 +244,10 @@ func lm_contains_value(self: LinearMapBase*, value_ptr: void*) -> bool {
  * Removes the entry with the specified key.
  *
  * @param self The pointer to the LinearMapBase.
- * @param key_ptr The pointer to the key data to remove.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
  * @return True if the key was found and removed, false otherwise.
  */
-func lm_remove(self: LinearMapBase*, key_ptr: void*) -> bool {
+unsafe func lm_remove(self: LinearMapBase*, key_ptr: void*) -> bool {
     let hkey = rt_hash_data(key_ptr, self.key_size);
     for (let i: int = 0; i < self.entries.length; i = i + 1) {
         let entry_ptr = _lm_entry_by_index(self, i);
@@ -266,12 +272,13 @@ func lm_remove(self: LinearMapBase*, key_ptr: void*) -> bool {
 
 /**
  * Inserts or updates a key-value pair in the map.
+ * Both input ranges must stay valid through growth and must not overlap the destination.
  *
  * @param self The pointer to the LinearMapBase.
- * @param key_ptr The pointer to the key data.
- * @param value_ptr The pointer to the value data.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
+ * @param value_ptr Caller-provided storage readable for `self.value_size` bytes.
  */
-func lm_set(self: LinearMapBase*, key_ptr: void*, value_ptr: void*) {
+unsafe func lm_set(self: LinearMapBase*, key_ptr: void*, value_ptr: void*) {
     let hkey = rt_hash_data(key_ptr, self.key_size);
     let hval = rt_hash_data(value_ptr, self.value_size);
     let dest_value_ptr = _lm_entry_by_hk_key(self, hkey, key_ptr);
@@ -288,10 +295,10 @@ func lm_set(self: LinearMapBase*, key_ptr: void*, value_ptr: void*) {
  * Retrieves the value associated with the specified key.
  *
  * @param self The pointer to the LinearMapBase.
- * @param key_ptr The pointer to the key data to look up.
+ * @param key_ptr Caller-provided storage readable for `self.key_size` bytes.
  * @return A pointer to the value data, or null if not found.
  */
-func lm_get(self: LinearMapBase*, key_ptr: void*) -> void*? {
+unsafe func lm_get(self: LinearMapBase*, key_ptr: void*) -> void*? {
     let hkey = rt_hash_data(key_ptr, self.key_size);
     let entry_ptr = _lm_entry_by_hk_key(self, hkey, key_ptr);
     if (entry_ptr != null) {
@@ -333,8 +340,10 @@ struct StringStringLinearMap {
  * @return A pointer to the StringStringLinearMapEntry.
  */
 func _sslm_entry_by_index(self: StringStringLinearMap*, index: int) -> StringStringLinearMapEntry* {
-    let entry_ptr = vec_get(self.base.entries, index) as StringStringLinearMapEntry*;
-    return entry_ptr;
+    unsafe {
+        let entry_ptr = vec_get(self.base.entries, index) as StringStringLinearMapEntry*;
+        return entry_ptr;
+    }
 }
 
 /**
@@ -476,7 +485,7 @@ func sslm_remove(self: StringStringLinearMap*, key: string) -> bool {
     if (index != last_index) {
         let last_entry_ptr = _sslm_entry_by_index(self, last_index);
         // Move bytes to avoid extra ARC retains from field-by-field assignment.
-        rt_memcpy(entry_ptr, last_entry_ptr, sizeof(StringStringLinearMapEntry));
+        unsafe { rt_memcpy(entry_ptr, last_entry_ptr, sizeof(StringStringLinearMapEntry)); }
     }
     vec_zap(self.base.entries, last_index);
     self.base.entries.length = self.base.entries.length - 1;
@@ -539,8 +548,10 @@ struct IntStringLinearMap {
  * @return A pointer to the IntStringLinearMapEntry.
  */
 func _islm_entry_by_index(self: IntStringLinearMap*, index: int) -> IntStringLinearMapEntry* {
-    let entry_ptr = vec_get(self.base.entries, index) as IntStringLinearMapEntry*;
-    return entry_ptr;
+    unsafe {
+        let entry_ptr = vec_get(self.base.entries, index) as IntStringLinearMapEntry*;
+        return entry_ptr;
+    }
 }
 
 /**
@@ -680,7 +691,7 @@ func islm_remove(self: IntStringLinearMap*, key: int) -> bool {
     if (index != last_index) {
         let last_entry_ptr = _islm_entry_by_index(self, last_index);
         // Move bytes to avoid extra ARC retains from field-by-field assignment.
-        rt_memcpy(entry_ptr, last_entry_ptr, sizeof(IntStringLinearMapEntry));
+        unsafe { rt_memcpy(entry_ptr, last_entry_ptr, sizeof(IntStringLinearMapEntry)); }
     }
     vec_zap(self.base.entries, last_index);
     self.base.entries.length = self.base.entries.length - 1;

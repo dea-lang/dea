@@ -1,6 +1,6 @@
 # The L1 Standard Library
 
-Version: 2026-12-16
+Version: 2026-12-31
 
 The standard library provides ergonomic L1 modules (`std.*`) and low-level runtime bindings (`sys.*`).
 
@@ -125,8 +125,9 @@ only the supplied bytes; an empty range grants no access and its pointer identit
 derived view may escape through context, results, globals, retained objects, or asynchronous work. Do not free,
 reallocate, structurally mutate, or reenter operations on the same buffer through any alias during the callback;
 coordinate conflicting concurrent access externally. Pointer reinterpretation requires independent alignment, extent,
-and representation proofs. The helper does not pin storage or enforce lifetime/no-escape statically, and L1's unsafe
-marker does not gate ordinary call sites. Individual actions may allocate under their own contracts.
+and representation proofs. Call `with_raw_range` inside an `unsafe` block or `unsafe func`. The helper does not pin
+storage or enforce lifetime and no-escape obligations statically. Individual actions may allocate under their own
+contracts.
 
 ```dea
 import std.bytes as bytes;
@@ -427,42 +428,43 @@ Comparators return negative/zero/positive and must not mutate or free the collec
 
 **Imports:** `sys.rt`, `sys.memory`, `std.assert`, `std.string`, `std.array`
 
-| Type/Function                | Signature                                                       | Description                                     |
-| ---------------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
-| `VectorBase`                 | `struct VectorBase { arr: ArrayBase*; length: int; }`           | Untyped growable vector.                        |
-| `vec_create`                 | `func(element_size: int, initial_capacity: int) -> VectorBase*` | Creates vector storage.                         |
-| `vec_grow`                   | `func(self: VectorBase*) -> void`                               | Ensures capacity and increments length.         |
-| `vec_reserve`                | `func(self: VectorBase*, total_capacity: int) -> void`          | Ensures at least requested capacity.            |
-| `vec_get`                    | `func(self: VectorBase*, index: int) -> void*`                  | Returns element pointer.                        |
-| `vec_push`                   | `func(self: VectorBase*) -> void*`                              | Grows and returns pointer to new slot.          |
-| `vec_size`                   | `func(self: VectorBase*) -> int`                                | Returns logical length.                         |
-| `vec_capacity`               | `func(self: VectorBase*) -> int`                                | Returns current capacity.                       |
-| `vec_clear`                  | `func(self: VectorBase*) -> void`                               | Clears vector and resets backing capacity to 1. |
-| `vec_free`                   | `func(self: VectorBase*) -> void`                               | Frees vector storage.                           |
-| `vec_push_bytes`             | `func(self: VectorBase*, src: byte*, count: int) -> void`       | Bulk-appends bytes, including logical aliases.  |
-| `vec_push_int/byte/bool/ptr` | typed push helpers                                              | Push typed scalar/pointer values.               |
-| `vi_sort`                    | `func(self: VectorBase*) -> void`                               | Insertion sort for `int` vectors (ascending).   |
-| `StringVector`               | `struct StringVector { storage: VectorBase*; }`                 | Owns the backing vector and its strings.        |
-| `sv_create`                  | `func(initial_capacity: int) -> StringVector*`                  | Creates an empty string vector.                 |
-| `sv_push`                    | `func(self: StringVector*, val: string) -> void`                | Appends and retains a string.                   |
-| `sv_get`                     | `func(self: StringVector*, index: int) -> string`               | Returns the indexed string.                     |
-| `sv_size`                    | `func(self: StringVector*) -> int`                              | Returns the number of strings.                  |
-| `sv_capacity`                | `func(self: StringVector*) -> int`                              | Returns the current capacity.                   |
-| `sv_reserve`                 | `func(self: StringVector*, total_capacity: int) -> void`        | Reserves slots without changing the size.       |
-| `sv_remove_last`             | `func(self: StringVector*) -> void`                             | Releases the last string. Fails if empty.       |
-| `sv_sort`                    | `func(self: StringVector*) -> void`                             | Sorts strings lexicographically.                |
-| `sv_clear`                   | `func(self: StringVector*) -> void`                             | Releases strings and resets capacity to one.    |
-| `sv_free`                    | `func(self: StringVector*) -> void`                             | Releases all strings, storage and the wrapper.  |
+| Type/Function                | Signature                                                        | Description                                     |
+| ---------------------------- | ---------------------------------------------------------------- | ----------------------------------------------- |
+| `VectorBase`                 | `struct VectorBase { arr: ArrayBase*; length: int; }`            | Untyped growable vector.                        |
+| `vec_create`                 | `func(element_size: int, initial_capacity: int) -> VectorBase*`  | Creates vector storage.                         |
+| `vec_grow`                   | `func(self: VectorBase*) -> void`                                | Ensures capacity and increments length.         |
+| `vec_reserve`                | `func(self: VectorBase*, total_capacity: int) -> void`           | Ensures at least requested capacity.            |
+| `vec_get`                    | `func(self: VectorBase*, index: int) -> void*`                   | Returns element pointer.                        |
+| `vec_push`                   | `func(self: VectorBase*) -> void*`                               | Grows and returns pointer to new slot.          |
+| `vec_size`                   | `func(self: VectorBase*) -> int`                                 | Returns logical length.                         |
+| `vec_capacity`               | `func(self: VectorBase*) -> int`                                 | Returns current capacity.                       |
+| `vec_clear`                  | `func(self: VectorBase*) -> void`                                | Clears vector and resets backing capacity to 1. |
+| `vec_free`                   | `func(self: VectorBase*) -> void`                                | Frees vector storage.                           |
+| `vec_push_bytes`             | `unsafe func(self: VectorBase*, src: byte*, count: int) -> void` | Bulk-appends bytes, including logical aliases.  |
+| `vec_push_int/byte/bool/ptr` | typed push helpers                                               | Push typed scalar/pointer values.               |
+| `vi_sort`                    | `func(self: VectorBase*) -> void`                                | Insertion sort for `int` vectors (ascending).   |
+| `StringVector`               | `struct StringVector { storage: VectorBase*; }`                  | Owns the backing vector and its strings.        |
+| `sv_create`                  | `func(initial_capacity: int) -> StringVector*`                   | Creates an empty string vector.                 |
+| `sv_push`                    | `func(self: StringVector*, val: string) -> void`                 | Appends and retains a string.                   |
+| `sv_get`                     | `func(self: StringVector*, index: int) -> string`                | Returns the indexed string.                     |
+| `sv_size`                    | `func(self: StringVector*) -> int`                               | Returns the number of strings.                  |
+| `sv_capacity`                | `func(self: StringVector*) -> int`                               | Returns the current capacity.                   |
+| `sv_reserve`                 | `func(self: StringVector*, total_capacity: int) -> void`         | Reserves slots without changing the size.       |
+| `sv_remove_last`             | `func(self: StringVector*) -> void`                              | Releases the last string. Fails if empty.       |
+| `sv_sort`                    | `func(self: StringVector*) -> void`                              | Sorts strings lexicographically.                |
+| `sv_clear`                   | `func(self: StringVector*) -> void`                              | Releases strings and resets capacity to one.    |
+| `sv_free`                    | `func(self: StringVector*) -> void`                              | Releases all strings, storage and the wrapper.  |
 
 `StringVector` is a distinct type. Migrate calls that relied on its former `VectorBase` alias to the corresponding
 `sv_*` operations, including `sv_size`, `sv_reserve`, `sv_clear` and `sv_free`. Use `sv_remove_last` to discard an entry
 instead of editing the length. Rebuild dependent modules after this representation change.
 
 `vec_get` and the typed/string get helpers validate against logical length, never merely reserved capacity.
-`vec_push_bytes` accepts a source range wholly within the vector's current logical bytes, including base and interior
-aliases when growth moves the backing allocation. A backing-derived range that includes reserved but non-logical bytes
-is rejected before reserve, copy, or length mutation. A positive source range that starts below but crosses into the
-backing storage is also rejected defensively. Non-positive counts remain no-ops.
+`vec_push_bytes` requires an unsafe context. For a positive count, provide that many readable source bytes. It accepts a
+source range wholly within the vector's current logical bytes, including base and interior aliases when growth moves the
+backing allocation. A backing-derived range that includes reserved but non-logical bytes is rejected before reserve,
+copy, or length mutation. A positive source range that starts below but crosses into the backing storage is also
+rejected defensively. Non-positive counts remain no-ops.
 
 ### `std.hashmap`
 
@@ -505,12 +507,16 @@ backing storage is also rejected defensively. Non-positive counts remain no-ops.
 | ----------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- |
 | `LinearMapBase`         | `struct LinearMapBase { entries: VectorBase*; key_size: int; value_size: int; }` | Generic byte-comparison linear map storage. |
 | `lm_create/free/len`    | base lifecycle                                                                   | Create, free, and query length.             |
-| `lm_set/get/remove`     | base ops                                                                         | Set/get/remove key-value by raw key bytes.  |
-| `lm_contains_key/value` | base queries                                                                     | Presence checks by key/value bytes.         |
+| `lm_set/get/remove`     | unsafe base ops                                                                  | Set/get/remove key-value by raw key bytes.  |
+| `lm_contains_key/value` | unsafe base queries                                                              | Presence checks by key/value bytes.         |
 | `StringStringLinearMap` | `struct StringStringLinearMap { base: LinearMapBase*; }`                         | `string -> string` specialization.          |
 | `sslm_*`                | `create/free/len/set/get/contains/remove/key_at/value_at`                        | ARC-aware string map API.                   |
 | `IntStringLinearMap`    | `struct IntStringLinearMap { base: LinearMapBase*; }`                            | `int -> string` specialization.             |
 | `islm_*`                | `create/free/len/set/get/contains/remove/key_at/value_at`                        | ARC-aware int/string map API.               |
+
+The raw `lm_set`, `lm_get`, `lm_remove`, `lm_contains_key` and `lm_contains_value` operations require an unsafe context.
+Supply readable key and value storage of the sizes used to create the map. Inputs to `lm_set` must stay valid through
+growth and must not overlap the destination. The typed string and integer specializations retain ordinary signatures.
 
 ### `std.io`
 
@@ -1187,7 +1193,10 @@ for checked access through `rt_register_foreign(ptr, bytes, read_only)` and unre
 
 ## FFI Inventory (`extern func` / `unsafe extern func`)
 
-All `extern func` and `unsafe extern func` symbols exposed to L1 from `sys.*` modules are listed here.
+All `extern func` and `unsafe extern func` symbols exposed to L1 from `sys.*` modules are listed here. Call an
+`unsafe extern func` only inside an `unsafe` block or `unsafe func`. The same rule applies to explicit `as T*` recovery
+from `void*`, including raw allocation, array and vector results. Verify the actual storage type, alignment, extent,
+lifetime and permitted access before using a recovered pointer.
 
 The portable C runtime subset with L0 contains only explicitly identical signatures and common type representations. L1
 owns its compatibility checks against that predecessor baseline. In particular, `rt_time_local_offset_sec` and

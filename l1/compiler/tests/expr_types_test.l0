@@ -259,7 +259,7 @@ func test_typing_function_pointer_err() {
 }
 
 /**
- * Tests unsafe function pointer values and non-gated calls.
+ * Tests unsafe function values and calls inside both kinds of unsafe context.
  */
 func test_typing_unsafe_function_pointer_ok() {
     let sp = make_paths();
@@ -280,6 +280,9 @@ func test_typing_unsafe_function_pointer_err() {
         let result = analysis_analyze_entry(sp, "typing_unsafe_func_ptr_err", cfg);
         assert(analysis_has_errors(result), "expected typing errors for typing_unsafe_func_ptr_err");
         assert(count_diag_code(result, "TYP-0780") == 4, "expected four unsafe/plain function type mismatch diagnostics");
+        assert(count_diag_code(result, "TYP-0781") == 2, "expected both nullable recovery diagnostics");
+        assert(count_diag_code(result, "TYP-0782") == 4, "expected direct, indirect, optional and top-level errors");
+        assert(count_diag_code(result, "TYP-0214") == 1, "an unsafe block must restore its caller's context");
         analysis_result_free(result);
     }
     sp_free(sp);

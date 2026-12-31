@@ -337,6 +337,7 @@ export default grammar({
 
     _statement: $ => choice(
       $.block,
+      $.unsafe_statement,
       $.if_statement,
       $.match_statement,
       $.case_statement,
@@ -344,6 +345,11 @@ export default grammar({
       $.for_statement,
       $.with_statement,
       $.simple_statement,
+    ),
+
+    unsafe_statement: $ => seq(
+      "unsafe",
+      field("body", $.block),
     ),
 
     simple_statement: $ => seq(

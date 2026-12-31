@@ -25,8 +25,10 @@ import std.vector;
  * @return The digit in the range zero through nine.
  */
 func _fr_digit(digits: VectorBase*, index: int) -> int {
-    let slot = vec_get(digits, index) as byte*;
-    return (*slot) as int;
+    unsafe {
+        let slot = vec_get(digits, index) as byte*;
+        return (*slot) as int;
+    }
 }
 
 /**
@@ -37,8 +39,10 @@ func _fr_digit(digits: VectorBase*, index: int) -> int {
  * @param value The replacement digit in the range zero through nine.
  */
 func _fr_set_digit(digits: VectorBase*, index: int, value: int) {
-    let slot = vec_get(digits, index) as byte*;
-    *slot = value as byte;
+    unsafe {
+        let slot = vec_get(digits, index) as byte*;
+        *slot = value as byte;
+    }
 }
 
 /**
@@ -48,8 +52,10 @@ func _fr_set_digit(digits: VectorBase*, index: int, value: int) {
  * @param value The new digit in the range zero through nine.
  */
 func _fr_push_digit(digits: VectorBase*, value: int) {
-    let slot = vec_push(digits) as byte*;
-    *slot = value as byte;
+    unsafe {
+        let slot = vec_push(digits) as byte*;
+        *slot = value as byte;
+    }
 }
 
 /**

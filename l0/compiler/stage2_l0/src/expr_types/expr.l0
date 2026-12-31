@@ -143,7 +143,7 @@ func etc_check_initializer_expr(self: ExpressionTypeChecker*, expected: Type*, e
     if (ord(assign_result) == ord(ASSIGN_REJECT)) {
         etc_diag_error(self, "TYP-0310",
             "initializer for '" + name + "' type mismatch: " + type_format(expected) + " and " +
-            type_format(actual as Type*), filename, span);
+            type_format(actual as Type*) + etc_recovery_hint(expected, actual as Type*), filename, span);
     }
     type_free(actual as Type*);
     return ord(assign_result) == ord(ASSIGN_ACCEPT);
@@ -323,7 +323,7 @@ func etc_check_call_argument(self: ExpressionTypeChecker*, expr: ExprNode*, inde
         let span = expr_arena_get(unit.parse_result.expr_arena, arg_id).span;
         let check = etc_check_assign_expr(self, expected, actual as Type*, arg_id, unit.path, span);
         if (ord(check) == ord(ASSIGN_REJECT)) {
-            etc_diag_error(self, code, message, unit.path, span);
+            etc_diag_error(self, code, message + etc_recovery_hint(expected, actual as Type*), unit.path, span);
         }
     }
 }
@@ -698,7 +698,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                             } else if (ord((src_ty as Type*).kind) == ord(TY_NULLABLE) &&
                                 ord(((src_ty as Type*).inner as Type*).kind) == ord(TY_POINTER) &&
                                 ord((target_ty as Type*).kind) == ord(TY_POINTER) &&
-                                etc_can_assign(self, (target_ty as Type*), ((src_ty as Type*).inner as Type*)) &&
+                                etc_can_cast(self, target_ty as Type*, (src_ty as Type*).inner as Type*) &&
                                 etc_cast_is_const_null(self, expr.expr_a)) {
                                 etc_diag_error(self, "TYP-0701",
                                     "explicit cast from '" + type_format(src_ty as Type*) + "' to '" + type_format(target_ty as Type*) + "' is null at compile time",
@@ -714,7 +714,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                         } else if (ord((src_ty as Type*).kind) == ord(TY_NULLABLE) &&
                             ord(((src_ty as Type*).inner as Type*).kind) == ord(TY_POINTER) &&
                             ord((target_ty as Type*).kind) == ord(TY_POINTER) &&
-                            etc_can_assign(self, (target_ty as Type*), ((src_ty as Type*).inner as Type*)) &&
+                            etc_can_cast(self, target_ty as Type*, (src_ty as Type*).inner as Type*) &&
                             etc_cast_is_const_null(self, expr.expr_a)) {
                             etc_diag_error(self, "TYP-0701",
                                 "explicit cast from '" + type_format(src_ty as Type*) + "' to '" + type_format(target_ty as Type*) + "' is null at compile time",
@@ -774,7 +774,7 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                         let field_ty = ptr_vec_get(variant.field_types, j) as Type*;
                                         if (!etc_can_assign(self, field_ty, arg_ty as Type*)) {
                                             etc_diag_error(self, "TYP-0314",
-                                                "enum variant constructor field type mismatch",
+                                                "enum variant constructor field type mismatch" + etc_recovery_hint(field_ty, arg_ty as Type*),
                                                 unit.path, expr_arena_get(unit.parse_result.expr_arena, arg_id).span);
                                         }
                                     }
@@ -830,7 +830,8 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                             let field = ptr_vec_get(fields, i) as StructFieldInfo*;
                                             if (!etc_can_assign(self, field.field_type, arg_ty as Type*)) {
                                                 etc_diag_error(self, "TYP-0316",
-                                                    "field '" + field.name + "' of struct initializer type mismatch",
+                                                    "field '" + field.name + "' of struct initializer type mismatch" +
+                                                    etc_recovery_hint(field.field_type, arg_ty as Type*),
                                                     unit.path, expr_arena_get(unit.parse_result.expr_arena, arg_id).span);
                                             }
                                         }
@@ -849,7 +850,8 @@ func etc_infer_expr(self: ExpressionTypeChecker*, expr_id: ExprId) -> Type*? {
                                 if (arg_ty2 != null) {
                                     if (i == 0 && !etc_can_assign(self, base, arg_ty2 as Type*)) {
                                         etc_diag_error(self, "TYP-0286",
-                                            "cannot initialize '" + type_format(base) + "' from argument type " + type_format(arg_ty2 as Type*),
+                                            "cannot initialize '" + type_format(base) + "' from argument type " + type_format(arg_ty2 as Type*) +
+                                            etc_recovery_hint(base, arg_ty2 as Type*),
                                             unit.path, expr.span);
                                     }
                                     type_free(arg_ty2 as Type*);

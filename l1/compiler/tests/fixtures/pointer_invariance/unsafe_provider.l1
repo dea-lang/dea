@@ -1,0 +1,17 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) 2026 gwz
+ */
+
+module unsafe_provider;
+
+/**
+ * Recover and read one live integer.
+ *
+ * @param raw Address of an initialized integer supplied by the caller.
+ * @return The stored value.
+ */
+unsafe func read(raw: void*) -> int {
+    let typed = raw as int*;
+    return typed[0];
+}

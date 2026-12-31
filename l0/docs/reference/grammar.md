@@ -1,6 +1,6 @@
 # Dea/L<sub>0</sub> Grammar
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 The following is the formal grammar for level 0 of the Dea programming language (Dea/L<sub>0</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -252,26 +252,34 @@ Assignments and explicit casts between typed pointers require identical pointee 
 includes nominal type identity and every nested pointer and optional layer. The table uses `Ptr` and `Maybe` from the
 example above.
 
-| From     | To       | Allowed? | Reason                                                             |
-| -------- | -------- | -------- | ------------------------------------------------------------------ |
-| `byte`   | `int`    | Yes      | The copied value widens.                                           |
-| `byte*`  | `int*`   | No       | The stored numeric types differ.                                   |
-| `int*`   | `int*?`  | Yes      | The copy of the pointer gains an outer optional layer.             |
-| `Ptr*`   | `int**`  | Yes      | The alias resolves to the same type.                               |
-| `Ptr*`   | `Maybe*` | No       | Only the destination slot would accept null.                       |
-| `int**`  | `void*`  | Yes      | The address passes directly to a raw pointer.                      |
-| `void*`  | `int**`  | Yes      | The caller must establish that the address is valid for this type. |
-| `int**`  | `void**` | No       | The stored pointer types differ.                                   |
-| `void**` | `int**`  | No       | The same restriction applies in reverse.                           |
+| From     | To       | Allowed? | Reason                                                 |
+| -------- | -------- | -------- | ------------------------------------------------------ |
+| `byte`   | `int`    | Yes      | The copied value widens.                               |
+| `byte*`  | `int*`   | No       | The stored numeric types differ.                       |
+| `int*`   | `int*?`  | Yes      | The copy of the pointer gains an outer optional layer. |
+| `Ptr*`   | `int**`  | Yes      | The alias resolves to the same type.                   |
+| `Ptr*`   | `Maybe*` | No       | Only the destination slot would accept null.           |
+| `int**`  | `void*`  | Yes      | The address passes directly to a raw pointer.          |
+| `void*`  | `int**`  | Explicit | Use `as int**` after verifying the storage type.       |
+| `int**`  | `void**` | No       | The stored pointer types differ.                       |
+| `void**` | `int**`  | No       | The same restriction applies in reverse.               |
 
 #### The raw pointer boundary
 
 The `void*` exception applies only to the address being converted. A `void**` points to a slot that stores a `void*`, so
 the exception does not apply to that slot's contents.
 
-For example, with the original `slot` above, `let raw: void* = slot;` followed by `let restored: Ptr* = raw;` recovers
-the original type. Going through `void*` also lets code bypass the static check: the compiler would accept
-`let wrong: Maybe* = raw;` even though writing null through it would violate the original slot's contract.
+Erasing `T*` to `void*` is implicit. Recovering a typed pointer requires an explicit `as T*` cast, including through
+aliases, function results and constructor arguments. An expected type never supplies the cast. Erasing `T*?` to `void*?`
+preserves absence. For `raw: void*?`, `raw as T*?` preserves absence and `raw as T*` checks presence before recovery.
+With the alias `Maybe = Ptr?` above, `raw as Maybe?` adds a present outer optional even when the pointer inside it is
+absent.
+
+In L0 the cast records a manual audit obligation. There is no unsafe block or additional warning. With the original
+`slot` above, recover its type using `let raw: void* = slot;` and `let restored = raw as Ptr*;`.
+
+The compiler cannot prove that the selected type matches the original storage. For example, recovering the same address
+as `Maybe*` would allow writing null into the original non-null slot.
 
 Before dereferencing a recovered pointer, ensure the storage is live, suitably aligned, large enough and valid for the
 recovered type. A raw conversion transfers no ownership. See
@@ -280,9 +288,9 @@ recovered type. A raw conversion transfers no ownership. See
 ### Explicit optional unwrap with conversion
 
 An explicit cast from `T?` to a non-optional type removes one optional layer. The compiler checks presence before
-extracting the payload and applying any permitted implicit conversion. For example, `byte? as int` unwraps and widens a
-present byte, while `int*? as void*` unwraps and converts a present pointer to a raw pointer. An absent operand fails
-with `unwrap of empty optional` in every runtime mode. The operand is evaluated once.
+extracting the payload and applying the permitted conversion, including explicit pointer recovery. For example,
+`byte? as int` unwraps and widens a present byte, while `int*? as void*` unwraps and converts a present pointer to a raw
+pointer. An absent operand fails with `unwrap of empty optional` in every runtime mode. The operand is evaluated once.
 
 A cast from `byte?` to `int?` keeps the optional layer. It widens a present byte and preserves absence. Converting a
 `T?` value to a non-optional destination never silently turns absence into a value, including at the raw pointer

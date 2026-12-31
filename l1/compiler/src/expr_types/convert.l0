@@ -542,6 +542,38 @@ func etc_check_assign_expr(self: ExpressionTypeChecker*, dst: Type*, src: Type*,
 }
 
 /**
+ * Recognize explicit recovery without looking through a pointer's storage type.
+ * A source niche can be preserved or unwrapped. Further source layers must
+ * first be handled by the ordinary optional rules.
+ *
+ * @param dst Resolved target type.
+ * @param src Natural operand type.
+ * @return Whether the outer pointer changes from raw to typed.
+ */
+func etc_pointer_recovery(dst: Type*, src: Type*) -> bool {
+    let target = dst;
+    while (ord(target.kind) == ord(TY_NULLABLE)) {
+        target = target.inner as Type*;
+    }
+    let source = src;
+    if (ord(source.kind) == ord(TY_NULLABLE)) source = source.inner as Type*;
+    return ord(target.kind) == ord(TY_POINTER) && !type_is_builtin(target.inner as Type*, "void") &&
+        ord(source.kind) == ord(TY_POINTER) && type_is_builtin(source.inner as Type*, "void");
+}
+
+/**
+ * Explain a rejected implicit recovery at its original diagnostic site.
+ *
+ * @param dst Required type.
+ * @param src Natural operand type.
+ * @return A cast hint only for a raw-to-typed conversion.
+ */
+func etc_recovery_hint(dst: Type*, src: Type*) -> string {
+    if (etc_pointer_recovery(dst, src)) return " (use an explicit 'as T*' cast)";
+    return "";
+}
+
+/**
  * Check whether a value of one type can be assigned to another.
  *
  * @param self Expression checker state.
@@ -559,14 +591,17 @@ func etc_can_assign(self: ExpressionTypeChecker*, dst: Type*, src: Type*) -> boo
         if (ord(src.kind) == ord(TY_NULLABLE) && type_numeric_widening_injections(dst, src) >= 0) {
             return true;
         }
+        // Preserve the nullable pointer niche during erasure.
+        if (ord(src.kind) == ord(TY_NULLABLE) && ord((dst.inner as Type*).kind) == ord(TY_POINTER) &&
+            ord((src.inner as Type*).kind) == ord(TY_POINTER)) {
+            return etc_can_assign(self, dst.inner as Type*, src.inner as Type*);
+        }
         return etc_can_assign(self, dst.inner as Type*, src);
     }
 
     if (ord(src.kind) == ord(TY_POINTER) && ord(dst.kind) == ord(TY_POINTER)) {
-        let dst_inner = dst.inner as Type*;
-        let src_inner = src.inner as Type*;
-        // Exact matches were handled above. A writable alias cannot convert stored values.
-        return type_is_builtin(dst_inner, "void") || type_is_builtin(src_inner, "void");
+        // Only erasure is implicit. Never recurse into a writable pointee.
+        return type_is_builtin(dst.inner as Type*, "void");
     }
 
     return false;
@@ -581,7 +616,7 @@ func etc_can_assign(self: ExpressionTypeChecker*, dst: Type*, src: Type*) -> boo
  * @return `true` if the explicit cast is allowed.
  */
 func etc_can_cast(self: ExpressionTypeChecker*, dst: Type*, src: Type*) -> bool {
-    if (etc_can_assign(self, dst, src)) {
+    if (etc_pointer_recovery(dst, src) || etc_can_assign(self, dst, src)) {
         return true;
     }
 

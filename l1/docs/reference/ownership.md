@@ -98,9 +98,11 @@ pointed-to integer with its original owner.
 
 ### Raw and foreign memory boundaries
 
-Passing a pointer through `void*` leaves its owner and release method unchanged. Recovering a different type can bypass
-the compiler's checks on writable aliases. Even a live allocation of the right size can hold the wrong type. For
-examples and the conversion rules, see [l1/docs/reference/grammar.md][pointer-conversions].
+Passing a pointer through `void*` leaves its owner and release method unchanged. L1 requires `as T*` in an `unsafe`
+block or `unsafe func` for recovery from raw storage. Check the actual type, lifetime, alignment, accessible size and
+permission to read or write. Recovering a different type can bypass the compiler's checks on writable aliases. Even a
+live allocation of the right size can hold the wrong type. For examples and the conversion rules, see
+[l1/docs/reference/grammar.md][pointer-conversions].
 
 Use `rt_free`/`rt_realloc` only for pointers returned by the raw allocation family, and use `drop` only for pointers
 returned by `new`. Cross-family release is a checked-runtime error.
@@ -111,8 +113,8 @@ ownership. `rt_unregister_foreign(ptr)` removes tracking without freeing the pay
 lifetime ends. Later access fails as unregistered in the fully checked runtime; `--check-basic` retains its general
 hash-miss-as-untracked behavior. In checked modes, identical live registrations are idempotent; conflicts and invalid
 unregistration panic. Registered foreign storage cannot be dropped, freed, or reallocated by the checked Dea runtime;
-unchecked mode validates basic registration arguments but keeps no registration state. Both registration calls are
-`unsafe` in L1.
+unchecked mode validates basic registration arguments but keeps no registration state. Both registration calls,
+`rt_free` and `rt_realloc` require an unsafe context in L1.
 
 Fixed-size arrays are value types. Copying an array copies the full wrapper value; if the element type transitively
 contains ARC-managed data, generated code retains copied elements and releases overwritten or leaving-scope elements.
@@ -164,7 +166,7 @@ That rule applies to:
 - local `string` variables
 - struct or enum string fields
 - dereferenced pointer destinations
-- raw-pointer indexed destinations such as `ptr[i]` inside `unsafe func`
+- raw-pointer indexed destinations such as `ptr[i]` inside an unsafe context
 - fixed-size array element destinations such as `arr[i]`
 - other ordinary assignment destinations whose type is `string`
 
@@ -207,11 +209,11 @@ if (opts.output != null) {
 These forms must work without manual retain/release and without restoring clone-like helper functions. If generated code
 or runtime behavior differs from this contract, treat it as a compiler bug.
 
-Raw-pointer writes inherit that same slot-replacement rule. In checked builds, `ptr[i] = value` inside an `unsafe func`
+Raw-pointer writes inherit that same slot-replacement rule. In checked builds, `ptr[i] = value` inside an unsafe context
 still validates the pointer access dynamically before identifying the destination slot; in `--check-basic` builds it
 keeps exact-base validation and hash-miss overflow/alignment checks; in `--unchecked` builds the access lowers directly
-and trusts the `unsafe func` contract. Once the destination slot is identified, every mode must retain the incoming
-ARC-managed value before releasing the overwritten contents of that slot.
+and relies on the programmer to establish valid access. Once the destination slot is identified, every mode must retain
+the incoming ARC-managed value before releasing the overwritten contents of that slot.
 
 ### Lifetime of a selected location
 

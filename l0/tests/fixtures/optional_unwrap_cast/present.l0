@@ -16,7 +16,7 @@ func main() -> int {
     let n = new int(7);
     let maybe: int*? = n;
     let raw: void* = maybe as void*;
-    let restored: int* = raw;
+    let restored = raw as int*;
     *restored = 9;
     if (*n != 9) return 1;
     let exact = maybe as int*;

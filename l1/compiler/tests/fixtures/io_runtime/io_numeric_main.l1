@@ -126,8 +126,10 @@ struct BytePair {
 
 func mode_bytes_write_field() -> int {
     let raw = rt_string_bytes_ptr("Hi") as void*;
-    let q = raw as BytePair*;
-    (*q).b = 'X';
+    unsafe {
+        let q = raw as BytePair*;
+        (*q).b = 'X';
+    }
     return 0;
 }
 

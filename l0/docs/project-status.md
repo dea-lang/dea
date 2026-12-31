@@ -1,6 +1,6 @@
 # L0 Project Status
 
-Version: 2026-11-12
+Version: 2026-12-31
 
 This document summarizes what is implemented in this repository today. The latest Dea/L0 release is `2.2.0`.
 
@@ -121,6 +121,7 @@ The current implemented language surface covers the core bootstrap subset used t
 - structured control flow including `if`, `while`, `for`, `match`, `case`, and `with`/`cleanup`,
 - explicit nullability, `new`/`drop`, ARC-managed `string`, casts, postfix `expr?`, value-based `string`
   equality/ordering operators, and the `+` string concatenation operator.
+- implicit erasure to `void*` and explicit typed-pointer recovery with `as T*` in both stages
 - checked pointer access with provenance-separated raw/`new`/ARC/static/foreign storage, extent-aware generated drop
   cleanup, basic and unchecked runtime modes, and explicit foreign lifetime registration in `sys.memory`.
 

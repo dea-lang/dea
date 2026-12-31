@@ -1,6 +1,6 @@
 # L1 Language and Runtime Design Decisions
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 This document records current design rationale and policy decisions for Dea/L1 as implemented by the bootstrap compiler.
 
@@ -163,22 +163,24 @@ No design decision has been finalized yet on whether address-of (`&`) will becom
 Current bootstrap status:
 
 - `&` is reserved in the current implementation and is not yet assigned address-of semantics
-- postfix pointer indexing `ptr[index]` is accepted only inside `unsafe func` bodies and rejects nullable bases and
-  `void*`. The integer offset must fit the runtime's signed `int` index in every pointer-checking mode
-- ordinary pointer dereference (`*p`) and pointer field access remain available in safe code; only postfix pointer
-  indexing is gated on `unsafe func`
+- postfix pointer indexing `ptr[index]` is accepted only inside `unsafe func` bodies or `unsafe` blocks and rejects
+  nullable bases and `void*`. The integer offset must fit the runtime's signed `int` index in every pointer-checking
+  mode
+- ordinary pointer dereference (`*p`) and pointer field access remain available in safe code
+- pointer erasure to `void*` is implicit. Recovery requires `as T*` inside an unsafe context, including for nullable
+  pointers. The cast asserts the storage type without verifying it
 
-`unsafe func` is a source-level contract boundary, not a promise that every build omits runtime diagnostics. In checked
-runtime builds, pointer dereference, pointer field access, raw pointer indexing, and generated `drop` cleanup validate
-allocation provenance, access range, writeability, and release state before touching storage. Raw allocations use
-`rt_free`/`rt_realloc`; `new` allocations use the sized drop begin/finish protocol, which validates pointee extent and
-alignment before cleanup. ARC/static string bytes are tracked read-only at the exposed byte pointer. External storage
-requires explicit `rt_register_foreign`/`rt_unregister_foreign` lifetime registration, which never transfers ownership
-or authorizes runtime release. `--check-basic` keeps exact-base hash validation, quarantine, generation caches, null
-checks, double-drop and untracked-drop diagnostics, exact-base ARC/static string read-only protection, and alignment
-checks for hash-miss accesses while compiling out the interior-pointer treap. In `--unchecked` builds, pointer-access
-validations compile out and raw pointer indexing lowers to direct C pointer arithmetic and dereference; the
-`unsafe func` author is then solely responsible for the range/provenance proof.
+An unsafe context leaves the runtime checking mode unchanged. In checked runtime builds, pointer dereference, pointer
+field access, raw pointer indexing, and generated `drop` cleanup validate allocation provenance, access range,
+writeability, and release state before touching storage. Raw allocations use `rt_free`/`rt_realloc`; `new` allocations
+use the sized drop begin/finish protocol, which validates pointee extent and alignment before cleanup. ARC/static string
+bytes are tracked read-only at the exposed byte pointer. External storage requires explicit
+`rt_register_foreign`/`rt_unregister_foreign` lifetime registration, which never transfers ownership or authorizes
+runtime release. `--check-basic` keeps exact-base hash validation, quarantine, generation caches, null checks,
+double-drop and untracked-drop diagnostics, exact-base ARC/static string read-only protection, and alignment checks for
+hash-miss accesses while compiling out the interior-pointer treap. In `--unchecked` builds, pointer-access validations
+compile out and raw pointer indexing lowers to direct C pointer arithmetic and dereference; the code performing the
+access must establish the range and provenance.
 
 An assignment or indexed read keeps the identity of recognized backing through each required access. Both checked modes
 reject lost or replaced registrations, including after eviction or reuse at the same address. An interior projection
@@ -239,7 +241,8 @@ lowering.
 Array indexing evaluates the base and index once, then checks `index < 0 || index >= N` at the index's original width. A
 failed check reports the full value. Array and slice assignments use the checked index even if evaluating the value to
 store changes the index variable. Raw pointer indexing has no source-level upper bound. Checked builds may still catch
-invalid allocation/range/provenance at runtime, while unchecked builds trust the `unsafe func` contract.
+invalid allocation/range/provenance at runtime, while unchecked builds rely on the programmer to establish the valid
+range.
 
 `std.bytes` supplies opaque owned dynamic binary buffers separately from language arrays. Checked `int` lengths,
 explicit cleanup, copied borrowed inputs, and byte-exact string conversion preserve the public ownership boundary.
@@ -312,9 +315,10 @@ unsafe function pointers, for example `(unsafe func(void*) -> int)?`. Nullable f
 `NULL` niche representation as object pointers. Equality operators compare function pointer identity for same-signature
 operands; ordered comparisons remain rejected.
 
-The current `unsafe` marker is a function-level contract marker, not a call-site gate. Safe code may still call an
-`unsafe func` value today; the marker exists to distinguish source-unsafe raw-memory contracts in signatures and
-interfaces.
+Calling an `unsafe func` requires an `unsafe func` body or a lexical `unsafe { ... }` block. The checker uses the
+resolved function type, including imports and unwrapped nullable callbacks. Use a narrow block in an ordinary wrapper
+when it establishes the required preconditions. Declare the wrapper `unsafe func` when its caller must establish them.
+The block leaves the enclosing signature, statement flow and cleanup rules unchanged.
 
 Lambdas, closures, method pointers, and C variadic function pointer types are intentionally out of scope for the current
 bootstrap feature.
@@ -346,8 +350,8 @@ Current policy:
 - integer casts may target nullable integer types directly when the same cast to the nullable inner type is valid; for
   example, `0 as ulong?` and `9999999999 as long?` are accepted and apply the same range-checking behavior as
   `0 as ulong` and `9999999999 as long` before wrapping
-- an explicit cast may remove exactly one nullable layer and then apply a legal implicit payload conversion, including
-  numeric widening and direct conversion between a typed pointer and `void*`; presence is checked before conversion
+- an explicit cast may remove exactly one nullable layer before numeric widening, pointer erasure or explicit recovery
+  in an unsafe context. Presence is checked before conversion
 - `expr?` is the null-propagation operator
 
 Nested nullable types are preserved. `T??` is distinct from `T?` and can represent outer null, outer present with inner

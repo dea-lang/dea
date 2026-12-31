@@ -15,5 +15,5 @@ func wrap(cb: unsafe func(int) -> int) -> unsafe func(int) -> int {
 
 func main(cb: unsafe func(int) -> int) -> int {
     let chosen: unsafe func(int) -> int = wrap(cb);
-    return apply(chosen, 1);
+    unsafe { return apply(chosen, 1); }
 }

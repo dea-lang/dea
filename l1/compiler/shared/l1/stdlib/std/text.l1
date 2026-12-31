@@ -165,8 +165,10 @@ func cb_reserve(self: CharBuffer*, total_capacity: int) {
  * @param c The character to append.
  */
 func cb_append(self: CharBuffer*, c: byte) {
-    let dest = vec_push(self.chars) as byte*;
-    *dest = c;
+    unsafe {
+        let dest = vec_push(self.chars) as byte*;
+        *dest = c;
+    }
 }
 
 /**
@@ -178,7 +180,7 @@ func cb_append(self: CharBuffer*, c: byte) {
 func cb_append_s(self: CharBuffer*, s: string) {
     let n = len_s(s);
     if (n > 0) {
-        vec_push_bytes(self.chars, rt_string_bytes_ptr(s), n);
+        unsafe { vec_push_bytes(self.chars, rt_string_bytes_ptr(s), n); }
     }
 }
 
@@ -197,8 +199,10 @@ func cb_append_slice(self: CharBuffer*, s: string, start: int, length: int) {
     let slen = len_s(s);
     assert(start >= 0 && start + length <= slen, "cb_append_slice: range out of bounds");
     let src = rt_string_bytes_ptr(s);
-    let offset_src = rt_array_element(src as void*, 1, start) as byte*;
-    vec_push_bytes(self.chars, offset_src, length);
+    unsafe {
+        let offset_src = rt_array_element(src as void*, 1, start) as byte*;
+        vec_push_bytes(self.chars, offset_src, length);
+    }
 }
 
 /**
@@ -219,11 +223,13 @@ func cb_append_int(self: CharBuffer*, value: int) {
 func cb_reverse(cb: CharBuffer*) {
     let size = cb_size(cb);
     for (let i: int = 0; i < size / 2; i = i + 1) {
-        let a = vec_get(cb.chars, i) as byte*;
-        let b = vec_get(cb.chars, size - 1 - i) as byte*;
-        let temp = *a;
-        *a = *b;
-        *b = temp;
+        unsafe {
+            let a = vec_get(cb.chars, i) as byte*;
+            let b = vec_get(cb.chars, size - 1 - i) as byte*;
+            let temp = *a;
+            *a = *b;
+            *b = temp;
+        }
     }
 }
 
@@ -238,8 +244,10 @@ func cb_to_string(self: CharBuffer*) -> string {
     if (size == 0) {
         return "";
     }
-    let bytes = vec_get(self.chars, 0) as byte*;
-    return bytes_to_s(bytes, size);
+    unsafe {
+        let bytes = vec_get(self.chars, 0) as byte*;
+        return bytes_to_s(bytes, size);
+    }
 }
 
 /**

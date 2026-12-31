@@ -140,6 +140,10 @@
         "named": true
       },
       {
+        "type": "unsafe_statement",
+        "named": true
+      },
+      {
         "type": "while_statement",
         "named": true
       },
@@ -1885,6 +1889,22 @@
           {
             "type": "~",
             "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "unsafe_statement",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
           }
         ]
       }

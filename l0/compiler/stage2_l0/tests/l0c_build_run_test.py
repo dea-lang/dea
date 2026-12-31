@@ -359,6 +359,8 @@ def main() -> int:
         )
         for mode in ("--check", "--gen"):
             result = run([l0c, mode, native_path(invalid_pointer)], expected_returncode=1)
+            if "as T*" not in result.stderr:
+                raise ToolTestFailure(f"{mode}: missing pointer recovery hint")
             if result.stdout:
                 raise ToolTestFailure(f"{mode}: emitted output for incompatible pointers")
             actual = re.findall(r":(\d+):\d+: error: \[(TYP-\d+)\]", result.stderr)
@@ -367,7 +369,7 @@ def main() -> int:
 
         unwrap = REPO_ROOT / "tests/fixtures/optional_unwrap_cast"
         run([l0c, "--run", native_path(unwrap / "present.l0")])
-        for name in ("absent_ptr", "absent_numeric"):
+        for name in ("absent_ptr", "absent_raw", "absent_numeric"):
             for runtime_mode in ((), ("--check-basic",), ("--unchecked",)):
                 result = run(
                     [l0c, "--run", *runtime_mode, native_path(unwrap / f"{name}.l0")],

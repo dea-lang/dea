@@ -9,7 +9,7 @@ unsafe func bump(x: int) -> int {
     return x + 1;
 }
 
-func invoke(cb: unsafe func(int) -> int, value: int) -> int {
+unsafe func invoke(cb: unsafe func(int) -> int, value: int) -> int {
     return cb(value);
 }
 
@@ -19,5 +19,5 @@ func main() -> int {
     if (opt == null) {
         return 0;
     }
-    return invoke(cb, 4);
+    unsafe { return invoke(opt as unsafe func(int) -> int, 4); }
 }

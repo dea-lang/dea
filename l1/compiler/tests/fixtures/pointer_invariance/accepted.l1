@@ -5,7 +5,50 @@
 
 module accepted;
 
+import unsafe_provider as provider;
+
+type Read = unsafe func(void*) -> int;
+let cleaned: int = 0;
+
+/**
+ * Establish the storage contract locally and exercise cleanup on loop exits.
+ *
+ * @return The integer read via an imported callback.
+ */
+func wrapped() -> int {
+    let read: Read? = provider::read;
+    for (let i = 0; i < 2; i = i + 1) {
+        unsafe {
+            with (let guard = 1 => cleaned = cleaned + guard) {
+                if (i == 0) continue;
+                break;
+            }
+        }
+    }
+    with (let value = new int(40) => drop value) {
+        let raw: void* = value;
+        unsafe {
+            let ptr = raw as int*;
+            unsafe { ptr[0] = provider::read(ptr) + 1; }
+            ptr[0] = ptr[0] + 1;
+            return (read as Read)(raw);
+        }
+    }
+}
+
 type Ptr = int*;
+type Maybe = Ptr?;
+
+/**
+ * Propagate outer absence while testing the optional pointer payload.
+ *
+ * @param value Nested optional from an explicit cast.
+ * @return Whether the pointer is absent, or null if the outer layer is absent.
+ */
+func inner_absent(value: Maybe?) -> bool? {
+    let pointer = value?;
+    return pointer == null;
+}
 
 /**
  * Check value conversions independently of storage identity.
@@ -13,15 +56,25 @@ type Ptr = int*;
  * @return Zero when both aliases observe the widened value.
  */
 func main() -> int {
+    if (wrapped() != 42 || cleaned != 2) return 3;
     let n = new int(7);
     let slot = new Ptr(n);
     let same: int** = slot;
     let raw: void* = same;
-    let restored: Ptr* = raw;
-    let optional: Ptr? = *restored;
+    let optional: Ptr? = n;
+    let erased: void*? = optional;
+    let absent: void*? = null;
     let b: byte = '*';
     **same = b;
-    if (optional == null || *(optional as Ptr) != 42 || **restored != 42) return 1;
+    unsafe {
+        let restored = raw as Ptr*;
+        let present = erased as Ptr?;
+        let missing = absent as Ptr?;
+        let nested = inner_absent(absent as Maybe?);
+        if (nested == null || !(nested as bool)) return 4;
+        if (missing != null || present == null || *(present as Ptr) != 42) return 1;
+        if (**restored != 42 || *(erased as Ptr) != 42) return 2;
+    }
     drop slot;
     drop n;
     return 0;

@@ -93,17 +93,19 @@ func main() {
         assert(positive_control == "abcd", "trace allocation positive control");
         err_printl_s("RANGE_ALLOC_BEGIN");
         for (let i = 0; i < 128; i = i + 1) {
-            match (bytes::with_raw_range(buffer, 1, 2, bytes::ByteBufferRangeActionContext(null, context.argument), provider::sum)) {
-                RangeActionApplied(count, value) => {
-                    assert(count == 2 && value != null, "generic allocation success");
+            unsafe {
+                match (bytes::with_raw_range(buffer, 1, 2, bytes::ByteBufferRangeActionContext(null, context.argument), provider::sum)) {
+                    RangeActionApplied(count, value) => {
+                        assert(count == 2 && value != null, "generic allocation success");
+                    }
+                    _ => { assert(false, "generic allocation outcome"); }
                 }
-                _ => { assert(false, "generic allocation outcome"); }
-            }
-            match (bytes::with_raw_range(buffer, 2, 1, bytes::ByteBufferRangeActionContext(null, context.argument), provider::diagnostic)) {
-                RangeActionFailed(count, error) => {
-                    assert(count == 1 && error.value == context.argument, "generic partial failure transport");
+                match (bytes::with_raw_range(buffer, 2, 1, bytes::ByteBufferRangeActionContext(null, context.argument), provider::diagnostic)) {
+                    RangeActionFailed(count, error) => {
+                        assert(count == 1 && error.value == context.argument, "generic partial failure transport");
+                    }
+                    _ => { assert(false, "generic failure outcome"); }
                 }
-                _ => { assert(false, "generic failure outcome"); }
             }
         }
         err_printl_s("RANGE_ALLOC_END");

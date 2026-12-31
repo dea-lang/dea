@@ -1,7 +1,7 @@
 # ADR-0007: Function Pointer Types
 
 - Decision date: 2026-04-18
-- Last edited: 2026-07-05
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -23,8 +23,8 @@ Function pointer types are spelled `func(T1, T2) -> U` and `unsafe func(T1, T2) 
 - Lambdas, closures, method pointers, and C variadic function pointers are explicitly out of scope for the current
   bootstrap.
 
-The `unsafe` marker is a function-level contract marker, not a call-site gate; safe code may still call an `unsafe func`
-value today. The marker exists to distinguish source-unsafe raw-memory contracts in signatures.
+The `unsafe` marker is part of the resolved function type. Calling such a value requires an unsafe context under
+[ADR-0010](0010-unsafe-marker-and-raw-pointer-indexing.md), including after optional extraction.
 
 ## Rationale
 
@@ -39,11 +39,11 @@ value today. The marker exists to distinguish source-unsafe raw-memory contracts
 
 - Each distinct function pointer signature generates one `dea_func_*` typedef; programs that use many distinct
   signatures produce more typedefs but no runtime overhead.
-- The `unsafe` marker on a function pointer type signals to the reader (and future tooling) that the function operates
-  under an unchecked memory contract.
+- Copying or passing a compatible unsafe function value preserves its call-site requirement.
 
 ## Related Plans
 
+- [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
 - [l1/work/plans/features/closed/2026-04-18-l1-function-pointer-types-noref.md][fp-types]
 
 ## Current Docs
@@ -52,3 +52,4 @@ value today. The marker exists to distinguish source-unsafe raw-memory contracts
 
 [design-decisions]: ../reference/design-decisions.md
 [fp-types]: ../../work/plans/features/closed/2026-04-18-l1-function-pointer-types-noref.md
+[recovery]: ../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md

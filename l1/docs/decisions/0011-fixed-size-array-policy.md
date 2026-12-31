@@ -1,7 +1,7 @@
 # ADR-0011: Fixed-Size Array Policy
 
 - Decision date: 2026-05-10
-- Last edited: 2026-12-30
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -24,8 +24,8 @@ expression:
 - Array indexing evaluates the base and index once and checks `index < 0 || index >= N` before narrowing the index. The
   check uses the operand's full integer range for both reads and writes. A panic reports the offending value. An
   assignment keeps the checked index even if the right-hand side changes the variable that supplied it.
-- Raw pointer indexing (`ptr[i]` where `ptr: T*`) remains a source-unsafe operation and requires an `unsafe func` body
-  (see [ADR-0010][adr-unsafe]); checked runtime builds may still validate the access dynamically.
+- Raw pointer indexing (`ptr[i]` where `ptr: T*`) remains a source-unsafe operation and requires an unsafe context (see
+  [ADR-0010][adr-unsafe]); checked runtime builds may still validate the access dynamically.
 
 ## Rationale
 
@@ -47,6 +47,7 @@ expression:
 
 ## Related Plans
 
+- [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
 - [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][dependencies]
 - [work/plans/bug-fixes/closed/2026-12-30-shared-array-trials-row-slices-loop-exits-and-query-order-noref.md][array-trials]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
@@ -73,3 +74,4 @@ expression:
 [design-decisions]: ../reference/design-decisions.md
 [grammar]: ../reference/grammar.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
+[recovery]: ../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md

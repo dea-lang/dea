@@ -22,7 +22,7 @@ from l0c import main as l0c_main
 UNWRAP_FIXTURES = Path(__file__).resolve().parents[4] / "tests/fixtures/optional_unwrap_cast"
 
 
-@pytest.mark.parametrize("name", ("absent_ptr", "absent_numeric"))
+@pytest.mark.parametrize("name", ("absent_ptr", "absent_raw", "absent_numeric"))
 def test_optional_unwrap_conversion_checks_presence(name, codegen_single, compile_and_run, tmp_path):
     """Compile accepted unwrap conversions as C99 and fail on dynamic absence."""
     source = (UNWRAP_FIXTURES / f"{name}.l0").read_text(encoding="utf-8")
@@ -41,7 +41,7 @@ def test_present_optional_unwrap_conversions(codegen_single, compile_and_run, tm
     assert success, stderr
 
 
-@pytest.mark.parametrize("name", ("absent_ptr", "absent_numeric"))
+@pytest.mark.parametrize("name", ("absent_ptr", "absent_raw", "absent_numeric"))
 @pytest.mark.parametrize("runtime_mode", ((), ("--check-basic",), ("--unchecked",)))
 def test_optional_unwrap_conversion_runtime_modes(name, runtime_mode, capfd):
     """Require the unwrap failure even when pointer tracking is relaxed."""

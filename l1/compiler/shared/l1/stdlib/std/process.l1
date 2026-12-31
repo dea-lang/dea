@@ -92,13 +92,13 @@ func _route(stream: Stdio, input: bool) -> RtRoute {
         Inherit => { return RtRoute(0, null); }
         Null => { return RtRoute(1, null); }
         Piped => { return RtRoute(2, null); }
-        UseFile(f) => { return RtRoute(3, file::_borrow_handle(f)); }
+        UseFile(f) => unsafe { return RtRoute(3, file::_borrow_handle(f)); }
         UseReader(r) => {
-            if (input) { return RtRoute(3, pipe::_reader_handle(r)); }
+            if (input) unsafe { return RtRoute(3, pipe::_reader_handle(r)); }
             return RtRoute(-1, null);
         }
         UseWriter(w) => {
-            if (!input) { return RtRoute(3, pipe::_writer_handle(w)); }
+            if (!input) unsafe { return RtRoute(3, pipe::_writer_handle(w)); }
             return RtRoute(-1, null);
         }
     }
@@ -150,16 +150,18 @@ func current_executable() -> fs::PathResult {
 func spawn(program: string, options: SpawnOptions) -> SpawnResult {
     let path = rt_process_find(program);
     if (!path.ok) { return SpawnFailed(os::_os_error_from_rt(path.error)); }
-    let child = rt_process_spawn(path.value, _strings(options.args), _strings(options.env), options.replace_env,
-        options.cwd, _route(options.input, true), _route(options.output, false), _route(options.errout, false));
-    if (child.handle == null) { return SpawnFailed(os::_os_error_from_rt(child.error)); }
-    let input: pipe::PipeWriter*? = null;
-    let output: pipe::PipeReader*? = null;
-    let errout: pipe::PipeReader*? = null;
-    if (child.input != null) { input = pipe::_writer(child.input as void*); }
-    if (child.output != null) { output = pipe::_reader(child.output as void*); }
-    if (child.errout != null) { errout = pipe::_reader(child.errout as void*); }
-    return Spawned(new Process(child.handle as void*, child.id, input, output, errout));
+    unsafe {
+        let child = rt_process_spawn(path.value, _strings(options.args), _strings(options.env), options.replace_env,
+            options.cwd, _route(options.input, true), _route(options.output, false), _route(options.errout, false));
+        if (child.handle == null) { return SpawnFailed(os::_os_error_from_rt(child.error)); }
+        let input: pipe::PipeWriter*? = null;
+        let output: pipe::PipeReader*? = null;
+        let errout: pipe::PipeReader*? = null;
+        if (child.input != null) { input = pipe::_writer(child.input as void*); }
+        if (child.output != null) { output = pipe::_reader(child.output as void*); }
+        if (child.errout != null) { errout = pipe::_reader(child.errout as void*); }
+        return Spawned(new Process(child.handle as void*, child.id, input, output, errout));
+    }
 }
 
 /**
@@ -222,7 +224,7 @@ func _status(value: RtExit) -> WaitResult {
  * @return Process observation.
  */
 func wait(child: Process*) -> WaitResult {
-    return _status(rt_process_wait(child.handle, true));
+    unsafe { return _status(rt_process_wait(child.handle, true)); }
 }
 
 /**
@@ -232,7 +234,7 @@ func wait(child: Process*) -> WaitResult {
  * @return Process observation.
  */
 func try_wait(child: Process*) -> WaitResult {
-    return _status(rt_process_wait(child.handle, false));
+    unsafe { return _status(rt_process_wait(child.handle, false)); }
 }
 
 /**
@@ -242,7 +244,7 @@ func try_wait(child: Process*) -> WaitResult {
  * @return Request outcome. Call wait to observe termination.
  */
 func terminate(child: Process*) -> fs::FsResult {
-    return fs::_fs_status(rt_process_signal(child.handle, false));
+    unsafe { return fs::_fs_status(rt_process_signal(child.handle, false)); }
 }
 
 /**
@@ -252,7 +254,7 @@ func terminate(child: Process*) -> fs::FsResult {
  * @return Request outcome. Call wait to observe termination.
  */
 func kill(child: Process*) -> fs::FsResult {
-    return fs::_fs_status(rt_process_signal(child.handle, true));
+    unsafe { return fs::_fs_status(rt_process_signal(child.handle, true)); }
 }
 
 /**
@@ -268,9 +270,11 @@ func free_spawn_result(result: SpawnResult) -> WaitResult {
             if (child.input != null) { pipe::free_end(pipe::Writer(child.input as pipe::PipeWriter*)); }
             if (child.output != null) { pipe::free_end(pipe::Reader(child.output as pipe::PipeReader*)); }
             if (child.errout != null) { pipe::free_end(pipe::Reader(child.errout as pipe::PipeReader*)); }
-            let outcome = _status(rt_process_free(child.handle));
-            drop child;
-            return outcome;
+            unsafe {
+                let outcome = _status(rt_process_free(child.handle));
+                drop child;
+                return outcome;
+            }
         }
     }
 }

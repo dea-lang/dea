@@ -1,6 +1,6 @@
 # Compiler Diagnostic Code Catalog
 
-Version: 2026-12-29
+Version: 2026-12-31
 
 Normative catalog of Dea compiler diagnostic codes.
 
@@ -243,6 +243,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `PAR-0600` | L1+     | Expected `func` or `extern` after `unsafe` in top-level declaration      |
 | `PAR-0601` | L1+     | Expected `func` after `unsafe` in function type                          |
 | `PAR-0602` | L1+     | Expected `func` or `extern` after `unsafe` in interface file             |
+| `PAR-0603` | L1+     | Expected `{` after `unsafe` in statement position                        |
 | `PAR-0620` | L1+     | Expected constant integer expression in array type suffix                |
 | `PAR-0621` | L1+     | Expected '\]' after array type length                                    |
 | `PAR-0622` | L1+     | Expected '\]' after array literal                                        |
@@ -556,7 +557,7 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0211` | All     | Cannot index into a nullable base expression                                                           |
 | `TYP-0212` | L0 only | Cannot index into expression of the given type; indexing is not yet supported                          |
 | `TYP-0213` | L1+     | Cannot index into a non-pointer expression                                                             |
-| `TYP-0214` | L1+     | Pointer indexing is allowed only inside an `unsafe func` body                                          |
+| `TYP-0214` | L1+     | Raw-pointer indexing outside an `unsafe func` body or `unsafe` block                                   |
 | `TYP-0215` | L1+     | Cannot index through a pointer to an unsupported unsized pointee type such as `void`                   |
 | `TYP-0220` | All     | Cannot access a field on a nullable struct                                                             |
 | `TYP-0221` | All     | Struct has no field                                                                                    |
@@ -614,6 +615,8 @@ meaning in L2 until its wildcard fallback port and is unavailable for reassignme
 | `TYP-0763` | L1+     | Duplicate named argument                                                                               |
 | `TYP-0764` | L1+     | Missing required named argument                                                                        |
 | `TYP-0780` | L1+     | Unsafe/plain function type mismatch                                                                    |
+| `TYP-0781` | L1+     | Explicit recovery of a typed pointer from `void*` outside an unsafe context                            |
+| `TYP-0782` | L1+     | Call to a resolved `unsafe func` outside an unsafe context                                             |
 | `TYP-0800` | L1+     | Array length syntax must be a positive `int` literal in legacy literal-only contexts                   |
 | `TYP-0801` | L1+     | Array literal requires a contextual array type                                                         |
 | `TYP-0802` | L1+     | Array literal has more elements than the contextual target length                                      |

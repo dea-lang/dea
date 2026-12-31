@@ -1,6 +1,6 @@
 # L1 C Backend Design
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 This is the canonical backend implementation document for the canonical Dea/L1 compiler.
 
@@ -566,8 +566,8 @@ cannot create a hit. The slice representation is unchanged.
 
 ### What `--unchecked` removes
 
-`--gen --unchecked` defines `DEA_RT_UNCHECKED` before including the runtime header. Consider a raw pointer write inside
-an `unsafe func`.
+`--gen --unchecked` defines `DEA_RT_UNCHECKED` before including the runtime header. An `unsafe` block lowers as an
+ordinary lexical block with the same cleanup edges. Consider a raw pointer write inside an unsafe context.
 
 ```dea
 p[i] = value;
@@ -703,10 +703,10 @@ Key rules:
 - enum and struct cleanup recursively releases owned fields for active values
 - arrays whose element type transitively contains ARC-managed data participate in retain and cleanup; cleanup walks
   elements in reverse index order
-- raw-pointer indexing inside `unsafe func` uses the pointer helpers described above. Full checks recognize exact and
-  interior addresses. `--check-basic` retains exact-base validation and skips interior lookups. `--unchecked` reduces
-  the indexed pointer helper to address arithmetic. In every mode, the backend captures the base and index once and
-  stores the checked conversion of a wide or unsigned offset in a `dea_int` temporary before evaluating the RHS
+- raw-pointer indexing inside an unsafe context uses the pointer helpers described above. Full checks recognize exact
+  and interior addresses. `--check-basic` retains exact-base validation and skips interior lookups. `--unchecked`
+  reduces the indexed pointer helper to address arithmetic. In every mode, the backend captures the base and index once
+  and stores the checked conversion of a wide or unsigned offset in a `dea_int` temporary before evaluating the RHS
 - dereference lvalues group the complete C pointer operand as `(*(operand))`, so a conditional pointer selects the
   storage that receives the write
 - fixed-size array writes preserve the address of the selected wrapper, including fields reached through a call or

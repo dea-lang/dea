@@ -19,7 +19,7 @@
   - `l2/compiler/tests/fixtures/typing/`, `l2/compiler/tests/fixtures/semantics/`
 - Related:
   - [l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md][catch-up]
-  - [work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared]
+  - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][shared]
   - [docs/decisions/0033-mutable-pointer-invariance.md][pointers]
   - [l2/docs/roadmap.md][roadmap]
 - Repro: In `l2/compiler/tests/fixtures/typing/typing_unsafe_func_ptr_ok.l2`, ordinary `invoke` calls an `unsafe func`
@@ -68,9 +68,9 @@ and permits ordinary callers to invoke unsafe functions. Verify which rules stil
 ## Diagnostics
 
 Recheck [docs/specs/compiler/diagnostic-code-catalog.md][catalog] and the selected L1 implementation at activation.
-Reuse its final codes and meanings. The shared draft proposes `PAR-0603` for malformed blocks, `TYP-0781` for recovery
-and `TYP-0782` for unsafe calls outside an unsafe context. These numbers remain provisional. Follow L1's updated
-`TYP-0214` indexing rule and existing contextual mismatch codes for implicit recovery. Reserve no L2-specific block.
+Reuse its final codes and meanings. L1 uses `PAR-0603` for malformed blocks, `TYP-0781` for recovery and `TYP-0782` for
+unsafe calls outside an unsafe context. Follow L1's updated `TYP-0214` indexing rule and existing contextual mismatch
+codes for implicit recovery. Reserve no L2-specific block.
 
 ## Verification criteria
 
@@ -95,4 +95,4 @@ unrelated language ports. An explicit cast leaves the storage obligations with t
 [catch-up]: 2026-10-27-stable-l1-catch-up-noref.md
 [pointers]: ../../../../docs/decisions/0033-mutable-pointer-invariance.md
 [roadmap]: ../../../docs/roadmap.md
-[shared]: ../../../../work/plans/features/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
+[shared]: ../../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md

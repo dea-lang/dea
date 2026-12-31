@@ -115,10 +115,11 @@ class ExpressionInference:
             # Check widening if provided from context
             # (e.g., assignment target, struct field, function arg, etc.)
             if not self.compat._can_assign(widening_type, result):
+                hint = " (use an explicit 'as T*' cast)" if self.compat._pointer_recovery(widening_type, result) else ""
                 return self.state._error(
                     expr,
                     f"[{context_code}] {context_descriptor} type mismatch: "
-                    f"expected '{format_type(widening_type)}', got '{format_type(result)}'",
+                    f"expected '{format_type(widening_type)}', got '{format_type(result)}'{hint}",
                 )
 
         return result
@@ -715,7 +716,7 @@ class ExpressionInference:
                 isinstance(expr_ty, NullableType)
                 and isinstance(expr_ty.inner, PointerType)
                 and isinstance(target_ty, PointerType)
-                and self.compat._can_assign(target_ty, expr_ty.inner)
+                and self.compat._can_assign(target_ty, expr_ty.inner, allow_promotion=True)
                 and self.compat._is_const_null_for_explicit_cast(expr.expr)
         ):
             return self.state._error(
@@ -851,7 +852,8 @@ class ExpressionInference:
             elif len(expr.args) == 1:
                 arg_ty = self._infer_expr(expr.args[0])
                 if arg_ty is not None and not self.compat._can_assign(base_ty, arg_ty):
+                    hint = " (use an explicit 'as T*' cast)" if self.compat._pointer_recovery(base_ty, arg_ty) else ""
                     self.state._error(expr.args[0],
-                                f"[TYP-0286] cannot initialize '{format_type(base_ty)}' with value of type '{format_type(arg_ty)}'")
+                                f"[TYP-0286] cannot initialize '{format_type(base_ty)}' with value of type '{format_type(arg_ty)}'{hint}")
 
         return PointerType(base_ty)

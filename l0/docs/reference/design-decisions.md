@@ -1,6 +1,6 @@
 # L0 Language and Runtime Design Decisions
 
-Version: 2026-12-28
+Version: 2026-12-31
 
 This document records rationale and policy decisions.
 
@@ -175,9 +175,12 @@ Important intent:
 - invalid casts are compile-time errors,
 - runtime checks are used for defined-failure cases (panic), not UB.
 
-An explicit cast may remove one optional layer and then apply a legal implicit conversion to its payload. The presence
-check runs before payload conversion, so an absent `byte? as int` or `int*? as void*` fails with
-`unwrap of empty optional`. See [l0/docs/reference/grammar.md](grammar.md#explicit-optional-unwrap-with-conversion) and
+Pointer erasure to `void*` is implicit. The reverse conversion requires `as T*`, including after a raw pointer passes
+through a function. Audit the storage and ownership obligations at the cast site.
+
+An explicit cast may remove one optional layer before widening, erasing or recovering its payload. The presence check
+runs before payload conversion, so an absent `byte? as int` or `int*? as void*` fails with `unwrap of empty optional`.
+See [l0/docs/reference/grammar.md](grammar.md#explicit-optional-unwrap-with-conversion) and
 [docs/decisions/0034-optional-unwrap-before-payload-conversion.md](../../../docs/decisions/0034-optional-unwrap-before-payload-conversion.md).
 
 ### 4.3 Null propagation operator

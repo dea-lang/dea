@@ -10,6 +10,22 @@ from l0_types import Type, BuiltinType, PointerType, NullableType, NullType, is_
 class TypeCompatibility:
     """Assignment, cast, and scalar type-compatibility rules."""
 
+    def _pointer_recovery(self, target: Type, source: Type) -> bool:
+        """Recognize recovery at the outer pointer, including its nullable niche.
+
+        Args:
+            target: Resolved destination type.
+            source: Resolved operand type.
+
+        Returns:
+            Whether an explicit cast recovers a typed pointer from raw storage.
+        """
+        while isinstance(target, NullableType):
+            target = target.inner
+        if isinstance(source, NullableType):
+            source = source.inner
+        return (isinstance(target, PointerType) and not self._is_void(target.inner)
+                and isinstance(source, PointerType) and self._is_void(source.inner))
 
     def _can_assign(self, target: Type, source: Type, *, allow_promotion=False) -> bool:
         """Check if 'source' type can be assigned to 'target' type."""
@@ -23,6 +39,9 @@ class TypeCompatibility:
                 return True
 
         if is_numeric_widening(target, source):
+            return True
+
+        if allow_promotion and self._pointer_recovery(target, source):
             return True
 
         # Checked narrowing for built-in types (int -> byte) in casts
@@ -48,7 +67,7 @@ class TypeCompatibility:
 
         # Exact matches were handled above. A writable alias cannot convert stored values.
         if isinstance(source, PointerType) and isinstance(target, PointerType):
-            return self._is_void(target.inner) or self._is_void(source.inner)
+            return self._is_void(target.inner)
 
         return False
 

@@ -1,6 +1,6 @@
 # Dea Project Status
 
-Version: 2026-12-05
+Version: 2026-12-31
 
 This document summarizes the current status of the Dea project at the monorepo level.
 
@@ -56,6 +56,7 @@ migration details are in [l0/docs/releases/2.2.0.md](../l0/docs/releases/2.2.0.m
 Its repository status today is:
 
 - self-hosted through Stage 2,
+- requiring explicit recovery from `void*` with `as T*` in both development compilers, while erasure stays implicit,
 - its own public CLI and user documentation surface,
 - validated through the existing L0 test, bootstrap, packaging, and docs workflows,
 - versioned under the `l0-v*` / `l0-snapshot-*` release namespace,
@@ -83,9 +84,10 @@ Its repository status today is:
 - using `.l0` for the compiler implementation and `.l1` for the L1 stdlib, examples, and language fixtures,
 - carrying implemented post-L0 language work such as wider numeric types, real literals, bitwise operators, top-level
   `const` with checked scalar constant expressions, string value comparisons, nullable/pointer identity equality, named
-  arguments, the `is(...)` enum tag intrinsic, function pointer and L1-defined variadic function types, `unsafe func`,
-  raw-pointer indexing inside unsafe functions, fixed-size arrays, non-owning slices with `len`/`slice`, and
-  single-statement `while` / `for` / `match` bodies,
+  arguments, the `is(...)` enum tag intrinsic, function pointer and L1-defined variadic function types, fixed-size
+  arrays, non-owning slices with `len`/`slice`, and single-statement `while` / `for` / `match` bodies,
+- requiring an `unsafe func` body or `unsafe` block for raw-pointer indexing, explicit recovery from `void*` and calls
+  to unsafe functions,
 - emitting and verifying deterministic textual `.l1m` module interfaces that are authoritative for interface-backed
   imports and standalone-link semantics,
 - supporting per-module `--gen`, compile-only `.o + .l1m` publication, verified standalone `--link`, and

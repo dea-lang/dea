@@ -1226,8 +1226,10 @@ def test_pointer_index_arc_slot_replacement(artifact_dir: Path) -> None:
             let slot: string* = new string();
             let first: string = concat_s("a", "1");
             let second: string = concat_s("b", "2");
-            store(slot, first);
-            store(slot, second);
+            unsafe {
+                store(slot, first);
+                store(slot, second);
+            }
             drop slot;
             return 0;
         }

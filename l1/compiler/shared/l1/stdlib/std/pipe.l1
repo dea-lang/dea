@@ -84,7 +84,7 @@ unsafe func _writer_handle(end: PipeWriter*) -> void* {
 func create() -> PipeResult {
     let pair = rt_pipe_create();
     if (pair.reader == null) { return PipeFailed(os::_os_error_from_rt(pair.error)); }
-    return CreatedPipe(_reader(pair.reader as void*), _writer(pair.writer as void*));
+    unsafe { return CreatedPipe(_reader(pair.reader as void*), _writer(pair.writer as void*)); }
 }
 
 /**

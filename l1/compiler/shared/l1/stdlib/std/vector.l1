@@ -172,8 +172,10 @@ func vec_free(self: VectorBase*) {
  */
 func vec_push_int(self: VectorBase*, val: int) {
     assert(self.arr.element_size == sizeof(int), "Element size mismatch in vec_push_int");
-    let dest = vec_push(self) as int*;
-    *dest = val;
+    unsafe {
+        let dest = vec_push(self) as int*;
+        *dest = val;
+    }
 }
 
 /**
@@ -184,8 +186,10 @@ func vec_push_int(self: VectorBase*, val: int) {
  */
 func vec_push_byte(self: VectorBase*, val: byte) {
     assert(self.arr.element_size == sizeof(byte), "Element size mismatch in vec_push_byte");
-    let dest = vec_push(self) as byte*;
-    *dest = val;
+    unsafe {
+        let dest = vec_push(self) as byte*;
+        *dest = val;
+    }
 }
 
 /**
@@ -197,10 +201,10 @@ func vec_push_byte(self: VectorBase*, val: byte) {
  * below the backing storage but overlap it.
  *
  * @param self The pointer to the VectorBase (must have element_size == 1).
- * @param src Pointer to the source bytes.
+ * @param src For positive counts, the caller must provide at least `count` readable bytes.
  * @param count Number of bytes to push.
  */
-func vec_push_bytes(self: VectorBase*, src: byte*, count: int) {
+unsafe func vec_push_bytes(self: VectorBase*, src: byte*, count: int) {
     assert(self.arr.element_size == sizeof(byte), "Element size mismatch in vec_push_bytes");
     if (count <= 0) {
         return;
@@ -245,8 +249,10 @@ func vec_push_bytes(self: VectorBase*, src: byte*, count: int) {
  */
 func vec_push_bool(self: VectorBase*, val: bool) {
     assert(self.arr.element_size == sizeof(bool), "Element size mismatch in vec_push_bool");
-    let dest = vec_push(self) as bool*;
-    *dest = val;
+    unsafe {
+        let dest = vec_push(self) as bool*;
+        *dest = val;
+    }
 }
 
 /**
@@ -257,8 +263,10 @@ func vec_push_bool(self: VectorBase*, val: bool) {
  */
 func vec_push_ptr(self: VectorBase*, val: void*) {
     assert(self.arr.element_size == sizeof(void*), "Element size mismatch in vec_push_ptr");
-    let dest = vec_push(self) as void**;
-    *dest = val;
+    unsafe {
+        let dest = vec_push(self) as void**;
+        *dest = val;
+    }
 }
 
 /**
@@ -274,21 +282,23 @@ func vi_sort(self: VectorBase*) {
     }
 
     for (let i: int = 1; i < n; i = i + 1) {
-        let key = *(vec_get(self, i) as int*);
-        let j = i - 1;
+        unsafe {
+            let key = *(vec_get(self, i) as int*);
+            let j = i - 1;
 
-        while (j >= 0) {
-            let cur_ptr = vec_get(self, j) as int*;
-            if (!(key < *cur_ptr)) {
-                break;
+            while (j >= 0) {
+                let cur_ptr = vec_get(self, j) as int*;
+                if (!(key < *cur_ptr)) {
+                    break;
+                }
+                let dst_ptr = vec_get(self, j + 1) as int*;
+                *dst_ptr = *cur_ptr;
+                j = j - 1;
             }
-            let dst_ptr = vec_get(self, j + 1) as int*;
-            *dst_ptr = *cur_ptr;
-            j = j - 1;
-        }
 
-        let ins_ptr = vec_get(self, j + 1) as int*;
-        *ins_ptr = key;
+            let ins_ptr = vec_get(self, j + 1) as int*;
+            *ins_ptr = key;
+        }
     }
 }
 
@@ -323,8 +333,10 @@ func sv_create(initial_capacity: int) -> StringVector* {
  * @param val The string value to push.
  */
 func sv_push(self: StringVector*, val: string) {
-    let dest = vec_push(self.storage) as string*;
-    *dest = val;
+    unsafe {
+        let dest = vec_push(self.storage) as string*;
+        *dest = val;
+    }
 }
 
 /**
@@ -335,8 +347,10 @@ func sv_push(self: StringVector*, val: string) {
  * @return The string at that index.
  */
 func sv_get(self: StringVector*, index: int) -> string {
-    let src = vec_get(self.storage, index) as string*;
-    return *src;
+    unsafe {
+        let src = vec_get(self.storage, index) as string*;
+        return *src;
+    }
 }
 
 /**
@@ -376,10 +390,12 @@ func sv_reserve(self: StringVector*, total_capacity: int) {
  */
 func sv_remove_last(self: StringVector*) {
     let last = sv_size(self) - 1;
-    let slot = vec_get(self.storage, last) as string*;
+    unsafe {
+        let slot = vec_get(self.storage, last) as string*;
 
-    /* Assignment releases the old reference and leaves a safe value for reuse. */
-    *slot = "";
+        /* Assignment releases the old reference and leaves a safe value for reuse. */
+        *slot = "";
+    }
     self.storage.length = last;
 }
 
@@ -414,13 +430,17 @@ func sv_sort(self: StringVector*) {
             if (!_sv_less(key, cur)) {
                 break;
             }
-            let dst_ptr = vec_get(self.storage, j + 1) as string*;
-            *dst_ptr = cur;
+            unsafe {
+                let dst_ptr = vec_get(self.storage, j + 1) as string*;
+                *dst_ptr = cur;
+            }
             j = j - 1;
         }
 
-        let ins_ptr = vec_get(self.storage, j + 1) as string*;
-        *ins_ptr = key;
+        unsafe {
+            let ins_ptr = vec_get(self.storage, j + 1) as string*;
+            *ins_ptr = key;
+        }
     }
 }
 

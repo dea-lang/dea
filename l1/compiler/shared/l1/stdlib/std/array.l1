@@ -55,7 +55,7 @@ func arr_create(element_size: int, length: int) -> ArrayBase* {
     let new_data_opt = rt_alloc(element_size * initial_capacity);
     assert(new_data_opt != null, "Failed to allocate memory for array creation");
     let new_data = new_data_opt as void*;
-    rt_memset(new_data, 0, element_size * initial_capacity);
+    unsafe { rt_memset(new_data, 0, element_size * initial_capacity); }
     let self = new ArrayBase(
         length,
         element_size,
@@ -87,15 +87,17 @@ func arr_resize(self: ArrayBase*, new_length: int) {
     if (new_capacity == 0) {
         new_capacity = 1;
     }
-    let new_data = rt_realloc(self.data, self.element_size * new_capacity) as void*;
-    assert(new_data != null, "Failed to realloc memory for array resize");
-    if (new_capacity > old_capacity) {
-        let start_ptr = rt_array_element(new_data, self.element_size, old_capacity);
-        let new_bytes = (new_capacity - old_capacity) * self.element_size;
-        rt_memset(start_ptr, 0, new_bytes);
+    unsafe {
+        let new_data = rt_realloc(self.data, self.element_size * new_capacity) as void*;
+        assert(new_data != null, "Failed to realloc memory for array resize");
+        if (new_capacity > old_capacity) {
+            let start_ptr = rt_array_element(new_data, self.element_size, old_capacity);
+            let new_bytes = (new_capacity - old_capacity) * self.element_size;
+            rt_memset(start_ptr, 0, new_bytes);
+        }
+        self.capacity = new_length; // Keep logical length; zero maps to 1-byte backing allocation only.
+        self.data = new_data;
     }
-    self.capacity = new_length; // Keep logical length; zero maps to 1-byte backing allocation only.
-    self.data = new_data;
 }
 
 /**
@@ -107,7 +109,7 @@ func arr_resize(self: ArrayBase*, new_length: int) {
  */
 func arr_get(self: ArrayBase*, index: int) -> void* {
     arr_check(self, index);
-    return rt_array_element(self.data, self.element_size, index);
+    unsafe { return rt_array_element(self.data, self.element_size, index); }
 }
 
 /**
@@ -118,7 +120,7 @@ func arr_get(self: ArrayBase*, index: int) -> void* {
  */
 func arr_zap(self: ArrayBase*, index: int) {
     let dest_ptr = arr_get(self, index);
-    rt_memset(dest_ptr, 0, self.element_size);
+    unsafe { rt_memset(dest_ptr, 0, self.element_size); }
 }
 
 /**
@@ -127,7 +129,7 @@ func arr_zap(self: ArrayBase*, index: int) {
  * @param self Array to free.
  */
 func arr_free(self: ArrayBase*) {
-    rt_free(self.data);
+    unsafe { rt_free(self.data); }
     drop self;
 }
 
@@ -163,7 +165,7 @@ func ba_capacity(self: ByteArray*) -> int {
  * @return Byte value at `index`.
  */
 func ba_get(self: ByteArray*, index: int) -> byte {
-    return *(arr_get(self.storage, index) as byte*);
+    unsafe { return *(arr_get(self.storage, index) as byte*); }
 }
 
 /**
@@ -174,8 +176,10 @@ func ba_get(self: ByteArray*, index: int) -> byte {
  * @param value Byte value to store.
  */
 func ba_set(self: ByteArray*, index: int, value: byte) {
-    let dest = arr_get(self.storage, index) as byte*;
-    *dest = value;
+    unsafe {
+        let dest = arr_get(self.storage, index) as byte*;
+        *dest = value;
+    }
 }
 
 /**

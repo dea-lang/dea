@@ -69,12 +69,14 @@ func main() -> int {
     let native = rt_temp_create(parent, true);
     assert(native.owner != null && temp_probe_calls() == 2, "collision then success");
     temp_probe_private(native.owner as void*, true);
-    assert(rt_temp_remove(native.owner as void*).removed == 1 as long, "private directory");
+    unsafe { assert(rt_temp_remove(native.owner as void*).removed == 1 as long, "private directory"); }
     let f = rt_temp_create(parent, false);
     assert(f.owner != null, "private file");
     temp_probe_private(f.owner as void*, false);
-    assert(rt_file_free(f.file_handle as void*).ok, "private file release");
-    assert(rt_temp_remove(f.owner as void*).removed == 1 as long, "private file removal");
+    unsafe {
+        assert(rt_file_free(f.file_handle as void*).ok, "private file release");
+        assert(rt_temp_remove(f.owner as void*).removed == 1 as long, "private file removal");
+    }
     let owned = create_file(parent);
     match (owned) {
         CreatedFile(path, handle, owner) => {

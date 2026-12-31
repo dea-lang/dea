@@ -536,6 +536,9 @@ func sl_stmt(self: SliceChecker*, input: SliceState*, stmt_id: StmtId) -> SliceF
         sl_merge(self, output.returns, input);
     }
     match (stmt.kind) {
+        ST_UNSAFE => {
+            sl_append(self, output, stmt.stmt_a);
+        }
         ST_BLOCK => {
             if (stmt.ids != null) {
                 for (let i = 0; i < vec_size(stmt.ids as VectorBase*); i = i + 1) {

@@ -1,6 +1,6 @@
 # Dea/L<sub>1</sub> Grammar
 
-Version: 2026-12-30
+Version: 2026-12-31
 
 The following is the formal grammar for level 1 of the Dea programming language (Dea/L<sub>1</sub>) in EBNF style. This
 describes the concrete syntax that lexers and parsers should accept.
@@ -94,8 +94,8 @@ implementation. In addition, `in` remains reserved for a future extension.
 Note: the current bootstrap implementation uses `&` only as the binary bitwise-AND operator. No forward-looking design
 decision has been made yet on whether prefix address-of will become part of the L<sub>1</sub> language surface. Postfix
 indexing accepts a builtin integer operand. Fixed arrays and slices check the full index against the length before
-converting to an `int` offset or accessing an element. The raw-pointer form `ptr[index]` requires an `unsafe func` body
-and a sized non-`void` pointee type. Its offset must fit `int` in every mode. Checked builds validate the pointer. Basic
+converting to an `int` offset or accessing an element. The raw-pointer form `ptr[index]` requires an unsafe context and
+a sized non-`void` pointee type. Its offset must fit `int` in every mode. Checked builds validate the pointer. Basic
 builds keep exact-base validation and hash-miss overflow and alignment checks. Unchecked builds omit pointer validation.
 
 ### 1.5 Special identifier `_`
@@ -366,17 +366,17 @@ Assignments and explicit casts between typed pointers require identical pointee 
 includes nominal type identity and every nested pointer and optional layer. In L1, array lengths and complete function
 signatures also participate in equality. The table uses `Ptr` and `Maybe` from the example above.
 
-| From     | To       | Allowed? | Reason                                                             |
-| -------- | -------- | -------- | ------------------------------------------------------------------ |
-| `byte`   | `int`    | Yes      | The copied value widens.                                           |
-| `byte*`  | `int*`   | No       | The stored numeric types differ.                                   |
-| `int*`   | `int*?`  | Yes      | The copy of the pointer gains an outer optional layer.             |
-| `Ptr*`   | `int**`  | Yes      | The alias resolves to the same type.                               |
-| `Ptr*`   | `Maybe*` | No       | Only the destination slot would accept null.                       |
-| `int**`  | `void*`  | Yes      | The address passes directly to a raw pointer.                      |
-| `void*`  | `int**`  | Yes      | The caller must establish that the address is valid for this type. |
-| `int**`  | `void**` | No       | The stored pointer types differ.                                   |
-| `void**` | `int**`  | No       | The same restriction applies in reverse.                           |
+| From     | To       | Allowed? | Reason                                                 |
+| -------- | -------- | -------- | ------------------------------------------------------ |
+| `byte`   | `int`    | Yes      | The copied value widens.                               |
+| `byte*`  | `int*`   | No       | The stored numeric types differ.                       |
+| `int*`   | `int*?`  | Yes      | The copy of the pointer gains an outer optional layer. |
+| `Ptr*`   | `int**`  | Yes      | The alias resolves to the same type.                   |
+| `Ptr*`   | `Maybe*` | No       | Only the destination slot would accept null.           |
+| `int**`  | `void*`  | Yes      | The address passes directly to a raw pointer.          |
+| `void*`  | `int**`  | Explicit | Use `as int**` in an unsafe context.                   |
+| `int**`  | `void**` | No       | The stored pointer types differ.                       |
+| `void**` | `int**`  | No       | The same restriction applies in reverse.               |
 
 L1 also rejects `int[2]*` to `int[3]*` because the stored array lengths differ. A pointer to a `func(int) -> int` slot
 cannot become a pointer to a `func(long) -> int` slot because their function signatures differ.
@@ -386,9 +386,24 @@ cannot become a pointer to a `func(long) -> int` slot because their function sig
 The `void*` exception applies only to the address being converted. A `void**` points to a slot that stores a `void*`, so
 the exception does not apply to that slot's contents.
 
-For example, with the original `slot` above, `let raw: void* = slot;` followed by `let restored: Ptr* = raw;` recovers
-the original type. Going through `void*` also lets code bypass the static check: the compiler would accept
-`let wrong: Maybe* = raw;` even though writing null through it would violate the original slot's contract.
+Erasing `T*` to `void*` is implicit. Recovering a typed pointer requires an explicit `as T*` cast, including through
+aliases, function results and constructor arguments. An expected type never supplies the cast. Erasing `T*?` to `void*?`
+preserves absence. For `raw: void*?`, `raw as T*?` preserves absence and `raw as T*` checks presence before recovery.
+With the alias `Maybe = Ptr?` above, `raw as Maybe?` adds a present outer optional even when the pointer inside it is
+absent.
+
+L1 requires an unsafe context at the cast. With the original `slot` above, the following block recovers its type.
+
+```dea
+let raw: void* = slot;
+unsafe {
+    let restored = raw as Ptr*;
+    **restored = 42;
+}
+```
+
+The compiler cannot prove that the selected type matches the original storage. For example, recovering the same address
+as `Maybe*` would allow writing null into the original non-null slot.
 
 Before dereferencing a recovered pointer, ensure the storage is live, suitably aligned, large enough and valid for the
 recovered type. A raw conversion transfers no ownership. See
@@ -397,10 +412,10 @@ recovered type. A raw conversion transfers no ownership. See
 ### Explicit optional unwrap with conversion
 
 An explicit cast from `T?` to a non-optional type removes one optional layer. The compiler checks presence before
-extracting the payload and applying any permitted implicit conversion. For example, `byte? as int` unwraps and widens a
-present byte, while `int*? as void*` unwraps and converts a present pointer to a raw pointer. An absent operand fails
-with `unwrap of empty optional` in every runtime mode. The operand is evaluated once. The same presence check applies to
-optional function pointers.
+extracting the payload and applying the permitted conversion, including explicit pointer recovery. For example,
+`byte? as int` unwraps and widens a present byte, while `int*? as void*` unwraps and converts a present pointer to a raw
+pointer. An absent operand fails with `unwrap of empty optional` in every runtime mode. The operand is evaluated once.
+The same presence check applies to optional function pointers.
 
 A cast from `byte?` to `int?` keeps the optional layer. It widens a present byte and preserves absence. Converting a
 `T?` value to a non-optional destination never silently turns absence into a value, including at the raw pointer
@@ -414,6 +429,7 @@ pointer unwrap and `TYP-0230` for an invalid payload conversion.
 Block           ::=     "{" Stmt* "}"
 
 Stmt            ::=     Block
+                  |     "unsafe" Block
                   |     IfStmt
                   |     MatchStmt
                   |     CaseStmt
@@ -434,6 +450,23 @@ NonDeclStmt     ::=     AssignStmt
 
 DropStmt        ::=     "drop" Ident
 ```
+
+### Unsafe contexts
+
+An `unsafe func` body and the statement `unsafe { ... }` establish an unsafe context. Blocks can nest. Each block has
+ordinary lexical scope, control flow and cleanup. Leaving it restores the surrounding context. A block does not change
+the enclosing function type and cannot appear as an expression or a module-level initializer.
+
+The checker requires an unsafe context for each of the following operations.
+
+- Recovering a typed pointer from `void*` with `as`, including nullable forms (`TYP-0781`).
+- Indexing a raw pointer (`TYP-0214`).
+- Calling an `unsafe func` (`TYP-0782`). The resolved callee type controls this rule for local, imported, external and
+  indirect calls, including a callback extracted from an optional.
+
+Taking or passing an unsafe function value requires a compatible type. Calling it also requires the context. Ordinary
+dereference, field access, array and slice indexing keep their existing rules. The block does not select a runtime
+checking mode.
 
 ### 5.1 Variable declarations
 

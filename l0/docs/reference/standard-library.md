@@ -1,6 +1,6 @@
 # The L0 Standard Library
 
-Version: 2026-12-16
+Version: 2026-12-31
 
 The standard library provides ergonomic L0 modules (`std.*`) and low-level runtime bindings (`sys.*`).
 
@@ -495,6 +495,9 @@ internals, build macros, and packaging are private or level-specific.
 | `rt_delete_file`              | `func(path: string) -> bool`                      | Deletes a nonempty path; returns false on failure.                                                         |
 
 ### Declared in `sys.memory` (13)
+
+Use an explicit `as T*` cast to recover a typed pointer from raw storage, including `arr_get` and `vec_get` results.
+Verify that the storage has the expected type, alignment, size, lifetime and access permissions.
 
 These are unsafe raw-memory primitives. `rt_free` and `rt_realloc` accept only raw allocations; `new` allocations use
 `drop`. Foreign registration supplies checked lifetime/range information without transferring ownership or authorizing
