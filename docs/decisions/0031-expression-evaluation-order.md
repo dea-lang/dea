@@ -1,7 +1,7 @@
 # ADR-0031: Expression Evaluation Order
 
 - Decision date: 2026-12-15
-- Last edited: 2026-12-28
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -48,6 +48,7 @@ once.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 - [work/plans/bug-fixes/closed/2026-12-15-shared-expression-evaluation-order-noref.md][evaluation-order]
 
@@ -64,3 +65,4 @@ once.
 [l0-grammar]: ../../l0/docs/reference/grammar.md
 [l1-grammar]: ../../l1/docs/reference/grammar.md
 [named]: ../../l1/docs/decisions/0024-named-call-syntax-completeness-and-evaluation-order.md
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md

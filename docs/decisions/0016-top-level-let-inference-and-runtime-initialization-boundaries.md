@@ -1,7 +1,7 @@
 # ADR-0016: Top-Level Let Inference and Runtime-Initialization Boundaries
 
 - Decision date: 2026-04-17
-- Last edited: 2026-07-27
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -61,6 +61,7 @@ runtime-initialization boundary rather than assuming L1 capability is mechanical
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [l0/work/plans/features/closed/2026-02-28-stage2-semantic-foundation-milestone-noref.md](../../l0/work/plans/features/closed/2026-02-28-stage2-semantic-foundation-milestone-noref.md):
   established L0 Stage 2's narrow top-level inference boundary
 - [l1/work/plans/features/closed/2026-04-17-l1-let-non-constant-initializers-noref.md](../../l1/work/plans/features/closed/2026-04-17-l1-let-non-constant-initializers-noref.md):
@@ -76,3 +77,5 @@ runtime-initialization boundary rather than assuming L1 capability is mechanical
   initialization behavior
 - [l1/docs/reference/c-backend-design.md](../../l1/docs/reference/c-backend-design.md): generated module-initialization
   lowering
+
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md

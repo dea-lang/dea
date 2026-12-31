@@ -36,6 +36,7 @@ alignment, size and type obligations. Pointer representation and runtime checks 
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
 - [work/plans/bug-fixes/closed/2026-12-17-shared-mutable-pointer-invariance-noref.md][plan]
 
@@ -45,4 +46,5 @@ alignment, size and type obligations. Pointer representation and runtime checks 
 - [l1/docs/reference/grammar.md](../../l1/docs/reference/grammar.md#mutable-pointer-conversions)
 
 [plan]: ../../work/plans/bug-fixes/closed/2026-12-17-shared-mutable-pointer-invariance-noref.md
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [recovery]: ../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md

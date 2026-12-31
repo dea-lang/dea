@@ -60,7 +60,7 @@ existing callable and wrapper representations.
 
 ## Related Plans
 
-- [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 
 - [l1/work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md][plan]
 
@@ -72,4 +72,4 @@ existing callable and wrapper representations.
 [abi]: ../specs/compiler/abi.md
 [backend]: ../reference/c-backend-design.md
 [plan]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
-[pointer-fixes]: ../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
+[pointer-fixes]: ../../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md

@@ -1,7 +1,7 @@
 # ADR-0029: Lifted Implicit Nullable Numeric Widening
 
 - Decision date: 2026-11-25
-- Last edited: 2026-12-22
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -37,6 +37,7 @@ linked implementation plans track conformance separately from acceptance of this
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [work/plans/features/closed/2026-11-25-shared-nullable-numeric-widening-noref.md][l0-l1-plan] records completed L0 and
   L1 conformance and the explicit L2 deferral.
 - [l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md][l2-plan] owns remaining L2 conformance.
@@ -54,5 +55,6 @@ linked implementation plans track conformance separately from acceptance of this
 [l0-nullability]: ../../l0/docs/decisions/0007-nullability-and-casts.md
 [l0-plan]: ../../l0/work/plans/bug-fixes/closed/2026-11-21-stage1-nullable-conversions-and-ownership-noref.md
 [l2-plan]: ../../l2/work/plans/features/2026-12-22-nullable-numeric-widening-noref.md
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [spec]: ../specs/language/nullable-numeric-widening.md
 [suffixes]: ../../l1/work/plans/features/closed/2026-05-11-ordered-type-suffix-constructors-noref.md

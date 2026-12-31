@@ -8,7 +8,7 @@
 - Title: Add safe L1 byte slice companions for raw string conversion and data hashing
 - Kind: Feature
 - Priority: Medium
-- Scheduling: Later work, separate from the shared pointer safety fixes.
+- Scheduling: Later work after API and implementation design review; the shared pointer safety fixes are closed.
 - Subsystem: Standard library byte slices, owned strings and data hashing
 - Modules:
   - `l1/compiler/shared/l1/stdlib/std/string.l1`
@@ -23,7 +23,7 @@
   - `l1/compiler/tests/l1c_arc_trace_regression_test.py`
   - `l1/compiler/tests/hash_runtime_test.py`
 - Related:
-  - [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][fixes]
+  - [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][fixes]
   - [l1/docs/decisions/0015-slice-types-and-intrinsics.md][slices]
   - [l1/docs/decisions/0052-owned-dynamic-byte-buffers.md][buffers]
   - [l1/docs/decisions/0063-synchronous-byte-buffer-range-actions.md][actions]
@@ -35,10 +35,10 @@ Let ordinary L1 code copy a bounded byte slice into an owned string and hash a b
 unchecked pointer and count. Priority is Medium because these are useful convenience APIs after the underlying raw
 contracts are corrected.
 
-The project maintainer requested this separate later plan. It does not expand or block the prerequisite
-[work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][fixes]. Public names, exact range
-parameters and the allocation/performance policy remain proposals for later design. No implementation is authorized by
-this draft.
+This separate later feature builds on the completed
+[work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][fixes]. Public names, exact range
+parameters and the allocation/performance policy remain proposals for design review. Implementation requires a separate
+request to proceed.
 
 ## ADR Impact
 
@@ -67,10 +67,10 @@ this draft.
 ## Scope and dependencies
 
 - Add checked byte slice companions for string construction and raw data hashing in L1.
-- Preserve the unsafe pointer-and-count APIs and their source contracts once the prerequisite fixes land.
+- Preserve the unsafe pointer-and-count APIs and source contracts established by the completed prerequisite fixes.
 - Reuse existing `byte[]`, `len`, indexing, subslicing, ownership and ordinary call semantics.
 - Complete source/interface tests, native runtime mode checks, ownership traces and library documentation.
-- Begin implementation only after the shared fixes and a separate request to proceed with this feature.
+- Begin implementation after API and implementation design review and a separate request to proceed with this feature.
 
 No L0 or L2 implementation is included. This feature adds no generic collection API, text decoding, stable hash format,
 new slice escape permission, mutable string view or implicit conversion from a raw pointer to a slice.
@@ -184,6 +184,6 @@ entries and incoming links.
 
 [actions]: ../../../docs/decisions/0063-synchronous-byte-buffer-range-actions.md
 [buffers]: ../../../docs/decisions/0052-owned-dynamic-byte-buffers.md
-[fixes]: ../../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
+[fixes]: ../../../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [hash-domains]: ../../../../docs/decisions/0021-runtime-hash-semantic-domains-and-stability.md
 [slices]: ../../../docs/decisions/0015-slice-types-and-intrinsics.md

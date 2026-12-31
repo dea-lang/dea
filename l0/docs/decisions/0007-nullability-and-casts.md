@@ -1,7 +1,7 @@
 # ADR-0007: Nullability and Casts
 
 - Decision date: 2025-12-16
-- Last edited: 2026-11-25
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -45,6 +45,7 @@ A related question was how explicit type casts should work in a UB-free language
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [l0/work/plans/bug-fixes/closed/2026-02-25-arc-opt-as-string-unwrap-ownership-noref.md](../../work/plans/bug-fixes/closed/2026-02-25-arc-opt-as-string-unwrap-ownership-noref.md):
   ownership lowering for `string?` unwrap
 - [l0/work/plans/features/closed/2026-03-06-explicit-cast-constant-safety-diagnostics-noref.md](../../work/plans/features/closed/2026-03-06-explicit-cast-constant-safety-diagnostics-noref.md):
@@ -54,3 +55,5 @@ A related question was how explicit type casts should work in a UB-free language
 
 - [docs/specs/language/nullable-numeric-widening.md](../../../docs/specs/language/nullable-numeric-widening.md)
 - [l0/docs/reference/design-decisions.md](../reference/design-decisions.md): §4 (nullability, casts, and introspection)
+
+[pointer-fixes]: ../../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md

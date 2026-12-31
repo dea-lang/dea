@@ -54,7 +54,7 @@ rebuilds.
 
 ## Related Plans
 
-- [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 
 - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
 
@@ -71,13 +71,15 @@ rebuilds.
 ## Current Docs
 
 - [l1/docs/reference/grammar.md](../reference/grammar.md#unsafe-contexts)
+- [l1/docs/reference/standard-library.md](../reference/standard-library.md): raw range preconditions and bounded
+  wrappers
 - [l1/docs/reference/design-decisions.md][design-decisions]: §7 (pointer and ownership policy, pointer indexing)
 
 [assignment-order]: ../../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [conversions]: ../../work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md
 [design-decisions]: ../reference/design-decisions.md
 [initiative]: ../../work/initiatives/closed/0004-array-primitives-and-unsafe-marker.md
-[pointer-fixes]: ../../../work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
+[pointer-fixes]: ../../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [ptr-indexing]: ../../work/plans/features/closed/2026-05-09-raw-pointer-indexing-semantics-noref.md
 [recovery]: ../../../work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
 [unsafe-marker]: ../../work/plans/features/closed/2026-05-08-unsafe-function-marker-noref.md

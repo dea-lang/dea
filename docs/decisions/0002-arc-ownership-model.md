@@ -1,7 +1,7 @@
 # ADR-0002: ARC Ownership Model
 
 - Decision date: 2025-12-29
-- Last edited: 2026-12-28
+- Last edited: 2026-12-31
 - Status: Accepted
 
 ## Context
@@ -54,6 +54,7 @@ The C runtime provides the retain and release primitives for each level.
 
 ## Related Plans
 
+- [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md][assignment-targets]
 - [work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md][assignment-order]
 
@@ -67,3 +68,4 @@ The C runtime provides the retain and release primitives for each level.
 
 [assignment-order]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-evaluation-and-storage-lifetime-noref.md
 [assignment-targets]: ../../work/plans/bug-fixes/closed/2026-12-27-shared-assignment-targets-and-borrowed-arc-noref.md
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md

@@ -394,8 +394,9 @@ to L0.
   `sys.hash::rt_hash_data` unsafe. Direct and callback calls retain the marker through source imports and semantic
   interfaces. Bounded buffer wrappers establish their own extents. Raw linear map headers use an aligned stride in L0
   and L1; payloads remain byte storage without an arbitrary typed alignment guarantee.
-  [work/plans/bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes] records the audit and
-  validation evidence.
+  [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes] records the
+  completed audit and native four-platform validation. The storage boundary is recorded in
+  [docs/decisions/0037-raw-linear-map-storage-and-alignment.md][map-storage].
 
 - **Require positive constant `int` array bounds.** Copy arrays by value, retaining nested ARC elements on copy and
   releasing overwritten elements. The Types suite checks `TYP-0815` through `TYP-0817`. ARC checks nested copies, slot
@@ -515,8 +516,9 @@ L1 conversion contract.
 [l0-owners]: ../../../l0/docs/reference/ownership.md
 [l1-design]: ../../../l1/docs/reference/design-decisions.md
 [l1-owners]: ../../../l1/docs/reference/ownership.md
+[map-storage]: ../../../docs/decisions/0037-raw-linear-map-storage-and-alignment.md
 [order]: ../../../docs/decisions/0031-expression-evaluation-order.md
-[pointer-fixes]: ../bug-fixes/2026-12-31-shared-pointer-safety-review-fixes-noref.md
+[pointer-fixes]: ../bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [shifts]: ../../../docs/decisions/0028-integer-shift-boundaries.md
 [unsafe]: ../../../l1/docs/decisions/0010-unsafe-marker-and-raw-pointer-indexing.md
 [validation]: ../tools/closed/2026-12-17-shared-end-to-end-compiler-validation-noref.md

@@ -420,6 +420,10 @@ file-watch design, and concurrency now belong to L2.
 
 ## Completed standalone plans
 
+- Shared Bug Fix [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
+  repairs raw range contracts, optional construction and generated C representation across L0 and L1. Native Unified CI
+  passed on Linux, macOS Intel, macOS ARM and Windows UCRT64. ADR-0037 records raw map storage and alignment.
+
 - Feature [l1/work/plans/features/closed/2026-12-27-checked-integer-conversions-and-intrinsics-noref.md][conversions]
   checks real-to-integer casts, preserves numeric source precision and adds `dea::fits`, `dea::try_cast` and
   `dea::saturate` outside the stabilization gate.
@@ -534,8 +538,8 @@ file-watch design, and concurrency now belong to L2.
   parity. It is meant to run after the main stdlib additions land and to be completed before declaring L1 stable;
   affected entries will need to be maintained alongside later stdlib changes.
 - Feature [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices] drafts ordinary byte
-  slice companions for string construction and data hashing. It is scheduled after the shared pointer safety fixes, with
-  API names and the copying/runtime ABI tradeoff left for later design.
+  slice companions for string construction and data hashing. The shared pointer safety prerequisite is closed; API names
+  and the copying/runtime ABI tradeoff remain subject to design review.
 
 ## Open plan readiness
 
@@ -543,11 +547,11 @@ Readiness is independent of lifecycle status. `ready` means implementation can b
 immediate prerequisite remains; `not-ready` means required foundations have not landed; `speculative` means unresolved
 design investigation. `implemented` means implementation is present but the plan still has validation or closure work.
 
-| Readiness | Plan                                                                                               | Remaining gate                                                                            |
-| --------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| ready     | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available.                                   |
-| ready     | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.                                    |
-| not-ready | [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices]          | Shared pointer safety fixes must close, followed by API and implementation design review. |
+| Readiness    | Plan                                                                                               | Remaining gate                                                         |
+| ------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ready        | [2026-12-22-startup-analysis-precision-noref][startup-precision]                                   | The startup checker and regression cases are available.                |
+| ready        | [l1/work/plans/features/2026-08-30-standard-library-capability-coverage-noref.md][stdlib-coverage] | The required library APIs are available for the audit.                 |
+| almost-ready | [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-byte-slices]          | Shared fixes are closed; API and implementation design review remains. |
 
 The [work/plans/features/closed/2026-10-29-l1-stabilization-boundary-noref.md][boundary-plan] coordinates plan ownership
 and roadmap changes.
@@ -731,6 +735,7 @@ update to be promoted to an initiative or plan:
 [plan-process]: ../work/plans/features/closed/2026-08-30-process-spawning-and-anonymous-pipes-noref.md
 [plan-temp]: ../work/plans/features/closed/2026-08-30-secure-temporary-files-and-directories-noref.md
 [pointer-equality]: ../work/plans/features/closed/2026-04-19-pointer-identity-equality-noref.md
+[pointer-fixes]: ../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
 [prefixed-literals]: ../work/plans/features/closed/2026-04-04-l1-prefixed-int-literals-noref.md
 [preparation-contract]: reference/stdlib-preparation.md
 [preparation-economy]: ../work/plans/refactors/closed/2026-09-12-native-preparation-economy-noref.md

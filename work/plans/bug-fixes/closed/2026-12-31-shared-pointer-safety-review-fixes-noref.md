@@ -4,7 +4,7 @@
 
 - Date: 2026-12-31
 - Last edited: 2026-12-31
-- Status: In Progress
+- Status: Completed
 - Title: Fix raw memory contracts, optional ownership and generated C representation gaps
 - Kind: Bug Fix
 - Severity: Critical
@@ -17,9 +17,9 @@
 - Porting rule: Preserve shared optional and storage contracts across L0 and L1. Unsafe signature enforcement applies
   only to L1.
 - Target status:
-  - L0 Stage 1: In Progress
-  - L0 Stage 2: In Progress
-  - L1 canonical compiler: In Progress
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Subsystem: Library safety contracts, optional ownership, static initialization, C declarations and raw map storage
 - Modules:
   - `l0/compiler/stage1_py/l0_expr_types.py`
@@ -53,31 +53,29 @@
   - [work/plans/features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md][recovery]
   - [work/plans/features/2026-12-17-shared-language-safety-model-noref.md][safety]
   - [l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-slices]
-- Repro: Use the original raw range/map cases and the four outstanding optional ownership, initialization and C
+- Repro: Use the original raw range/map cases and the four follow-up optional ownership, initialization and C
   declaration cases recorded below.
 
 ## Summary
 
-Repair the raw memory contracts and all accepted optional construction paths across L0 and L1. The original raw API,
-explicit cast, raw map and recovery hint repairs are implemented. The four follow-up compiler defects and six regression
-coverage gaps now have implementation and permanent tests. All expanded host gates passed. All three targets remain In
-Progress for required native platform verification and final ADR closure.
+Completed the raw memory contract, optional construction and generated C repairs across L0 Stage 1, L0 Stage 2 and L1.
+All four follow-up compiler defects and all six regression coverage gaps have permanent tests. Expanded host gates and
+native Unified CI passed on Linux, macOS Intel, macOS ARM and Windows UCRT64.
 
 Severity is Critical because the reviewed failures included double release of heap strings in both L0 stages and silent
 conversion of a present `false` into optional absence in L1. Additional accepted programs failed native C compilation
-because of wrapper declaration ordering or colliding definition guards. Both the original explicit cast reproductions
-and the four follow-up cases now pass focused validation. The follow-up defects also reproduced before the initial
-repairs.
+because of wrapper declaration ordering or colliding definition guards. The original and follow-up reproductions now
+pass, with generated-program ownership traces independent of compiler-process traces.
 
-The verification record covers the completed implementation on macOS Intel. Native platform gates and final ADR closure
-determine completion of the plan.
+All targets are implemented and verified. ADR-0037 records raw map storage; the L1 unsafe and declaration ADRs are
+amended, and each covered ADR links this closed plan. Checked byte slice companions remain a separate draft feature.
 
 ## Settled scope
 
 The project maintainer selected preservation of the existing raw pointer-and-count APIs with unsafe signatures. Checked
 slice companions belong to the separate later
-[l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-slices]. That feature is independent of
-closing these fixes.
+[l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md][checked-slices]. That draft remains subject to API
+and implementation design review and a separate request to proceed.
 
 - Complete the L1 raw range contract audit, update affected declarations and clients, and rebuild compiled consumers.
 - Repair accepted optional injection in all three backends, including strings and aggregates with ARC-managed fields.
@@ -88,11 +86,11 @@ closing these fixes.
 - Add the missing L0 Stage 1 recovery hint without changing static initializer restrictions or diagnostic codes.
 - Add permanent regressions, update the affected contracts and complete the trace-sensitive validation gates.
 
-| Target                | Implementation status                                                        | Outstanding verification                          |
-| --------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------- |
-| L0 Stage 1            | Implemented implicit ARC retains and complete field/payload wrapper layouts. | Native Linux, macOS ARM and Windows verification. |
-| L0 Stage 2            | Implemented implicit ARC retains and complete field/payload wrapper layouts. | Native Linux, macOS ARM and Windows verification. |
-| L1 canonical compiler | Implemented recursive static values and case-sensitive wrapper guards.       | Native Linux, macOS ARM and Windows verification. |
+| Target                | Result                                                           | Verification                                   |
+| --------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| L0 Stage 1            | Implicit ARC retains and complete field/payload wrapper layouts. | Host gates and four-platform native CI passed. |
+| L0 Stage 2            | Implicit ARC retains and complete field/payload wrapper layouts. | Host gates and four-platform native CI passed. |
+| L1 canonical compiler | Recursive static values and case-sensitive wrapper guards.       | Host gates and four-platform native CI passed. |
 
 ## ADR Impact
 
@@ -136,9 +134,8 @@ closing these fixes.
 - Decision: Align internal raw map headers while exposing key and value payloads as byte storage.
   - Scope: Shared
   - Disposition: New ADR
-  - ADR: `docs/decisions/`
-  - Rationale: No indexed decision records the raw container layout boundary or the distinction between header and typed
-    payload alignment.
+  - ADR: `docs/decisions/0037-raw-linear-map-storage-and-alignment.md`
+  - Rationale: The shared ADR records raw container layout and distinguishes header alignment from typed payload proofs.
 - Decision: Keep implicit recovery diagnostics contextual and require explicit casts.
   - Scope: Shared
   - Disposition: Covered by ADR
@@ -162,8 +159,7 @@ Before the initial repairs, review established the following failures.
 - L0 Stage 1 reports `TYP-0310` without a cast hint for `let erased: void*? = null; let ptr: int*? = erased;`. The
   native compilers include the hint.
 
-These observations come from focused review checks on macOS Intel with Apple Clang 17. Linux and native Windows
-verification remain implementation requirements where platform behavior is relevant.
+Focused review used macOS Intel with Apple Clang 17. Native platform results are recorded below.
 
 ### Follow-up defects and repairs
 
@@ -208,10 +204,10 @@ the two L0 cases, and both L0 stages pass the case-distinct type test.
 | Stage 1 runtime modes   | `test_nested_optional_runtime_modes` permanently runs the original, implicit and layout fixtures in default, basic and unchecked modes. The full ARC test file checks independent generated-program allocation balances. |
 
 Case-distinct guard tests now cover C-emitter forward declarations, definitions, idempotent requests, native
-optional/array/slice values and interface-only separate compilation. The map boundary probes already reject correctly.
-Interface-only checks with source roots unavailable already preserve `TYP-0780` and `TYP-0782`. The original interface
-runner could produce the same diagnostic results with an empty interface directory through source fallback, so the
-runner now excludes bundled source roots explicitly and checks missing-provider controls.
+optional/array/slice values and interface-only separate compilation. The map boundary probes confirm both overflow
+diagnostics. Interface-only checks with source roots unavailable already preserve `TYP-0780` and `TYP-0782`. The
+original interface runner could produce the same diagnostic results with an empty interface directory through source
+fallback, so the runner now excludes bundled source roots explicitly and checks missing-provider controls.
 
 ## Implementation and bounded raw range audit
 
@@ -246,197 +242,51 @@ module. It does not expand into manual ARC or a general pointer lifetime policy.
 | String-byte pointer accessors and pointer-address hashes                                                 | Returning an address or hashing the address consumes no caller-provided byte range; subsequent raw access has its own obligations.                 |
 | Typed time/real output records and remaining scalar/string-only APIs                                     | No unchecked caller-selected extent; existing pointed-to type and language lifetime rules apply.                                                   |
 
-## Implementation method
+## Method and compatibility
 
-### 1. Establish regressions and complete the raw range inventory
+Regressions remain level-owned. Each compiler preserves the complete natural source value, optional tags, single source
+evaluation and cleanup when constructing additional layers. Owner-producing conversions retain borrowed contents once;
+owned temporaries transfer. Pointer niches, numeric widening and explicit unwrap restrictions are unchanged. L0
+completes stored wrappers after their nominal dependencies and before aggregate storage declarations. L1 preserves
+static Boolean/string tags and case-distinct wrapper identities without changing LBI names or layouts.
 
-Retain the original regressions and add each outstanding defect before repairing its implementation. Close all six
-coverage gaps with level-owned fixtures and tests. L0 validation must not read successor sources or artifacts. Record
-current failures separately from passing controls and preserve the original explicit cast regressions.
+The raw range audit retains ordinary signatures for wrappers that establish their bounds. Unsafe marker changes alter
+Dea function types, the mangled `std.string::bytes_to_s` symbol and semantic interface fingerprints. Rebuild dependent
+objects and prepared modules using the regenerated interfaces. Runtime extern C signatures and symbol names are
+unchanged. Existing preparation identity and invalidation mechanisms remain in force.
 
-Inventory public raw range consumers in L1 `sys.*` and `std.*`, including ranges transported in public records. Record
-whether the function validates the extent itself, receives a length-carrying value, or relies on an unchecked caller
-proof. Complete this bounded audit before the signature migration. Manual ARC operations and a general pointer lifetime
-redesign are outside the audit.
+Raw map keys start after the header and values start after the key. Zero-length values receive an addressable spare
+byte; the recorded stride is rounded to a multiple of the header size. Copies, growth, removal and clearing use that
+stride. Padding does not participate in hashes or equality, and typed specializations keep their own layouts.
 
-The minimum signature changes are `std.string::bytes_to_s`, `sys.rt::rt_string_from_byte_array` and
-`sys.hash::rt_hash_data`. Already unsafe memory, I/O, process, vector, map and buffer range operations must retain their
-markers. Record any further matching omission and include its direct wrappers and callers.
-
-**Acceptance.** Each inventory entry has an explicit reason for its plain or unsafe signature. Every original and
-outstanding defect has a deterministic regression in its owning level, and the coverage gap table has permanent checks.
-
-### 2. Repair L1 raw range contracts and migrate callers
-
-Mark the identified unchecked APIs unsafe. State that positive counts require initialized readable bytes for the entire
-call, preserve current zero-count and negative-count behavior, and document lifetime and alias obligations. An unsafe
-block acknowledges those obligations without adding range validation.
-
-Migrate wrappers to narrow unsafe blocks only where they establish the extent. Keep wrappers unsafe when their callers
-must supply the proof. Preserve ordinary signatures for bounded buffer/string operations such as `std.bytes::to_string`
-and `std.text::cb_to_string`. Review function-pointer aliases and all source, example, fixture and foreign clients.
-
-Runtime extern C signatures and symbol names remain unchanged. The unsafe marker changes the Dea mangled symbol of
-`std.string::bytes_to_s`, its function type and interface fingerprint. Regenerate bundled semantic interfaces and
-rebuild prepared modules and dependent objects. Preserve the existing preparation identity and invalidation mechanisms.
-No public runtime symbol-manifest change is expected for a signature-only repair.
-
-Make the interface lane prove its provider selection. Invoke it with `--no-managed-stdlib`, an explicit `-I` root and
-`--sys-root` pointing to an empty directory. Keep only the client source in its project root. With the verified bundled
-interfaces available, require the existing direct/callback diagnostics and valid unsafe contexts. Repeat with an empty
-or incomplete interface root and require missing-provider diagnostics before semantic call checking. Keep the source
-lane separate and verify that it still reads the updated declarations.
-
-**Acceptance.** Source and interface-only clients reject direct and indirect ordinary calls with `TYP-0782`. Both unsafe
-contexts accept valid calls. Plain/unsafe function-pointer mismatches retain `TYP-0780`. Existing bounded wrappers and
-hash behavior pass native tests. Add explicit marker assertions to the hash inventory because its current extern regex
-matches both plain and unsafe declarations.
-
-### 3. Repair optional construction and ownership in all backends
-
-Distinguish ordinary nullable injection, lifted numeric widening and explicit unwrap. When injection adds layers, place
-the entire converted source inside present outer wrappers while preserving every existing presence tag. Keep exact
-identity casts and the established pointer niche representation.
-
-Use the natural source representation for ARC copies. Retain borrowed contents once before transfer into the result,
-transfer owned temporaries without duplicate retains, and release every owner on normal and early exits. Apply this to
-explicit casts and implicit assignment contexts. In both L0 owned conversion helpers, recognize any number of newly
-added layers before retaining the complete source. Require `let copy: Three = source;` and `let copy = source as Three;`
-to produce the same value and balanced ownership.
-
-Repair L1 static initialization recursively using the expected optional type and the complete natural source type.
-String and Boolean literals need present wrappers just as numeric literals do. Preserve every tag and the `false`
-payload within direct module bindings, constructor fields, enum payloads and array elements. Compare static results with
-equivalent deferred initializers and local values. Preserve null literals, existing optional states, constant folding,
-startup ordering and the level-specific static initializer restrictions.
-
-In both L0 emitters, finish the wrapper layout required by each stored field or enum payload before opening its
-enclosing declaration. Follow nested nominal and pointer-optional wrapper dependencies while retaining pointer niche
-representations and valid forward declarations. Assert declaration precedence and unique definitions without fixing the
-order of unrelated types.
-
-In L1, derive definition guards from the complete case-sensitive type identity so `Box` and `BOX` remain distinct. Keep
-forward declaration and definition guard selection consistent. Preserve existing runtime builtin guards and LBI type
-names. Test one and multiple optional layers for same-module and imported types, repeated wrapper requests, and separate
-compilation.
-
-Consolidate the unreachable single-layer injection branches that follow the generalized injection check in L0 Stage 2
-and L1. Retain pointer, numeric conversion, ownership and unwrap controls when removing this redundant code. The repairs
-must continue to respect cast legality and writable pointer invariance.
-
-**Acceptance.** The state matrix below compiles as C99 and runs under each target. Generated code contains valid wrapper
-construction, evaluates each source once, and preserves short-circuiting. Generated-program traces independently confirm
-ownership, including heap strings and aggregates containing strings.
-
-| Dimension | Required cases                                                                                           |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| Payload   | Pointer, numeric, Boolean, string and supported ARC-bearing aggregate.                                   |
-| Depth     | Identity, one added layer and multiple added layers, including aliases.                                  |
-| Presence  | Outer absence, present outer with an absent inner value, and fully present payload.                      |
-| Operand   | Local place, field, call result and chained cast.                                                        |
-| Context   | Implicit and explicit initialization, assignment, argument, return, constructor and heap initialization. |
-| Static    | L1 direct bindings, aggregate fields and arrays with strings, `true`, `false` and absent controls.       |
-| Layout    | L0 struct fields and enum payloads holding nested optional pointer and nominal wrappers.                 |
-| Identity  | L1 case-distinct source types, repeated wrapper requests and imported/separately compiled types.         |
-| Flow      | Short-circuit skip, propagation, return and cleanup.                                                     |
-| Controls  | Existing numeric widening, checked unwrap, invalid narrowing and pointer invariance.                     |
-
-### 4. Repair raw linear map storage in both libraries
-
-Use checked arithmetic to compute header plus key and value sizes. Preserve zero-sized payload behavior and reject
-negative sizes or unrepresentable totals before allocation. Round the raw entry stride to a multiple of
-`sizeof(LinearMapEntryBase)` using the existing `std.integer::align_up`. A C struct's size preserves its alignment
-across adjacent objects, avoiding fixed host widths or a new language intrinsic.
-
-Use one consistent raw entry stride for allocation, growth, movement and full-slot clearing. Audit `lm_remove`,
-`vec_zap` and replacement together. Padding must not become part of key/value hashing or equality. Preserve key and
-value byte offsets and the separate `sizeof(TypedEntry)` layouts of the string/string and int/string specializations.
-
-`lm_get` continues to return raw byte storage. Header padding does not prove arbitrary payload alignment. Typed recovery
-from a returned address still requires a separate alignment and representation proof. Keep raw copies free of implicit
-ARC ownership, and preserve the existing input lifetime and non-overlap obligations through growth.
-
-**Acceptance.** Both L0 stages and actual L1 programs pass the map matrix below. Add a dedicated `.l1` native fixture
-and runner because `l1/compiler/tests/linear_map_base_test.l0` exercises the bootstrap's L0 library.
-
-| Dimension     | Required cases                                                               |
-| ------------- | ---------------------------------------------------------------------------- |
-| Sizes         | Byte/byte, mixed odd sizes, ordinary int pairs and zero-sized payloads.      |
-| Capacity      | Empty map, multiple entries, reserve/growth and reuse after removal.         |
-| Operations    | Insert, replace, lookup, missing lookup, contains by key/value and removal.  |
-| Removal       | First, middle, last and sole entry, followed by reinsertion.                 |
-| Payload proof | Compare or copy raw bytes without inventing typed alignment guarantees.      |
-| Boundaries    | Negative sizes, addition/alignment/allocation overflow and invalid capacity. |
-| Ownership     | Raw cleanup plus unchanged typed string map retention and release.           |
-
-Add distinct boundary tests for the two uncovered arithmetic branches. With `H = sizeof(LinearMapEntryBase)` and
-`M = 2147483647`, `lm_create(M - H - 1, 1, 1)` has a representable payload total whose alignment rounding overflows for
-the reviewed header layout. `lm_create(M - H, 0, 1)` overflows when reserving the addressable spare byte. On the
-reviewed host these use key sizes 2147483638 and 2147483639 respectively. Compute from the header size, establish the
-branch preconditions on each supported layout, and assert `aligned entry size overflow` or `entry size overflow` as
-appropriate. Preserve separate checks for payload addition and allocation multiplication overflow. These cases must fail
-before a large allocation in default, basic and unchecked modes under all three targets.
-
-### 5. Restore the L0 Stage 1 hint and update contracts
-
-Append the existing recovery hint in `_check_top_level_initializer` when `TYP-0310` represents implicit recovery.
-Preserve the mismatch location, code and diagnostic collection behavior. A subsequent explicit cast must still obey the
-independent `TYP-0054` static initializer restriction. Cover aliases, nullable raw pointers and an unrelated mismatch
-that must not receive the hint.
-
-Update both levels' grammar/ownership/library references, the L1 unsafe contract inventory and the shared safety plan.
-Document rebuilt-consumer requirements and the raw map byte payload boundary. Update L1 runtime C declaration and
-definition comments when their embedded Dea signatures change, keeping definition contracts and header briefs aligned.
-Align the backend references with recursive owned conversions, static optional construction and wrapper dependencies.
-Record the case-sensitive guard rule in the L1 declaration ADR when closing the plan.
-
-**Acceptance.** All implementations reject implicit recovery with the contextual code and cast guidance. Documentation
-matches the resulting behavior, and no future checked slice API is described as shipped.
+With `H = sizeof(LinearMapEntryBase)` and `M = 2147483647`, regressions separately reject `lm_create(M - H - 1, 1, 1)`
+for alignment rounding overflow and `lm_create(M - H, 0, 1)` for spare-byte overflow. Header-derived sizes avoid
+assuming a host width. Both failures occur before allocation in every runtime mode.
 
 ## Diagnostics
 
-The live catalog includes `TYP-0310`, `TYP-0230`, `TYP-0701`, `TYP-0780`, `TYP-0781` and `TYP-0782`. Reuse these
-conditions and existing contextual mismatch codes. The four outstanding reproductions are valid programs and must pass
-checking and native execution after repair. Preserve `SIG-0040` for infinite layouts, `TYP-0054` for L0 non-static
-initializers, and `TYP-0055` for unsafe L1 startup dependencies. No new diagnostic category or reservation is proposed.
-Runtime map size failures remain runtime failures. Recheck the catalog at implementation time before any additional code
-assignment.
+No diagnostic codes were added or reassigned. Regressions retain `TYP-0310`, `TYP-0230`, `TYP-0701`, `TYP-0780`,
+`TYP-0781` and `TYP-0782`. The four follow-up reproductions are valid programs and pass checking and native execution.
+`SIG-0040` still rejects infinite layouts, `TYP-0054` retains L0 static initializer restrictions, and `TYP-0055`
+protects L1 startup dependencies. Map size failures remain runtime failures.
 
-## Validation and closure
+## Reproducible validation
 
-Run focused tests during each repair, then rebuild L0 Stage 2 and use it to rebuild L1 and its bundled interfaces before
-the combined gates. Native compiler builds must use a supported GCC or capability-verified Clang selected explicitly
-through `L0_CC`, `L1_CC` and `L1_RUNTIME_CC`. Record the actual compiler executable and version.
+Select a supported compiler explicitly through `L0_CC`, `L1_CC` and `L1_RUNTIME_CC`. Rebuild L0 Stage 2, select its
+absolute path through `L1_BOOTSTRAP_L0C`, and rebuild L1 and its bundled interfaces before the combined gates.
 
-1. In `l0/`, run focused cast, implicit conversion, pointer, type ordering, module initializer and map integration
-   tests. Run `compiler/stage1_py/tests/backend/test_trace_arc.py` for ownership-sensitive changes and the Stage 2
-   build/run, map and generated-program ARC regression suites.
-2. In `l1/`, run parser/type/interface, C-emitter, top-level initializer and multi-CU tests, the hash inventory/runtime
-   suite, `pointer_safety_runtime_test.py` and `l1c_arc_trace_regression_test.py`. The interface lane must disable
-   source fallback and include missing-provider controls. Assert static values after module initialization and
-   compile/link the case-distinct wrapper fixtures. Register all regressions in normal discovery and applicable trace
-   coverage.
-3. Execute accepted optional and map cases in default, `--check-basic` and `--unchecked` modes. Add full-mode
-   generated-program ARC/memory traces and require balanced ownership. Permanently parameterize the Stage 1 nested
-   optional tests over all three runtime modes. Compiler-process traces provide separate evidence and do not replace
-   these generated-program checks.
-4. Add AddressSanitizer and UndefinedBehaviorSanitizer checks for valid optional/map programs where supported. Pass
-   sanitizer options through compilation and linking. Do not execute deliberately invalid unsafe reads as ordinary
-   passing tests. Keep the original over-read as baseline evidence and verify its ordinary source is rejected.
-5. In `l0/`, run `make test-extended`. This includes the Stage 2 trace sweep, triple bootstrap and examples. In `l1/`,
-   run `make test-ci check-examples`, including applicable environment, compiler and child trace gates.
-6. Require the existing supported Linux, macOS and native Windows lanes for the affected L0/L1 changes. Record any
-   unavailable native evidence. Check newly added path assertions against the repository's portable path rules.
-7. From the repository root, run `.venv/bin/python -m pytest -q -n 0 scripts/tests`, `python3 scripts/check_c_docs.py`
-   after C contract edits and `python3 scripts/check_adr_impact.py --all-active`. Before an eventual commit, run staged
-   whitespace, ADR and the required root pre-commit checks.
-
-Close only after all four outstanding defects are repaired, all six coverage gaps have permanent regressions, all three
-target statuses are implemented, the expanded matrices and applicable gates pass, and the ABI/interface migration is
-documented. Rerun host gates after the outstanding repairs and obtain the required native platform evidence. Create the
-new numbered shared map ADR and its index row, amend the L1 unsafe and declaration ADRs, and link this plan's closed
-path from every covered ADR. Move this plan to `closed/` and repair its incoming links in the same change. The later
-checked slice plan remains independent.
+- In `l0/`, run `make test-extended` for both compiler stages, native fixtures, generated ARC regressions, triple
+  bootstrap, examples and the dedicated compiler trace sweep.
+- In `l1/`, run `make test-ci check-examples` for normal and CI-only cases, full native fixtures, environment/bootstrap
+  checks, compiler and child traces, examples and tooling.
+- The pointer safety runners execute the optional/map cases in default, `--check-basic` and `--unchecked` modes.
+  Interface clients exclude source fallback and include missing-provider controls. Generated-program ARC checks require
+  balanced ownership independently of compiler traces.
+- Use the sanitizer options recorded below for accepted programs. Keep invalid raw reads as baseline failure evidence;
+  ordinary L1 calls lacking an unsafe context must be rejected before native execution.
+- At the repository root, run `.venv/bin/python -m pytest -q -n 0 scripts/tests`, `python3 scripts/check_c_docs.py`,
+  `python3 scripts/check_adr_impact.py --all-active`, staged whitespace and the root pre-commit hooks. Closure
+  additionally requires `python3 scripts/check_adr_impact.py --staged`.
 
 ## Verification evidence
 
@@ -478,9 +328,22 @@ temporary artifacts between invocations to bound disk use. The separately classi
 default gate. Together with the normal, CI-only, full native and child selections above, this covers every prescribed
 host component of L1 `test-ci`.
 
-All four compiler repairs and all six coverage additions are implemented. Native Linux, macOS ARM and Windows evidence
-and final ADR closure updates remain outstanding. Keep all three target statuses In Progress until their implementation
-and verification obligations are met. The separately drafted L1 checked slice feature remains unimplemented.
+### Native CI and closure
+
+Unified CI passed on 2026-12-31 for the completed implementation. Every native platform ran the L0 `test-extended` and
+L1 `test-ci` delegates successfully, including repository checks. Strict L0 and L1 documentation validation and the ADR
+impact policy check passed.
+
+| Platform              | Selected native compiler             | Result            |
+| --------------------- | ------------------------------------ | ----------------- |
+| Linux x86_64          | `/usr/bin/gcc`, GCC 15.2.0           | L0 and L1 passed. |
+| macOS Intel           | `/usr/bin/clang`, Apple Clang 17.0.0 | L0 and L1 passed. |
+| macOS ARM64           | `/usr/bin/clang`, Apple Clang 21.0.0 | L0 and L1 passed. |
+| Windows UCRT64 x86_64 | UCRT64 `gcc.exe`, MSYS2 GCC 16.2.0   | L0 and L1 passed. |
+
+All four follow-up defects, all six coverage gaps and native platform gates are complete. ADR-0037 and its index row
+record map storage; amended and covered ADRs link this closed plan. No implementation or validation gate remains for
+this plan. The checked byte slice feature remains a separate draft, and L2 catch-up remains deferred.
 
 ## Scope boundaries
 
@@ -490,7 +353,7 @@ modes and ordinary dereference rules. This plan adds no checked slice API, align
 new cast syntax. It does not claim that unchecked raw calls become dynamically bounded. Remote writes, release work and
 publication are outside this plan.
 
-[checked-slices]: ../../../l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md
-[l2-catch-up]: ../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
-[recovery]: ../features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
-[safety]: ../features/2026-12-17-shared-language-safety-model-noref.md
+[checked-slices]: ../../../../l1/work/plans/features/2026-12-31-checked-byte-slice-apis-noref.md
+[l2-catch-up]: ../../../../l2/work/plans/features/2026-10-27-stable-l1-catch-up-noref.md
+[recovery]: ../../features/closed/2026-12-19-shared-explicit-raw-pointer-recovery-noref.md
+[safety]: ../../features/2026-12-17-shared-language-safety-model-noref.md
