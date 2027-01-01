@@ -2,9 +2,9 @@
 
 ## Fix optional wrapper declarations and callable type identities
 
-- Date: 2026-12-31
-- Last edited: 2026-12-31
-- Status: In progress
+- Date: 2027-01-01
+- Last edited: 2027-01-01
+- Status: Completed
 - Title: Fix optional wrapper declarations and callable type identities
 - Kind: Bug Fix
 - Severity: Medium
@@ -17,9 +17,9 @@
 - Porting rule: Establish L0 declaration behavior in Stage 1 and port it to Stage 2. Repair callable naming in L1 only.
   Keep regressions level-owned.
 - Target status:
-  - L0 Stage 1: Implemented, macOS Intel passed
-  - L0 Stage 2: Implemented, macOS Intel passed
-  - L1 canonical compiler: Implemented, macOS Intel passed
+  - L0 Stage 1: Implemented
+  - L0 Stage 2: Implemented
+  - L1 canonical compiler: Implemented
 - Modules:
   - `l0/compiler/stage1_py/l0_c_types.py`, `l0/compiler/stage1_py/l0_backend_module.py`
   - `l0/compiler/stage2_l0/src/c_emitter/wrappers.l0`, `l0/compiler/stage2_l0/src/c_emitter/state.l0`,
@@ -36,7 +36,7 @@
   - `l1/compiler/tests/c_emitter_test.l0`, `l1/compiler/tests/backend_test.l0`, `l1/compiler/tests/l1c_lib_test.l0`,
     `l1/compiler/tests/pointer_safety_runtime_test.py`, `l1/compiler/tests/l1c_arc_trace_regression_test.py`
 - Related:
-  - [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md](closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md)
+  - [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md](2026-12-31-shared-pointer-safety-review-fixes-noref.md)
 - Repro: In L0, declare `type Maybe = Node?; struct Node { next: Maybe*?; }`. In L1, use `func(int, int) -> int`
   alongside `func(func(int) -> int) -> int`. Before the fix both cases passed semantic checking and failed C
   compilation.
@@ -109,13 +109,22 @@ bundled interfaces. Explicit `--prepare-stdlib` followed by `--run --no-auto-pre
 - Repository checks passed with `.venv/bin/python -m pytest -q -n 0 scripts/tests` (721 passed, one skipped). All 259
   repository links in the six changed Markdown documents resolved.
 
-### Remaining gates
+### Native CI and closure
 
-- Require L0 `make test-extended` and L1 `make test-ci check-examples` on native Linux, macOS ARM and Windows UCRT64.
-  Require zero trace errors and zero object/string leaks. Recheck repository links, Markdown, ADR impact, whitespace and
-  pre-commit at closure.
-- At closure, amend the three ADRs below, add backlinks, move the plan to `closed/` and repair incoming links in the L1
-  roadmap and shared safety plan. Remote writes and publication remain outside this plan.
+Unified CI passed the repository checks, L0 `test-extended` and L1 `test-ci` on all four native platforms. Each platform
+passed both example checks, generated-program ARC regressions, 34 L0 compiler traces, 53 L1 compiler traces and 15 L1
+child fixtures with zero trace errors and zero object or string leaks. Both documentation checks and the ADR impact
+check passed.
+
+| Platform              | Selected native compiler             |
+| --------------------- | ------------------------------------ |
+| Linux x86_64          | `/usr/bin/gcc`, GCC 15.2.0           |
+| macOS Intel           | `/usr/bin/clang`, Apple Clang 17.0.0 |
+| macOS ARM64           | `/usr/bin/clang`, Apple Clang 21.0.0 |
+| Windows UCRT64 x86_64 | `/ucrt64/bin/gcc`, MSYS2 GCC 16.2.0  |
+
+All three targets and their permanent regressions passed. L0 ADR-0007 and L1 ADR-0007 and ADR-0073 record the
+declaration and type identity rules.
 
 ## ADR Impact
 

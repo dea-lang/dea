@@ -1,7 +1,7 @@
 # ADR-0073: C Declaration Requirements
 
 - Decision date: 2026-12-30
-- Last edited: 2026-12-31
+- Last edited: 2027-01-01
 - Status: Accepted
 
 ## Context
@@ -28,6 +28,10 @@ A name request stops at a wrapper with a stable struct tag. Forward declare that
 dependencies. Callable typedefs and anonymous optional wrappers must be defined to supply a name. Keep the existing
 choice of tagged and anonymous representations in every translation unit.
 
+Use a distinct declaration key for each incompatible C type. A callable key starts with `fn_<arity>` and appends
+`_<length>_<key>` for the result and each parameter in declaration order. Apply this rule recursively. Array and slice
+components contribute their exact generated C identifiers to callable and optional wrapper keys.
+
 Definition guards preserve each generated type's case-sensitive identity. Forward declarations and completed layouts use
 the same guard. Immediate optional builtins retain the shared runtime's existing uppercase guards. LBI names, struct
 tags and layouts retain their separate-compilation identities.
@@ -47,18 +51,24 @@ descriptor and outer array layouts. Each step requests only what C needs at that
 This separates finite source storage from legal C declaration order. It also lets a change to row storage compose with
 existing callable and wrapper representations.
 
+Flattening a signature lost the distinction between `func(int, int) -> int` and `func(func(int) -> int) -> int`. Length
+prefixes also distinguish a nested parameter from a nested result at the same arity. Arrays and slices of safe and
+unsafe callbacks have distinct C struct types even when their elements share a function-pointer typedef.
+
 ## Consequences
 
 - Legal recursive callbacks remain supported. Infinitely sized values fail with `SIG-0040` before C emission, including
   cycles through fixed arrays.
 - Raw rows preserve their dimensions, stride and alignment. Value loads still use owning array wrappers.
-- Tags, typedef guards, LBI names, descriptor fields and calling conventions remain compatible across separately
-  compiled modules.
+- Regenerate C and rebuild affected providers and consumers together after the typedef change. There are no aliases for
+  ambiguous old names. LBI link symbols, descriptor fields and calling conventions remain unchanged.
 - Tests check required declaration precedence and unique definitions. The order of unrelated declarations is
   implementation-defined.
 - A new wrapper must state whether its name can be forward declared and which stored types need complete layouts.
 
 ## Related Plans
+
+- [work/plans/bug-fixes/closed/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities]
 
 - [work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md][pointer-fixes]
 
@@ -73,3 +83,4 @@ existing callable and wrapper representations.
 [backend]: ../reference/c-backend-design.md
 [plan]: ../../work/plans/bug-fixes/closed/2026-12-30-row-access-sequencing-and-contextual-c-dependencies-noref.md
 [pointer-fixes]: ../../../work/plans/bug-fixes/closed/2026-12-31-shared-pointer-safety-review-fixes-noref.md
+[wrapper-identities]: ../../../work/plans/bug-fixes/closed/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md

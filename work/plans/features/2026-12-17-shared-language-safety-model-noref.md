@@ -3,7 +3,7 @@
 ## Define the Dea safety model for L0 and L1
 
 - Date: 2026-12-17
-- Last edited: 2026-12-31
+- Last edited: 2027-01-01
 - Status: In progress
 - Title: Specify existing safety guarantees, runtime checks and caller obligations for L0 and L1
 - Kind: Feature
@@ -221,8 +221,9 @@ Sources are [docs/decisions/0030-valid-default-initialization.md][defaults],
 
 - **Preserve type identity in generated C.** Both L0 stages declare optional names before recursive pointer uses and
   require complete layouts for value storage. L1 keeps nested callback signatures and their array and slice types
-  distinguishable across module boundaries. The native and ARC fixtures are tracked in
-  [work/plans/bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities].
+  distinguishable across module boundaries.
+  [work/plans/bug-fixes/closed/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md][wrapper-identities]
+  records the native and ARC regressions that passed on all four supported platforms.
 
 - **Evaluate eager operands once in written order, preserving earlier values across mutations.** Skip lazy operands and
   stop at propagating `?`.
@@ -530,4 +531,4 @@ L1 conversion contract.
 [vectors]: ../../../docs/decisions/0032-string-vector-ownership.md
 [widening]: ../../../docs/specs/language/nullable-numeric-widening.md
 [with]: ../../../l0/docs/decisions/0010-with-statement-cleanup.md
-[wrapper-identities]: ../bug-fixes/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md
+[wrapper-identities]: ../bug-fixes/closed/2026-12-31-shared-wrapper-declarations-and-callable-identities-noref.md
